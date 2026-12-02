@@ -78,6 +78,14 @@ class FolderAuthorization:
         self.records[self.key(path.parent)]['entries'][path.name] = record['identity']
         self.check(path / '__check__')
 
+    def removed(self, source):
+        """An item left the selected folder (a duplicate sent to the Trash)."""
+        del self.records[self.key(source.parent)]['entries'][source.name]
+        inside = self.key(source) + '/'
+        self.records = {key: record for key, record in self.records.items()
+                        if key != self.key(source) and not key.startswith(inside)}
+        self.check(source)
+
     def moved(self, source, destination):
         del self.records[self.key(source.parent)]['entries'][source.name]
         self.records[self.key(destination.parent)]['entries'][destination.name] = entry_state(destination.stat())
