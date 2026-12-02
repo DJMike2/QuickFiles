@@ -2,6 +2,7 @@
 
 Three parts: PDF text and layout (shared), the short excerpt the search index stores
 (read_content), and the bounded evidence the organizer describes a file from (extract_evidence)."""
+from collections import Counter
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 import html
@@ -260,28 +261,63 @@ def _xml_text(archive, member, budget):
     return html.unescape(re.sub(r"<[^>]+>", " ", xml))
 
 
-def _archive_names(path, count, *, cancelled=None):
-    # zipfile loads the entire directory, even when only a few names are needed.
-    # Bound that metadata before parsing; never unpack archive contents.
+def _archive_directory(stream, cancelled=None):
+    """The ZIP directory of an open file as a ZipFile, or None when it is too large to parse.
+
+    zipfile loads the entire directory, even when only a few names are needed, so that
+    metadata is bounded before parsing. Archive contents are never unpacked."""
     _check_cancelled(cancelled)
+    stream.seek(0, 2)
+    size = stream.tell()
+    # Include the 22-byte end record, its maximum comment and a ZIP64 locator.
+    stream.seek(max(0, size - 65577))
+    tail = stream.read(65577)
+    end = tail.rfind(b"PK\x05\x06")
+    if end < 0 or end + 22 > len(tail):
+        raise zipfile.BadZipFile("Archive directory is missing or truncated")
+    entries, directory_size = struct.unpack_from("<HL", tail, end + 10)
+    # ZIP64 records can override the ordinary record's declared limits.
+    zip64 = end >= 20 and tail[end-20:end-16] == b"PK\x06\x07"
+    if zip64 or entries > 8192 or directory_size > 1024 * 1024:
+        return None
+    _check_cancelled(cancelled)
+    archive = zipfile.ZipFile(stream)
+    _check_cancelled(cancelled)
+    return archive
+
+
+def _archive_summary(path, *, cancelled=None, limit=40):
+    """Member names from the ZIP directory alone. A listing longer than the limit skips folders
+    that merely wrap everything, collapses the remaining folders to file counts and adds a
+    count of file types, so a large archive is described by its layout, not its first names."""
     with Path(path).open("rb") as stream:
-        stream.seek(0, 2)
-        size = stream.tell()
-        # Include the 22-byte end record, its maximum comment and a ZIP64 locator.
-        stream.seek(max(0, size - 65577))
-        tail = stream.read(65577)
-        end = tail.rfind(b"PK\x05\x06")
-        if end < 0 or end + 22 > len(tail):
-            raise zipfile.BadZipFile("Archive directory is missing or truncated")
-        entries, directory_size = struct.unpack_from("<HL", tail, end + 10)
-        # ZIP64 records can override the ordinary record's declared limits.
-        zip64 = end >= 20 and tail[end-20:end-16] == b"PK\x06\x07"
-        if zip64 or entries > 8192 or directory_size > 1024 * 1024:
+        archive = _archive_directory(stream, cancelled)
+        if archive is None:
             return None
-        _check_cancelled(cancelled)
-        with zipfile.ZipFile(stream) as archive:
-            _check_cancelled(cancelled)
-            return ", ".join(item.filename for item in archive.infolist()[:count])
+        with archive:
+            names = [item.filename for item in archive.infolist() if not item.is_dir()]
+    text = f"Archive member names ({len(names)} file{'' if len(names) == 1 else 's'})"
+    if len(names) <= limit:
+        return text + ": " + ", ".join(names)
+    parts = [name.split("/") for name in names]
+    depth = 0
+    while all(len(part) > depth + 1 for part in parts) and len({part[depth] for part in parts}) == 1:
+        depth += 1
+    if depth:
+        text += ", all inside " + "/".join(parts[0][:depth]) + "/"
+    folders, files = Counter(), []
+    for part in parts:
+        if len(part) > depth + 1:
+            folders[part[depth] + "/"] += 1
+        else:
+            files.append(part[depth])
+    entries = [f"{folder} ({count} files)" for folder, count in folders.most_common()] + files
+    text += ": " + ", ".join(entries[:limit])
+    if len(entries) > limit:
+        text += f", and {len(entries) - limit} more"
+    types = Counter("." + part[-1].rpartition(".")[2].lower() if "." in part[-1][1:] else "no extension"
+                    for part in parts)
+    return text + "\nFile types: " + ", ".join(f"{kind} {count}" for kind, count in types.most_common(8))
 
 
 def _garbled(text):
@@ -326,15 +362,14 @@ def extract_evidence(entry, *, cancelled=None):
                         break
                 text = " ".join(chunks)
         elif extension == ".zip":
-            # A ZIP central directory must be parsed by zipfile before it can be sampled.
-            if entry.size_bytes > 500_000_000:
+            # Only the archive's own index at its end is read, within fixed bounds, whatever the
+            # archive's size; an index too large to parse falls back to the name.
+            text = _archive_summary(path, cancelled=cancelled)
+            if text is None:
                 return ContentEvidence("unsupported")
-            names = _archive_names(path, 40, cancelled=cancelled)
-            if names is None:
-                return ContentEvidence("unsupported")
-            text = "Archive member names: " + names
             status = "archive_listing"
-        elif extension in READABLE_EXTENSIONS | {".m", ".tex", ".tsv", ".ipynb"}:
+        # A file without an extension is tried as text; the decoding check below rejects binary data.
+        elif extension in READABLE_EXTENSIONS | {".m", ".tex", ".tsv", ".ipynb", ""}:
             with path.open("rb") as stream:
                 raw = stream.read(TEXT_BYTES)
             encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
