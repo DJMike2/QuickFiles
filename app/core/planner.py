@@ -1,109 +1,175 @@
+"""Plan where the loose files of a selected folder belong. Nothing moves until the user applies.
+
+1. Survey (FolderPolicy): each subfolder is judged a person's collection or a unit (an app, a
+   project, a dataset, an extracted download...). Only collections are entered, and collections
+   that hold files are the existing destinations.
+2. Describe: one model call per loose file reads its name, type, size, date, the beginning of its
+   text and the names next to it, and answers what it is, the named things it is about and its
+   general category. Answers are cached between scans.
+3. Group (Grouping): the labels become folders.
+4. Validate: paths, collisions and file and folder snapshots are checked before a preview."""
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 import logging
 import os
 from pathlib import Path, PurePosixPath
 
 from app.ai.llm_server import LLMServerError
-from app.ai.prompts import CATALOG_PROMPT
+from app.ai.prompts import FILE_PROMPT, ORGANIZER_PROMPTS
 from app.core.plan import OrganizationPlan, PlanAction
-from app.core.blocked_paths import checked_path
-from app.core.file_kinds import kind_of
-from app.core.folder_policy import FolderAuthorization, FolderPolicy
-from app.core.naming import relative_parts
-from app.core.cache import LocalCache, cache_key, validate_profile
+from app.core.file_kinds import size_text, type_label
+from app.core.folder_policy import FolderPolicy
+from app.core import grouping
+from app.core.grouping import Grouping, label_key
+from app.core.cache import LocalCache, cache_key
 from app.core.preparation import Preparation
 from app.core.validator import Validator
 from app.logging_setup import log_stage
 
 log = logging.getLogger(__name__)
 
+# Titles, headings and identifying codes come first in a document; the beginning is enough to
+# say what a file is and keeps each request small.
+DESCRIBE_CHARS = 1500
+# Names on each side of a file in name order: series and families sit next to each other.
+NEIGHBOURS = 2
+
 
 class Planner:
     def __init__(self, runtime, progress_cb=None, cancelled=None, *, shortcuts_movable=False,
-                 executables_movable=False, cache_path=None, allow_suffix_on_collision=False):
+                 executables_movable=False, cache_path=None):
         self.runtime = runtime
         self.progress = progress_cb or (lambda message: None)
         self.cancelled = cancelled or (lambda: False)
         self.shortcuts_movable = shortcuts_movable
         self.executables_movable = executables_movable
         self.cache_path = Path(cache_path) if cache_path else None
-        self.allow_suffix_on_collision = allow_suffix_on_collision
 
     def check(self):
         if self.cancelled():
             raise InterruptedError('Planning stopped')
 
+    def _cache_outside(self, root):
+        # A cache inside the selected folder would itself be scanned and organized.
+        if self.cache_path and self.cache_path.resolve().is_relative_to(root):
+            self.cache_path = None
+
     def scan(self, root, *, exclude_patterns=None, progress_cb=None, only_files=None, existing_only=False):
         if not self.runtime or not self.runtime.available:
             raise LLMServerError('Local AI is required. Install the AI engine and model using Setup AI.')
         root = Path(root).resolve()
-        if self.cache_path and self.cache_path.resolve().is_relative_to(root):
-            self.cache_path = None
+        self._cache_outside(root)
         inventory = FolderPolicy(self.runtime, self.progress, self.cancelled, self.cache_path).scan(
             root, exclude_patterns=exclude_patterns, progress_cb=progress_cb)
         return inventory, self.plan(inventory, only_files=only_files, existing_only=existing_only)
 
-    def _profile(self, evidence):
-        cache = LocalCache(self.cache_path)
-        key = cache_key('folder-profile-v1', CATALOG_PROMPT, self.runtime.model_cache_key, evidence)
-        stored = cache.get(key)
-        if isinstance(stored, dict):
-            try:
-                return validate_profile(stored, evidence)
-            except ValueError:
-                pass
-        feedback = ''
-        for attempt in range(3):
-            self.check()
-            row = {'id': 1, 'origin': 'existing folder', 'evidence': evidence}
-            if feedback:
-                row['validation_feedback'] = feedback
-            value = self.runtime.profile_items([row], self.progress, self.cancelled)[0]
-            try:
-                profile = validate_profile(value, evidence)
-                if profile['scope_kind'] not in {'unknown', 'mixed'}:
-                    cache.put(key, profile)
-                return profile
-            except ValueError as error:
-                feedback = str(error)
-        log.debug('Folder profile held after evidence validation: %s', feedback)
-        return None
-
-    def _destinations(self, inventory, preparation):
-        root = Path(inventory.root)
-        by_parent = defaultdict(list)
+    @staticmethod
+    def _existing(inventory):
+        """The collections a file may be moved into: their paths, file names and survey description.
+        One that only holds subfolders so far (Photos/ with a folder per trip) is a destination too."""
+        names = defaultdict(list)
         for entry in inventory.entries:
-            by_parent[str(PurePosixPath(entry.rel_path).parent)].append(entry)
-        destinations = []
-        for directory in inventory.directories:
-            self.check()
-            if os.path.normcase(directory).replace('\\', '/') not in inventory.authorization:
-                continue
-            direct = by_parent[directory]
-            if not direct:
-                continue
-            samples = []
-            for entry in direct[:3]:
-                try:
-                    evidence, _ = preparation.read(root, entry, 4096)
-                    samples.append(f'File: {entry.filename}; kind: {kind_of(entry.extension)}\n' + evidence.text[:600])
-                except InterruptedError:
-                    raise
-                except (OSError, ValueError):
-                    log.warning('Folder sample unavailable: %s', entry.rel_path, exc_info=True)
-            if samples:
-                evidence = 'Existing folder: ' + directory + '\n' + '\n'.join(samples)
-                profile = self._profile(evidence)
-                if profile is not None:
-                    destinations.append({'path': directory, 'existing': True, 'profile': profile})
-        return destinations
+            if entry.depth:
+                names[str(PurePosixPath(entry.rel_path).parent)].append(entry.filename)
+        return [{'path': path, 'names': sorted(names[path], key=str.casefold),
+                 'about': inventory.folder_notes.get(path, '')}
+                for path in inventory.directories
+                if os.path.normcase(path).replace('\\', '/') in inventory.authorization]
+
+    @staticmethod
+    def _request(row, nearby):
+        modified = datetime.fromtimestamp(row['modified']).strftime('%Y-%m-%d')
+        lines = [f"File: {row['name']}", f"Type: {type_label(row['name'])}, {size_text(row['size'])}, modified {modified}"]
+        if row['basis'] == 'content':
+            cut = ' (beginning only)' if len(row['evidence']) > DESCRIBE_CHARS else ''
+            lines.append(f"Text{cut}:\n{row['evidence'][:DESCRIBE_CHARS]}")
+        elif row['basis'] == 'archive_listing':
+            lines.append('Archive contents (names only, not opened):\n' + row['evidence'][:DESCRIBE_CHARS])
+        else:
+            lines.append('Contents: not readable; only the name and type are known.')
+        if nearby:
+            lines.append('Nearby files: ' + ' | '.join(nearby))
+        return '\n'.join(lines)
+
+    @staticmethod
+    def _supported(row, answer):
+        """The answer with distinct things only. A file known only by its name can be about nothing
+        its name does not say; a thing from elsewhere (a nearby file's name) is dropped."""
+        things, seen = [], set()
+        for thing in answer['things']:
+            key = label_key(thing)
+            if key and key not in seen and (row['basis'] != 'filename' or key in label_key(row['name'])):
+                seen.add(key)
+                things.append(thing)
+        return {'what': answer['what'], 'things': things, 'category': answer['category']}
+
+    def _describe(self, files):
+        """Adds what, things and category to every file row (empty when the model gave no usable answer)."""
+        order = sorted((row['name'] for row in files), key=str.casefold)
+        position = {name: index for index, name in enumerate(order)}
+        cache = LocalCache(self.cache_path)
+        pending = []
+        for row in files:
+            row.update(what='', things=[], category='')
+            index = position[row['name']]
+            nearby = order[max(0, index - NEIGHBOURS):index] + order[index + 1:index + 1 + NEIGHBOURS]
+            request = self._request(row, nearby)
+            key = cache_key('file-description-v2', FILE_PROMPT, self.runtime.model_cache_key, request)
+            stored = cache.get(key)
+            if (isinstance(stored, dict) and set(stored) == {'what', 'things', 'category'} and stored['what']
+                    and isinstance(stored['what'], str) and isinstance(stored['category'], str)
+                    and isinstance(stored['things'], list) and all(isinstance(thing, str) for thing in stored['things'])):
+                row.update(self._supported(row, stored))
+            else:
+                pending.append((row, request, key))
+        if pending:
+            self.progress('Reading what each file is…')
+
+        def describe(item):
+            row, request, key = item
+            try:
+                value = self.runtime.describe_file(request, self.progress, self.cancelled)
+            except LLMServerError:
+                log.warning('File description failed; the file stays: %s', row['rel_path'], exc_info=True)
+                return
+            row.update(self._supported(row, value))
+            cache.put(key, value)
+        with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+            list(pool.map(describe, pending))
+        log.info('File descriptions: files=%d described=%d cached=%d', len(files), len(pending), len(files) - len(pending))
+
+    def _group(self, root, files, existing, existing_only):
+        """{file id: (folder, reason)}; an unchanged folder reuses its last grouping.
+
+        Grouping depends only on these inputs, so an exact match of all of them (the folder, every
+        file's description, the existing folders, the prompts, the model and the grouping code
+        version) gives the same answer the model would give again."""
+        cache = LocalCache(self.cache_path)
+        facts = sorted([row['name'], row['basis'], row['what'], row['things'], row['category']] for row in files)
+        key = cache_key(grouping.VERSION, ORGANIZER_PROMPTS, self.runtime.model_cache_key, str(root), facts,
+                        existing, existing_only)
+        ids = {row['name']: row['id'] for row in files}
+        stored = cache.get(key)
+        if isinstance(stored, dict) and all(name in ids and isinstance(value, list) and len(value) == 2
+                                            and all(isinstance(text, str) for text in value)
+                                            for name, value in stored.items()):
+            log.info('Grouping reused for an unchanged folder: files=%d', len(files))
+            return {ids[name]: tuple(value) for name, value in stored.items()}
+        group = Grouping(self.runtime, root, existing, allow_new=not existing_only,
+                         progress_cb=self.progress, cancelled=self.cancelled)
+        placed = group.place(files)
+        names = {row['id']: row['name'] for row in files}
+        # A run in which model calls failed (the engine was busy or still starting) is shown but
+        # not remembered: the next scan asks again instead of repeating a thinner result.
+        if not group.failures:
+            cache.put(key, {names[identifier]: list(value) for identifier, value in placed.items()})
+        return placed
 
     def plan(self, inventory, *, only_files=None, existing_only=False):
         self.check()
         root = Path(inventory.root)
-        if self.cache_path and self.cache_path.resolve().is_relative_to(root):
-            self.cache_path = None
+        self._cache_outside(root)
         plan = OrganizationPlan(str(root), authorization=inventory.authorization)
         if not inventory.authorization:
             if inventory.entries:
@@ -114,71 +180,29 @@ class Planner:
                                   shortcuts_movable=self.shortcuts_movable, executables_movable=self.executables_movable)
         with log_stage(log, 'Content preparation'):
             files = preparation.prepare(inventory, only_files)
-        if not files:
-            plan.excluded_count = inventory.total_files
-            return plan
-        with log_stage(log, 'Existing folder sampling'):
-            destinations = self._destinations(inventory, preparation)
-        existing = list(destinations)
-        offered = [{key: row[key] for key in ('id', 'name', 'kind', 'basis', 'evidence')} for row in files]
-        with log_stage(log, 'Group discovery'):
-            proposals = [] if existing_only else self.runtime.propose_groups(offered, destinations, self.progress, self.cancelled)
-            for proposal in proposals:
-                self.check()
-                if len(set(proposal['members'])) < 2 or proposal['path'] in {dest['path'] for dest in destinations}:
-                    continue
-                try:
-                    relative_parts(proposal['path'])
-                    FolderAuthorization(root, inventory.authorization).check(checked_path(root, proposal['path'] + '/__check__'))
-                except (OSError, ValueError):
-                    log.debug('Ignored unsupported destination proposal', exc_info=True)
-                    continue
-                destinations.append({'path': proposal['path'], 'existing': False, 'profile': {
-                    'description': proposal['purpose'], 'scope_kind': 'topic', 'scope': [],
-                    'topic': proposal['purpose'], 'quote': ''}})
-
-        def choose(row):
-            self.check()
-            decision = self.runtime.choose_destination(
-                {key: row[key] for key in ('id', 'kind', 'basis', 'evidence')}, destinations,
-                self.progress, self.cancelled) if destinations else {'folder': ''}
-            self.check()
-            return decision
-
-        self.progress('Matching files to folders…')
-        with log_stage(log, 'Destination matching'), ThreadPoolExecutor(max_workers=self.runtime.slots) as pool:
-            matches = list(pool.map(choose, files))
-        selected = {row['id']: match for row, match in zip(files, matches) if match['folder']}
-        audit = {}
-        self.progress('Reviewing the complete preview…')
-        with log_stage(log, 'Independent review'):
-            for destination in destinations:
-                self.check()
-                assigned = [row for row in files if selected.get(row['id'], {}).get('folder') == destination['path']]
-                if not assigned or (not destination['existing'] and len(assigned) < 2):
-                    continue
-                decisions = self.runtime.review_destination(
-                    [{key: row[key] for key in ('id', 'kind', 'basis', 'evidence')} for row in assigned],
-                    destination, existing, self.progress, self.cancelled)
-                accepted = [row for row in assigned if decisions.get(row['id'], {}).get('verdict') == 'keep']
-                if not destination['existing'] and len(accepted) < 2:
-                    accepted = []
-                for row in assigned:
-                    audit[row['rel_path']] = decisions.get(row['id'], {'verdict': 'hold', 'reason': 'Review omitted this file'})
-                for row in accepted:
-                    match = selected[row['id']]
-                    decision = decisions[row['id']]
-                    plan.actions.append(PlanAction('move', row['rel_path'], destination['path'] + '/' + row['name'],
-                        category=destination['path'], source_identity=row['source_identity'],
-                        reason=match['reason'] + '\nEvidence: ' + match['evidence'] + '\nReview: ' + decision['reason']))
+        existing = self._existing(inventory)
+        if files and (existing or not existing_only):
+            with log_stage(log, 'File descriptions'):
+                self._describe(files)
+            with log_stage(log, 'Grouping'):
+                placed = self._group(root, files, existing, existing_only)
+            for row in files:
+                folder, why = placed.get(row['id'], ('', ''))
+                log.info('File %s -> %s (things: %s; category: %s)', row['rel_path'], folder or 'stays',
+                         ' | '.join(row['things']) or '-', row['category'] or '-')
+                if folder:
+                    plan.actions.append(PlanAction('move', row['rel_path'], f"{folder}/{row['name']}", category=folder,
+                                                   source_identity=row['source_identity'],
+                                                   reason=f"{row['what']}\nWhy here: {why}"))
         self.check()
-        report = Validator(root, shortcuts_movable=self.shortcuts_movable, executables_movable=self.executables_movable,
-                           allow_suffix_on_collision=self.allow_suffix_on_collision).validate_plan(plan)
+        report = Validator(root, shortcuts_movable=self.shortcuts_movable,
+                           executables_movable=self.executables_movable).validate_plan(plan)
+        # A rejected move can leave a new folder with a single file; that folder is not made.
         counts = Counter(action.category for action in report.valid_actions)
-        existing_paths = {dest['path'] for dest in existing}
-        plan.actions = [action for action in report.valid_actions if action.category in existing_paths or counts[action.category] >= 2]
+        existing_paths = {folder['path'] for folder in existing}
+        plan.actions = [action for action in report.valid_actions
+                        if action.category in existing_paths or counts[action.category] >= 2]
         plan.warnings = report.warnings
         plan.excluded_count = inventory.total_files - len(plan.actions)
-        plan.review = {'proposed': len(selected), 'retained': len(plan.actions), 'decisions': audit}
         log.info('Preview ready: moves=%d held=%d warnings=%d', len(plan.actions), plan.excluded_count, len(plan.warnings))
         return plan

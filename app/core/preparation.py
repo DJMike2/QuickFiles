@@ -1,53 +1,56 @@
 from dataclasses import asdict
 import logging
 from pathlib import Path
+import shutil
 import sys
 
 from app.core.file_reading import ContentEvidence, extract_evidence
 from app.constants import EXECUTABLE_EXTENSIONS, SHORTCUT_EXTENSIONS
 from app.core.blocked_paths import checked_path
-from app.core.file_kinds import kind_of
 from app.core.file_state import identity
 from app.core.cache import LocalCache, cache_key
 
 log = logging.getLogger(__name__)
+# Results that stay true while a file and the available readers are unchanged; failed reads are not kept.
+CACHED = {'content', 'archive_listing'}
 
 
 class Preparation:
-    def __init__(self, progress_cb=None, cancelled=None, *, cache_path=None,
-                 shortcuts_movable=False, executables_movable=False):
+    def __init__(self, progress_cb=None, cancelled=None, *, cache_path=None, shortcuts_movable=False, executables_movable=False):
         self.progress = progress_cb or (lambda message: None)
         self.cancelled = cancelled or (lambda: False)
         self.cache = LocalCache(cache_path)
         self.shortcuts_movable = shortcuts_movable
         self.executables_movable = executables_movable
         self.held = {}
+        # An installed PDF text tool can read what the bundled readers could not; it is part of the key.
+        self.readers = bool(shutil.which('pdftotext'))
         self.cache_hits = 0
 
     def check(self):
         if self.cancelled():
             raise InterruptedError('Content preparation stopped')
 
-    def read(self, root, entry, limit):
+    def read(self, root, entry):
         self.check()
         path = checked_path(root, entry.rel_path)
         before = identity(path.stat())
         if (not path.is_file() or Path(entry.abs_path).resolve() != path
                 or before[2] != entry.size_bytes or abs(path.stat().st_mtime - entry.modified_ts) > .001):
             raise ValueError('File changed since inventory; scan again')
-        key = cache_key('content-evidence-v1', str(root), entry.rel_path, before, limit)
+        key = cache_key('content-evidence-v4', str(root), entry.rel_path, before, self.readers)
         stored = self.cache.get(key)
-        if isinstance(stored, dict) and stored.get('status') in {'content', 'archive_listing'} and set(stored) == {'status', 'text', 'limitation'} and all(
+        if isinstance(stored, dict) and stored.get('status') in CACHED and set(stored) == {'status', 'text', 'limitation'} and all(
                 isinstance(value, str) for value in stored.values()):
             evidence = ContentEvidence(**stored)
             self.cache_hits += 1
         else:
-            evidence = extract_evidence(entry, limit, cancelled=self.cancelled)
+            evidence = extract_evidence(entry, cancelled=self.cancelled)
         self.check()
         checked_path(root, entry.rel_path)
         if identity(path.stat()) != before:
             raise ValueError('File changed during reading; scan again')
-        if evidence.status in {'content', 'archive_listing'}:
+        if evidence.status in CACHED:
             self.cache.put(key, asdict(evidence))
         return evidence, before
 
@@ -68,11 +71,11 @@ class Preparation:
                     self.held[entry.rel_path] = 'File eligibility policy'
                     continue
                 self.progress(f'Reading files… {len(rows)+1:,}')
-                evidence, snapshot = self.read(root, entry, inventory.content_read_bytes)
+                evidence, snapshot = self.read(root, entry)
                 basis = evidence.status if evidence.status in {'content', 'archive_listing'} else 'filename'
-                text = evidence.text if basis != 'filename' else f'Filename: {entry.filename}; format: {entry.extension}'
-                rows.append({'id': len(rows)+1, 'name': entry.filename, 'rel_path': entry.rel_path,
-                             'kind': kind_of(entry.extension), 'basis': basis, 'evidence': text, 'source_identity': snapshot})
+                rows.append({'id': len(rows) + 1, 'name': entry.filename, 'rel_path': entry.rel_path,
+                             'size': state.st_size, 'modified': state.st_mtime, 'basis': basis,
+                             'evidence': evidence.text if basis in {'content', 'archive_listing'} else '', 'source_identity': snapshot})
             except InterruptedError:
                 raise
             except (OSError, ValueError) as error:
