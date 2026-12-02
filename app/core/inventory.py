@@ -24,6 +24,8 @@ class ScanInventory:
     skipped_count: int = 0
     error_count: int = 0
     authorization: dict = field(default_factory=dict)
+    # The survey's short description of each judged folder, by relative path.
+    folder_notes: dict = field(default_factory=dict)
 
     @property
     def total_files(self):
