@@ -48,7 +48,7 @@ def _string(item, rule):
     return isinstance(item, str) and rule.get('minLength', 0) <= len(item.strip()) <= rule['maxLength']
 
 
-# The answer to FILE_PROMPT and its output allowance.
+# The answer to FILE_PROMPT and its output allowance (also used by tools/benchmark_llama.py).
 FILE_SCHEMA = _schema(what=_text(200, 1), things={'type': 'array', 'maxItems': 4, 'items': {**FOLDER_NAME, 'minLength': 1}},
                       category={**FOLDER_NAME, 'maxLength': 40, 'minLength': 1}, name=FOLDER_NAME)
 FILE_TOKENS = 220
