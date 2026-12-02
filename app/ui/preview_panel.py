@@ -29,18 +29,14 @@ STRUCK = {"removed"}
 
 
 def _display_reason(action):
-    manual = {'Destination edited in preview', 'Renamed in preview', 'Moved in preview'}
-    if action.reason in manual:
-        return action.reason
-    return 'Grouped with related files.'
+    # The planner's reason is what the file is and why it goes there; edits explain themselves.
+    return action.reason or 'Grouped with related files.'
 
 
 def _tooltip(node, after):
     action = node.action
     if action and not node.is_dir:
         lines = ["🔵 Moved here", f"  From:  {action.src_rel}", f"  To:    {action.dst_rel}"]
-        if action.category:
-            lines.append(f"  Category: {action.category}")
         if action.reason:
             lines.append(f"  Reason: {_display_reason(action)}")
         if after:
