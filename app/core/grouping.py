@@ -19,6 +19,12 @@ about (most specific first) and its general category. Grouping turns them into f
    folders only when it finds the same kind of file. A planned folder proposed for an existing
    one joins it file by file, as a new subfolder when that folder keeps its files in subfolders.
    A named thing's folder never dissolves into a general category.
+6. Each remaining file may join a listed folder. A file whose own category is the one most of a
+   folder's files have goes there; otherwise the model proposes a folder with all of them in view
+   and an isolated check confirms it. A readable file may join a planned folder for the same
+   course or project even when it does not name it; a move into an existing folder, or of a file
+   known only by its name, gets the strict check.
+7. A category folder that ended up holding several kinds of file gets a name that fits them all.
 A new folder needs at least two files. Every move into an existing folder is confirmed per file,
 because existing folders are the user's own and a wrong addition there is the costliest mistake;
 a file confirmed for an existing folder goes into the subfolder of it that fits, when one does."""
@@ -136,6 +142,8 @@ class Grouping:
         verdicts = self._unify(categories, verdicts, 'useful', self.runtime.check_join)
         self._assign(categories, verdicts, 'useful', 'Same kind of file: {}')
         self._merge_folders(rows)
+        self._place_leftovers(rows)
+        self._name_mixed(rows)
         return self.placed
 
     @staticmethod
@@ -585,3 +593,67 @@ class Grouping:
                 spelling[label_key(thing)][thing] += 1
         shared = sorted((-sum(count.values()), key) for key, count in spelling.items() if sum(count.values()) >= 2)
         return ', '.join(spelling[key].most_common(1)[0][0] for _, key in shared[:4])
+
+    def _name_mixed(self, rows):
+        """A folder named after one kind of file may have gained other kinds since (two cover
+        letters, then a resume and a tracker): it gets a name that fits all of its files."""
+        planned = self._planned(rows)
+        def mixed_kinds(members):
+            # No single category covers most of the files, so the name of one of them misleads.
+            return Counter(label_key(row['category']) for row in members).most_common(1)[0][1] * 2 <= len(members)
+        mixed = [path for path in sorted(self.categories & set(planned)) if mixed_kinds(planned[path])]
+
+        def ask(path):
+            files = '\n'.join(f"- {row['name']}: {row['what']}" for row in planned[path][:8])
+            try:
+                name = self.runtime.name_folder(f'Folder "{path}" ({len(planned[path])} files):\n{files}',
+                                                self.progress, self.cancelled)
+                return self._resolve(name.replace('_', ' '))  # plain words, as for a purpose folder
+            except LLMServerError:
+                self._failed('Folder naming failed: %s', path, exc_info=True)
+                return None
+        with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+            names = dict(zip(mixed, pool.map(ask, mixed)))
+        for path, name in names.items():
+            # Only a name that is new here: not another folder's, planned or existing.
+            if name and name not in planned and name not in self.existing and label_key(name) != label_key(path):
+                log.info('Folder renamed: %s -> %s', path, name)
+                planned[name] = planned[path]
+                self.placed.update({row['id']: (name, self.placed[row['id']][1]) for row in planned[path]})
+
+    def _place_leftovers(self, rows):
+        planned = self._planned(rows)
+        leftovers = [row for row in rows if row['id'] not in self.placed]
+        if not leftovers or not (planned or self.existing):
+            return
+        folders, listing = self._folder_listing(planned)
+        # A planned folder most of whose files share one category is the home of that category,
+        # and of its narrower forms: "Food photos" are Photos.
+        kinds = {}
+        for path, members in planned.items():
+            kind, count = Counter(member['category'] for member in members).most_common(1)[0]
+            if label_key(kind) and count * 2 > len(members):
+                kinds[path] = self._words(kind) or {label_key(kind)}
+
+        def place(row):
+            own = self._words(row['category']) or {label_key(row['category'])}
+            homes = [path for path, words in kinds.items() if words <= own]
+            if len(homes) == 1:
+                # Its own category is the one most of that folder's files have: the same judgment
+                # that put them there, so nothing more is asked.
+                return homes[0]
+            try:
+                proposal = self.runtime.place_file(listing, file_text(row), self.progress, self.cancelled)
+            except LLMServerError:
+                self._failed('Placement proposal failed; the file stays: %s', row['rel_path'], exc_info=True)
+                return None
+            path = self._resolve(proposal, new=False)
+            # Belonging "without naming it" needs contents to judge from; a file known only by its
+            # name, or a move into an existing folder, gets the strict check.
+            strict = path in self.existing or row['basis'] == 'filename'
+            fits = path in folders and self._check(path, planned.get(path, []), row, strict=strict)
+            return self._narrow(path, row) if fits else None
+        with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+            for row, path in zip(leftovers, pool.map(place, leftovers)):
+                if path:
+                    self.placed[row['id']] = (path, f'Fits the folder {path}')
