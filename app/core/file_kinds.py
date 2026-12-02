@@ -13,8 +13,8 @@ KIND_NOUNS = {'code': 'file', 'presentation': 'presentation', 'spreadsheet': 'sp
               'installer': 'installer', 'shortcut': 'shortcut'}
 
 
-def kind_of(entry):
-    return next((kind for kind in KINDS if entry.extension in SEARCH_KINDS[kind]), 'unknown')
+def kind_of(extension):
+    return next((kind for kind in KINDS if extension in SEARCH_KINDS[kind]), 'unknown')
 
 
 def type_label(name, *, is_dir=False, executable=False):

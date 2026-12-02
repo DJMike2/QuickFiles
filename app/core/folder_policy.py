@@ -11,7 +11,7 @@ from app.ai.prompts import FOLDER_ROLE_PROMPT
 from app.core.blocked_paths import checked_read_path, resolve_safe, validate_root_selection
 from app.core.file_kinds import kind_of
 from app.core.file_state import identity
-from app.core.inventory import FileEntry, ScanInventory
+from app.core.inventory import ScanInventory
 from app.core.naming import is_valid_filename
 from app.core.cache import LocalCache, cache_key
 from app.core.scanner import Scanner
@@ -116,7 +116,7 @@ def folder_evidence(path, cancelled, include=None, *, entry_limit=None):
             line = f'Directory {entry.name}/ ({len(children)}{sampled} children): ' + ', '.join(
                 child.name + ('/' if child.is_dir() else '') for child in children[:8])
         elif entry.is_file():
-            kind = kind_of(FileEntry('', entry.name, entry.suffix.lower(), str(entry)))
+            kind = kind_of(entry.suffix.lower())
             line = f'File {entry.name} ({info.st_size} bytes); kind: {kind}'
         else:
             continue

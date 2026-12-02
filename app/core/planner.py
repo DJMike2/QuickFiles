@@ -87,7 +87,7 @@ class Planner:
             for entry in direct[:3]:
                 try:
                     evidence, _ = preparation.read(root, entry, 4096)
-                    samples.append(f'File: {entry.filename}; kind: {kind_of(entry)}\n' + evidence.text[:600])
+                    samples.append(f'File: {entry.filename}; kind: {kind_of(entry.extension)}\n' + evidence.text[:600])
                 except InterruptedError:
                     raise
                 except (OSError, ValueError):

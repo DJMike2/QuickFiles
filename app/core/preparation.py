@@ -72,7 +72,7 @@ class Preparation:
                 basis = evidence.status if evidence.status in {'content', 'archive_listing'} else 'filename'
                 text = evidence.text if basis != 'filename' else f'Filename: {entry.filename}; format: {entry.extension}'
                 rows.append({'id': len(rows)+1, 'name': entry.filename, 'rel_path': entry.rel_path,
-                             'kind': kind_of(entry), 'basis': basis, 'evidence': text, 'source_identity': snapshot})
+                             'kind': kind_of(entry.extension), 'basis': basis, 'evidence': text, 'source_identity': snapshot})
             except InterruptedError:
                 raise
             except (OSError, ValueError) as error:
