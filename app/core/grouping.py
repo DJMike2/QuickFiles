@@ -1,0 +1,492 @@
+"""Folders from per-file facts, decided by short, focused model judgments.
+
+Each file arrives with three short model facts (see Planner): what it is, the named things it is
+about (most specific first) and its general category. Grouping turns them into folders:
+1. Each file's first named thing is its label. A label is judged on its own against the whole
+   label list, so spellings, codes and titles of one thing get one folder, while owners, dates and
+   bare file names get none. Labels that share a word are then compared in pairs (another
+   spelling, a short form, a part): a "same" answer joins them unless another pair across the two
+   groups was judged different. A label filed under another label's folder must pass the same
+   isolated same-thing check.
+2. A file whose first thing made no folder joins the folder of another thing it names, when it
+   names the things of exactly one folder and an isolated check confirms it.
+3. Readable files still without a folder: the model proposes sets that serve one purpose (a trip,
+   an apartment, a job), with all of them in view; each member is confirmed on its own.
+4. The categories of the files still without a folder are judged and paired like the named labels.
+A new folder needs at least two files. Every move into an existing folder is confirmed per file,
+because existing folders are the user's own and a wrong addition there is the costliest mistake;
+a file confirmed for an existing folder goes into the subfolder of it that fits, when one does."""
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+import logging
+import os
+import re
+
+from app.core.file_reading import compact
+from app.ai.llm_server import LLMServerError
+from app.core.naming import is_valid_filename
+
+log = logging.getLogger(__name__)
+
+# A listing is the shared prefix of every judgment request in its batch. This bound keeps it near
+# 3,000 tokens, so several concurrent requests still fit the shared model context together.
+LISTING_CHARS = 9000
+# The share of a listing that the existing folders may take.
+EXISTING_CHARS = LISTING_CHARS // 3
+EXAMPLE_WHAT = 70
+# A word shared by more labels than this says little about any two of them (a year, "the"), so it
+# does not make them candidates for a same-thing comparison.
+COMMON_WORD_LABELS = 8
+# Part of the cache key of a finished grouping (Planner): change it whenever this module's decisions
+# change, so an unchanged folder never reuses a result the current code would not produce.
+VERSION = 'grouping-v11'
+
+
+def label_key(text):
+    """Spelling-insensitive key: case, spacing and punctuation never distinguish two labels."""
+    return re.sub(r'[\W_]+', '', compact(text).casefold())
+
+
+def folder_name(text):
+    """A model's folder answer as one valid folder name, or '' when it cannot be one."""
+    name = ' '.join(text.split()).strip(' .')
+    return name if name and is_valid_filename(name) else ''
+
+
+def file_text(row):
+    """One file as a judgment sees it: its name, what it is and the named things found in it."""
+    names = f"\nNames in it: {'; '.join(row['things'])}" if row['things'] else ''
+    return f"File: {row['name']}\nWhat it is: {row['what']}{names}"
+
+
+class Grouping:
+    def __init__(self, runtime, root, existing, *, allow_new=True, progress_cb=None, cancelled=None):
+        """existing: [{'path', 'names', 'about'}] for the collections that already hold files."""
+        self.runtime = runtime
+        self.progress = progress_cb or (lambda message: None)
+        self.cancelled = cancelled or (lambda: False)
+        self.allow_new = allow_new
+        self.root_key = label_key(root.name)
+        self.existing = {folder['path']: folder for folder in sorted(existing, key=lambda folder: folder['path'].casefold())}
+        self.brief = False  # existing folders are listed by path only
+        self._bound_existing()
+        # An existing folder is named by its path, or by its own name when no other folder shares it.
+        leaves = Counter(label_key(path.rsplit('/', 1)[-1]) for path in self.existing)
+        self.existing_keys = {label_key(path.rsplit('/', 1)[-1]): path for path in self.existing
+                              if leaves[label_key(path.rsplit('/', 1)[-1])] == 1}
+        self.existing_keys.update({label_key(path): path for path in self.existing})
+        # Root names a new folder cannot take: files, and folders that are not collections to file into.
+        self.taken = {os.path.normcase(name) for name in os.listdir(root)} - {
+            os.path.normcase(path) for path in self.existing}
+        self.placed = {}  # file id -> (folder path, reason)
+        self.new = {}  # label key -> planned new folder name
+        self.categories = set()  # planned new folders that hold a general kind of file
+        self.purposes = set()  # planned new folders found by purpose, without the existing folders in view
+        self.things = {}  # label key -> the folder its named thing got
+        self.failures = 0  # model calls without a usable answer
+        self.different = set()  # {folder key, folder key} of labels compared and found different
+
+    def _failed(self, message, *args, **kwargs):
+        """A model call that gave no usable answer: the step goes on without it, and the planner
+        does not keep the result of a run that had any (see Planner._group)."""
+        self.failures += 1
+        log.warning(message, *args, **kwargs)
+
+    def _bound_existing(self):
+        """Every judgment lists the existing folders, so their lines must leave room for the rest:
+        paths only when the full lines are too long, and only the shallowest folders when even the
+        paths are. A folder that is not listed is not a destination."""
+        def size():
+            return sum(len(self._existing_line(path)) + 1 for path in self.existing)
+        if size() <= EXISTING_CHARS:
+            return
+        self.brief = True
+        if size() <= EXISTING_CHARS:
+            return
+        kept, used = [], 0
+        for path in sorted(self.existing, key=lambda path: (path.count('/'), path.casefold())):
+            used += len(path) + 3
+            if used > EXISTING_CHARS:
+                break
+            kept.append(path)
+        log.warning('Existing folders offered as destinations: %d of %d', len(kept), len(self.existing))
+        self.existing = {path: self.existing[path] for path in sorted(kept, key=str.casefold)}
+
+    def place(self, rows):
+        """{file id: (folder path, reason)} for the files that have a supported folder."""
+        rows = [row for row in rows if row.get('what')]
+        if not rows or not (self.allow_new or self.existing):
+            return {}
+        self.progress('Grouping related files…')
+        named = self._labels(lambda row: row['things'][0] if row['things'] else '', rows)
+        verdicts = self._judge(self.runtime.judge_named, 'Labels (id. label - files; examples):', named)
+        verdicts = self._unify(named, self._confirm_cross(named, verdicts), 'thing', self.runtime.same_thing)
+        self._assign(named, verdicts, 'thing', 'It belongs to {}')
+        self._join_named(rows)
+        self._discover([row for row in rows if row['id'] not in self.placed and row['basis'] != 'filename'])
+        categories = self._labels(lambda row: row['category'], [row for row in rows if row['id'] not in self.placed])
+        verdicts = self._judge(self.runtime.judge_category, 'Categories (id. category - files; examples):', categories,
+                               describe=False)
+        verdicts = self._unify(categories, verdicts, 'useful', self.runtime.check_join)
+        self._assign(categories, verdicts, 'useful', 'Same kind of file: {}')
+        return self.placed
+
+    @staticmethod
+    def _labels(label, rows):
+        """[(most common spelling, member rows)] per distinct label, in alphabetical order."""
+        groups = defaultdict(list)
+        for row in rows:
+            if label_key(label(row)):
+                groups[label_key(label(row))].append(row)
+        labels = [(Counter(map(label, members)).most_common(1)[0][0], members) for members in groups.values()]
+        return sorted(labels, key=lambda item: item[0].casefold())
+
+    def _existing_line(self, path):
+        if self.brief:
+            return f'- {path}'
+        folder = self.existing[path]
+        about = f": {folder['about']}" if folder['about'] else ''
+        if not folder['names']:
+            return f'- {path} (no files of its own){about}'
+        return f"- {path} ({len(folder['names'])} files; e.g. {', '.join(folder['names'][:3])}){about}"
+
+    def _chunks(self, heading, labels, describe):
+        """[(listing, label indices)]: label lines split so each listing stays within LISTING_CHARS.
+        describe: the first example carries what the file is. A named thing is judged by it; a kind
+        of file is judged by the file names, which a description of one file would only blur."""
+        lead = ['Existing folders:', *map(self._existing_line, self.existing)] if self.existing else ['Existing folders: none']
+        lead.append(heading)
+        entries = []
+        for label, members in labels:
+            examples = '; '.join(f"{row['name']} ({row['what'][:EXAMPLE_WHAT]})" if describe and n == 0 else row['name']
+                                 for n, row in enumerate(members[:3]))
+            entries.append(f'{label} - {len(members)} file{"" if len(members) == 1 else "s"}; e.g. {examples}')
+        base = len('\n'.join(lead))
+        chunks, current, size = [], [], base
+        for index, entry in enumerate(entries):
+            if current and size + len(entry) + 6 > LISTING_CHARS:
+                chunks.append(current)
+                current, size = [], base
+            current.append(index)
+            size += len(entry) + 6
+        if current:
+            chunks.append(current)
+        return [('\n'.join(lead + [f'{n}. {entries[i]}' for n, i in enumerate(chunk, 1)]), chunk) for chunk in chunks]
+
+    def _judge(self, method, heading, labels, *, describe=True):
+        """One verdict per label, or None. A label of a single file is judged only when a word of
+        it occurs in another label or an existing folder (or the reverse): alone it makes no
+        folder, and with nothing in common it is not another form of anything listed."""
+        names = [label for label, _ in labels] + list(self.existing)
+        keys, words = [label_key(name) for name in names], [self._words(name) for name in names]
+
+        def related(index):
+            return any(other != index and (any(word in keys[other] for word in words[index])
+                                           or any(word in keys[index] for word in words[other]))
+                       for other in range(len(names)))
+        verdicts = [None] * len(labels)
+        for listing, indices in self._chunks(heading, labels, describe):
+            def ask(position):
+                label, members = labels[indices[position]]
+                if len(members) < 2 and not related(indices[position]):
+                    return None
+                try:
+                    return method(listing, position + 1, label, self.progress, self.cancelled)
+                except LLMServerError:
+                    self._failed('Label judgment failed; its files go to the next step: %s', label, exc_info=True)
+                    return None
+            with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+                for position, verdict in enumerate(pool.map(ask, range(len(indices)))):
+                    verdicts[indices[position]] = verdict
+        return verdicts
+
+    @staticmethod
+    def _words(text):
+        return set(re.findall(r'[^\W_]{3,}', compact(text).casefold()))
+
+    @staticmethod
+    def _label_text(label, members):
+        examples = '\n'.join(f"  - {row['name']}: {row['what']}" for row in members[:2])
+        return f'"{label}" ({len(members)} file{"" if len(members) == 1 else "s"}), for example:\n{examples}'
+
+    def _unify(self, labels, verdicts, wanted, same):
+        """Verdicts whose folder is shared by every label judged the same: two names of one thing
+        (same: same_thing) or two words for one kind of file (same: check_join)."""
+        things = [index for index, verdict in enumerate(verdicts) if verdict and verdict['kind'] == wanted
+                  and label_key(verdict['folder'])]
+        words = {index: self._words(labels[index][0] + ' ' + verdicts[index]['folder']) for index in things}
+        spread = Counter(word for index in things for word in words[index])
+        pairs = sorted({(first, second) for first in things for second in things if first < second and any(
+            spread[word] <= COMMON_WORD_LABELS for word in words[first] & words[second])
+            and label_key(verdicts[first]['folder']) != label_key(verdicts[second]['folder'])})
+        if not pairs:
+            return verdicts
+
+        def ask(pair):
+            first, second = pair
+            try:
+                return same(self._label_text(*labels[first]), self._label_text(*labels[second]), self.progress, self.cancelled)
+            except LLMServerError:
+                self._failed('Label comparison failed: %s / %s', labels[first][0], labels[second][0], exc_info=True)
+                return None
+        with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+            answers = dict(zip(pairs, pool.map(ask, pairs)))
+        self.different.update(frozenset(label_key(verdicts[index]['folder']) for index in pair)
+                              for pair, answer in answers.items() if answer is False)
+        group = {index: {index} for index in things}
+        for (first, second), answer in answers.items():
+            if not answer or group[first] is group[second]:
+                continue
+            # A pair judged different across the two groups vetoes joining them.
+            if any(answers.get((min(left, right), max(left, right))) is False
+                   for left in group[first] for right in group[second]):
+                continue
+            joined = group[first] | group[second]
+            for index in joined:
+                group[index] = joined
+        verdicts = list(verdicts)
+        for members in {id(joined): joined for joined in group.values()}.values():
+            if len(members) < 2:
+                continue
+            # The folder answer most files share; the shortest form when tied.
+            weight = Counter()
+            for index in members:
+                weight[verdicts[index]['folder']] += len(labels[index][1])
+            folder = min(weight, key=lambda name: (-weight[name], len(name), name))
+            log.info('Same thing: %s -> %s', ', '.join(sorted(labels[index][0] for index in members)), folder)
+            for index in members:
+                verdicts[index] = {**verdicts[index], 'folder': folder}
+        return verdicts
+
+    def _confirm_cross(self, labels, verdicts):
+        """A label the judge filed under another label's folder (not a short form of its own words)
+        claims to be that thing; an isolated same-thing check must confirm the claim."""
+        owners = defaultdict(list)  # folder key -> labels whose answer names their own words
+        cross = []
+        for index, verdict in enumerate(verdicts):
+            if not verdict or verdict['kind'] != 'thing' or not label_key(verdict['folder']):
+                continue
+            own = set(re.findall(r'[^\W_]+', compact(labels[index][0]).casefold()))
+            # Its own words in any order, or its own letters with other spacing ("CMPSC497_x" -> "CMPSC 497").
+            if (set(re.findall(r'[^\W_]+', compact(verdict['folder']).casefold())) <= own
+                    or label_key(verdict['folder']) in label_key(labels[index][0])):
+                owners[label_key(verdict['folder'])].append(index)
+            else:
+                cross.append(index)
+        checks = [(index, max(owners[label_key(verdicts[index]['folder'])], key=lambda other: len(labels[other][1])))
+                  for index in cross if owners.get(label_key(verdicts[index]['folder']))]
+
+        def ask(check):
+            index, other = check
+            try:
+                return self.runtime.same_thing(self._label_text(*labels[index]), self._label_text(*labels[other]),
+                                               self.progress, self.cancelled)
+            except LLMServerError:
+                self._failed('Label check failed: %s', labels[index][0], exc_info=True)
+                return False
+        with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+            answers = list(pool.map(ask, checks))
+        verdicts = list(verdicts)
+        for (index, other), same in zip(checks, answers):
+            if not same:
+                log.info('Label not confirmed as %s: %s', verdicts[index]['folder'], labels[index][0])
+                verdicts[index] = {**verdicts[index], 'kind': 'none', 'folder': ''}
+        return verdicts
+
+    def _discover(self, rows):
+        """New folders for readable files that serve one purpose but share no named thing."""
+        if len(rows) < 2 or not self.allow_new:
+            return
+        for chunk in self._discovery_chunks(rows):
+            listing = 'Files:\n' + '\n'.join(f"{n}. {row['name']}: {row['what']}" for n, row in enumerate(chunk, 1))
+            try:
+                groups = self.runtime.discover_groups(listing, len(chunk), self.progress, self.cancelled)
+            except LLMServerError:
+                self._failed('Purpose grouping failed for %d files', len(chunk), exc_info=True)
+                continue
+            for group in groups:
+                members = [chunk[number - 1] for number in group['members'] if chunk[number - 1]['id'] not in self.placed]
+                # The model coins this name and tends to copy the file names' style; a folder name is plain words.
+                path = self._resolve(group['folder'].replace('_', ' '))
+                if len(members) < 2 or not path:
+                    continue
+                if path in self.existing:
+                    self._confirm(path, [(row, 'Same purpose as the folder') for row in members])
+                    continue
+                # Each member must fit the set formed by the others, judged on its own. With two or
+                # more other files to compare against, the proposed name is left out: it is the
+                # claim being checked, and a broad name ("household bills") would make any file
+                # look like it fits. A pair keeps it; one other file alone does not show a purpose.
+                shown = path if len(members) == 2 else None
+                with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+                    fits = list(pool.map(lambda row: self._check(shown, [other for other in members if other is not row], row), members))
+                kept = [row for row, ok in zip(members, fits) if ok]
+                key = label_key(path)
+                if len(kept) >= 2 or (kept and key in self.new):
+                    if key not in self.new:
+                        self.purposes.add(path)
+                    self.new.setdefault(key, path)
+                    log.info('Purpose folder: %s (%d of %d files)', path, len(kept), len(members))
+                    self.placed.update({row['id']: (self.new[key], f'Same purpose: {group["folder"]}') for row in kept})
+
+    @staticmethod
+    def _discovery_chunks(rows):
+        chunks, current, size = [], [], 0
+        for row in sorted(rows, key=lambda row: row['name'].casefold()):
+            line = len(row['name']) + len(row['what']) + 8
+            if current and size + line > LISTING_CHARS:
+                chunks.append(current)
+                current, size = [], 0
+            current.append(row)
+            size += line
+        return chunks + ([current] if current else [])
+
+    def _resolve(self, answer, *, new=True):
+        """The existing folder path or planned folder name an answer refers to, a new folder name
+        when new folders may be made, or None."""
+        key = label_key(answer)
+        if not key or key == self.root_key:
+            return None  # empty, or the selected folder itself: the files are already there
+        if key in self.existing_keys:
+            return self.existing_keys[key]
+        if key in self.new:
+            return self.new[key]
+        name = folder_name(answer)
+        if not new or not self.allow_new or not name or os.path.normcase(name) in self.taken:
+            return None
+        return name
+
+    def _assign(self, labels, verdicts, wanted, reason):
+        groups, spelling, labels_of = defaultdict(list), defaultdict(Counter), defaultdict(list)
+        for (label, members), verdict in zip(labels, verdicts):
+            if not verdict or verdict['kind'] != wanted:
+                continue
+            path = self._resolve(verdict['folder'])
+            if path:
+                key = path if path in self.existing else label_key(path)
+                spelling[key][path] += len(members)
+                labels_of[key].append(label)
+                groups[key] += [(row, reason.format(label)) for row in members]
+        for key, members in groups.items():
+            path = spelling[key].most_common(1)[0][0]
+            if path in self.existing:
+                self._confirm(path, members)
+            elif len(members) >= 2 or key in self.new:
+                if key not in self.new and wanted != 'thing':
+                    self.categories.add(path)
+                self.new.setdefault(key, path)
+                self.placed.update({row['id']: (self.new[key], why) for row, why in members})
+            else:
+                continue
+            if wanted == 'thing':
+                folder = self.new.get(key, path)
+                self.things.update({label_key(label): folder for label in [*labels_of[key], folder.rsplit('/', 1)[-1]]})
+
+    def _join_named(self, rows):
+        """A file's first named thing may be its own (an invoice's vendor) while a later one is the
+        thing other files are filed under. Each folder for a named thing is known by the labels
+        filed under it and by every thing at least two of its files name. A file that names the
+        things of exactly one folder joins it when an isolated check confirms it; a file that
+        names several folders' things (a timesheet listing two jobs) is about none of them."""
+        planned = self._planned(rows)
+        folders = defaultdict(set)  # thing key -> folders known by it
+        for key, path in self.things.items():
+            folders[key].add(path)
+        for path in set(self.things.values()) & set(planned):
+            shared = Counter(key for row in planned[path] for key in {label_key(thing) for thing in row['things']})
+            for key, count in shared.items():
+                if count >= 2:
+                    folders[key].add(path)
+        candidates = []
+        for row in rows:
+            # The first thing was the file's own label: where that led was decided in step 1.
+            named = [thing for position, thing in enumerate(row['things']) if label_key(thing) in folders
+                     and (position or label_key(thing) not in self.things)]
+            found = set().union(*(folders[label_key(thing)] for thing in named))
+            if row['id'] not in self.placed and len(found) == 1:
+                candidates.append((row, named[0], found.pop()))
+
+        def confirmed(candidate):
+            row, _, path = candidate
+            return self._check(path, planned.get(path, []), row, strict=path in self.existing or row['basis'] == 'filename')
+        with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+            for (row, thing, path), ok in zip(candidates, pool.map(confirmed, candidates)):
+                if ok:
+                    self.placed[row['id']] = (self._narrow(path, row), f'It belongs to {thing}')
+
+    def _folder_text(self, path, members):
+        if path in self.existing:
+            folder = self.existing[path]
+            about = f"\nAbout: {folder['about']}" if folder['about'] else ''
+            examples = f"\nFor example: {', '.join(folder['names'][:3])}" if folder['names'] else ''
+            return f'Existing folder "{path}" ({len(folder["names"])} files){about}{examples}'
+        examples = '\n'.join(f"  - {row['name']}: {row['what']}" for row in members[:3])
+        title = f'Folder "{path}"' if path else 'A folder not named yet'
+        lines = [f'{title} ({len(members)} file{"" if len(members) == 1 else "s"})']
+        known = self._known_by(members)
+        if known:
+            lines.append(f'Names in its files: {known}')
+        # What most of its files are, in their own category words: three examples cannot show it.
+        kind, count = Counter(row['category'] for row in members).most_common(1)[0] if members else ('', 0)
+        if kind and count * 2 > len(members) and count > 1:
+            lines.append(f'Most of its files are: {kind}')
+        return '\n'.join([*lines, 'For example:', examples])
+
+    def _check(self, path, members, row, *, strict=True):
+        try:
+            return self.runtime.check_fit(self._folder_text(path, members), file_text(row), self.progress,
+                                          self.cancelled, strict=strict)
+        except LLMServerError:
+            self._failed('Folder check failed; the file stays: %s', row['rel_path'], exc_info=True)
+            return False
+
+    def _confirm(self, path, members):
+        """Moves [(row, reason)] into an existing folder where an isolated check confirms each file;
+        returns the rest."""
+        with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+            fits = list(pool.map(lambda item: self._check(path, [], item[0]), members))
+        for (row, why), ok in zip(members, fits):
+            if ok:
+                self.placed[row['id']] = (self._narrow(path, row), why)
+        return [(row, why) for (row, why), ok in zip(members, fits) if not ok]
+
+    def _narrow(self, path, row):
+        """The existing folder inside `path` that the file belongs in, when there is one: a 2025
+        tax form goes to Taxes/2025, not next to it in Taxes."""
+        if path not in self.existing:
+            return path
+        for inner in self.existing:
+            if inner.startswith(path + '/') and '/' not in inner[len(path) + 1:] and self._check(inner, [], row):
+                return self._narrow(inner, row)
+        return path
+
+    def _planned(self, rows):
+        planned = defaultdict(list)
+        for row in rows:
+            if row['id'] in self.placed and self.placed[row['id']][0] not in self.existing:
+                planned[self.placed[row['id']][0]].append(row)
+        return planned
+
+    def _folder_listing(self, planned):
+        """Every existing and planned folder with examples; names alone when that is too long."""
+        folders = sorted(set(self.existing) | set(planned), key=str.casefold)
+        lines = [self._existing_line(path) if path in self.existing else
+                 f'- {path} ({len(planned[path])} files): ' + '; '.join(
+                     f"{row['name']} ({row['what'][:60]})" for row in planned[path][:2])
+                 + (f'; names in its files: {self._known_by(planned[path])}' if self._known_by(planned[path]) else '')
+                 for path in folders]
+        listing = '\n'.join(['Folders:', *lines])
+        if len(listing) > LISTING_CHARS:
+            listing = '\n'.join(['Folders:', *(f'- {path}' for path in folders)])
+        return folders, listing
+
+    @staticmethod
+    def _known_by(members):
+        """The things at least two of a planned folder's files name, most common first: what the
+        folder is about beyond its name (a course code's title, a project's client)."""
+        spelling = defaultdict(Counter)
+        for row in members:
+            for thing in row['things']:
+                spelling[label_key(thing)][thing] += 1
+        shared = sorted((-sum(count.values()), key) for key, count in spelling.items() if sum(count.values()) >= 2)
+        return ', '.join(spelling[key].most_common(1)[0][0] for _, key in shared[:4])
