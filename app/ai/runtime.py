@@ -10,9 +10,14 @@ from app.ai.quotes import choices as quote_choices, numbered as numbered_quotes,
 from app.ai.prompts import (FOLDER_ROLE_PROMPT, SEARCH_REVIEW_PROMPT, SEARCH_NAME_REVIEW_PROMPT, SEARCH_TERMS_PROMPT, SEARCH_SCOPE_PROMPT, SEARCH_SCOPE_ROLES,
                             CATALOG_PROMPT, CATALOG_LITERAL_PROMPT, GROUPS_PROMPT,
                             MATCH_PROMPT, REVIEW_PROMPT)
+from app.ai.prompts import (BELONGS_PROMPT, CATEGORY_PROMPT, DISCOVER_PROMPT, FILE_PROMPT, FOLDER_NAME_PROMPT,
+                            FITS_PROMPT, JOIN_PROMPT, MERGE_PROMPT, NAMED_PROMPT, ORGANIZER_PROMPTS, PLACE_PROMPT,
+                            SAME_PROMPT)
 from app.ai.search_query import rewrite_search
 
 PARALLEL_VRAM_GB = 7.5
+# One path component: separators and characters that are invalid in file names cannot occur.
+FOLDER_NAME = {'type': 'string', 'maxLength': 60, 'pattern': '^[^/\\\\:*?"<>|]*$'}
 log = logging.getLogger(__name__)
 
 
@@ -46,6 +51,12 @@ def _valid(value, schema):
 
 def _string(item, rule):
     return isinstance(item, str) and rule.get('minLength', 0) <= len(item.strip()) <= rule['maxLength']
+
+
+# The answer to FILE_PROMPT and its output allowance.
+FILE_SCHEMA = _schema(what=_text(200, 1), things={'type': 'array', 'maxItems': 4, 'items': {**FOLDER_NAME, 'minLength': 1}},
+                      category={**FOLDER_NAME, 'maxLength': 40, 'minLength': 1})
+FILE_TOKENS = 180
 
 
 def _split_existing(rows, existing):
@@ -104,7 +115,8 @@ class AIRuntime(ModelRuntime):
         raw = server.chat(system, user, max_tokens or settings["max_tokens"],
                                 settings["temperature"] if temperature is None else temperature,
                                 schema=schema, grammar=grammar,
-                                check_context=system in (GROUPS_PROMPT, MATCH_PROMPT, REVIEW_PROMPT, SEARCH_SCOPE_PROMPT))
+                                check_context=system in ORGANIZER_PROMPTS
+                                or system in (GROUPS_PROMPT, MATCH_PROMPT, REVIEW_PROMPT, SEARCH_SCOPE_PROMPT))
         if cancelled and cancelled():
             raise InterruptedError("Planning stopped")
         return raw
@@ -129,6 +141,77 @@ class AIRuntime(ModelRuntime):
         schema = _schema(what=_text(100, 1), role={'enum': ['unit', 'collection', 'uncertain']})
         value = self._answer(FOLDER_ROLE_PROMPT, evidence, schema, 80, status_cb, cancelled)
         return {'what': value['what'].strip(), 'role': value['role']}
+
+    def describe_file(self, text, status_cb=None, cancelled=None):
+        """{'what', 'things', 'category'}: what one file is, the named things it is about and its kind."""
+        value = self._answer(FILE_PROMPT, text, FILE_SCHEMA, FILE_TOKENS, status_cb, cancelled)
+        return {'what': ' '.join(value['what'].split()), 'things': [' '.join(thing.split()) for thing in value['things']],
+                'category': ' '.join(value['category'].split())}
+
+    def judge_named(self, listing, index, label, status_cb=None, cancelled=None):
+        """{'kind', 'folder'} for one named label, judged against the whole label listing."""
+        schema = _schema(kind={'enum': ['thing', 'owner', 'date', 'none']}, folder=FOLDER_NAME)
+        return self._answer(NAMED_PROMPT, f'{listing}\n\nJudge {index}: {label}', schema, 60, status_cb, cancelled)
+
+    def same_thing(self, first_text, second_text, status_cb=None, cancelled=None):
+        """An isolated yes/no judgment: do two labels or folders name the same thing (or one a part of the other)?"""
+        schema = _schema(same={'type': 'boolean'})
+        return self._answer(SAME_PROMPT, f'First: {first_text}\n\nSecond: {second_text}', schema, 12,
+                            status_cb, cancelled)['same']
+
+    def discover_groups(self, listing, count, status_cb=None, cancelled=None):
+        """[{'folder', 'members'}] proposed among `count` numbered files; members are 1-based numbers; unverified."""
+        group = _schema(folder={**FOLDER_NAME, 'minLength': 1},
+                        members={'type': 'array', 'minItems': 2, 'items': {'enum': list(range(1, count + 1))}})
+        schema = _schema(groups={'type': 'array', 'maxItems': max(1, count // 2), 'items': group})
+        raw = self._generate(DISCOVER_PROMPT, listing, status_cb, cancelled, schema=schema,
+                             max_tokens=40 * max(1, count // 2) + 32, temperature=0)
+        try:
+            groups = json.loads(raw)['groups']
+            if not isinstance(groups, list) or not all(
+                    isinstance(group, dict) and set(group) == {'folder', 'members'} and isinstance(group['folder'], str)
+                    and isinstance(group['members'], list)
+                    and all(type(member) is int and 1 <= member <= count for member in group['members'])
+                    for group in groups):
+                raise ValueError('groups outside the requested form')
+        except (ValueError, TypeError, KeyError) as error:
+            raise LLMServerError('The local model returned invalid file groups') from error
+        return [{'folder': ' '.join(group['folder'].split()), 'members': sorted(set(group['members']))} for group in groups]
+
+    def judge_category(self, listing, index, label, status_cb=None, cancelled=None):
+        """{'kind', 'folder'} for one category label, judged against the whole category listing."""
+        schema = _schema(kind={'enum': ['useful', 'vague']}, folder=FOLDER_NAME)
+        return self._answer(CATEGORY_PROMPT, f'{listing}\n\nJudge {index}: {label}', schema, 60, status_cb, cancelled)
+
+    def propose_merge(self, listing, folder, status_cb=None, cancelled=None):
+        """Another listed folder a model proposes for one planned folder's files ("" for none); unverified."""
+        schema = _schema(target=_text(160))
+        return self._answer(MERGE_PROMPT, f'{listing}\n\nCheck folder: {folder}', schema, 60, status_cb, cancelled)['target']
+
+    def check_join(self, first_text, second_text, status_cb=None, cancelled=None):
+        """An isolated yes/no judgment: do the first folder's files belong in the second folder?"""
+        schema = _schema(join={'type': 'boolean'})
+        return self._answer(JOIN_PROMPT, f'First folder: {first_text}\n\nSecond folder: {second_text}', schema, 12,
+                            status_cb, cancelled)['join']
+
+    def name_folder(self, folder_text, status_cb=None, cancelled=None):
+        """A folder name that fits all of a planned folder's files (possibly its current one)."""
+        schema = _schema(purpose=_text(80), name={**FOLDER_NAME, 'minLength': 1})
+        return ' '.join(self._answer(FOLDER_NAME_PROMPT, folder_text, schema, 50, status_cb, cancelled)['name'].split())
+
+    def place_file(self, listing, file_text, status_cb=None, cancelled=None):
+        """The listed folder a model proposes for one file, as written ("" for none); unverified."""
+        schema = _schema(**{'for': _text(80), 'folder': _text(160)})
+        return self._answer(PLACE_PROMPT, f'{listing}\n\n{file_text}', schema, 80, status_cb, cancelled)['folder']
+
+    def check_fit(self, folder_text, file_text, status_cb=None, cancelled=None, *, strict=True):
+        """An isolated yes/no judgment: does this one file belong in this one folder? The strict form
+        guards existing folders and purpose groups; the other lets a leftover join a planned folder
+        for the same course or project even when the file does not name it."""
+        # Naming what the two have in common first makes the verdict follow from it.
+        schema = _schema(common=_text(80), fits={'type': 'boolean'})
+        prompt = FITS_PROMPT if strict else BELONGS_PROMPT
+        return self._answer(prompt, f'{folder_text}\n\n{file_text}', schema, 40, status_cb, cancelled)['fits']
 
     def describe_search_folders(self, evidence, status_cb=None, cancelled=None):
         if not evidence:
