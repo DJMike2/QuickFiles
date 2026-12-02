@@ -107,7 +107,7 @@ class SettingsDialog(QDialog):
         self.install.clicked.connect(self._setup)
         engine_row.addWidget(self.install)
         column.addWidget(engine_group)
-        column.addWidget(_note("One local AI model organizes files and describes images for search."))
+        column.addWidget(_note("One local AI model reads text and pictures, for organizing and for search."))
         column.addStretch()
         return page
 
