@@ -409,7 +409,7 @@ class MainWindow(QMainWindow):
                     shortcuts_movable=shortcuts, executables_movable=executables,
                     cache_path=self.config.app_data_dir / "organizer_cache.db").scan(
                         root, exclude_patterns=excludes,
-                        progress_cb=lambda n, total, name: status(f"Scanning… {n:,} files"))
+                        progress_cb=lambda count, total, name: status(f"Scanning… {count:,} files"))
             if cancelled():
                 raise InterruptedError("Planning stopped")
             return inventory, plan

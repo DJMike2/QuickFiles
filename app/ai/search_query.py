@@ -1,3 +1,4 @@
+"""Turn a typed search request into filters and a subject, by majority of three model drafts."""
 import calendar
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor

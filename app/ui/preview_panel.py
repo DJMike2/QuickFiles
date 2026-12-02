@@ -62,11 +62,11 @@ class DiffItemDelegate(QStyledItemDelegate):
         if node is None:
             super().paint(painter, option, index)
             return
-        opt = QStyleOptionViewItem(option)
-        self.initStyleOption(opt, index)
-        opt.text = ""
-        style = opt.widget.style() if opt.widget else QStyle()
-        style.drawControl(QStyle.CE_ItemViewItem, opt, painter, opt.widget)
+        item = QStyleOptionViewItem(option)
+        self.initStyleOption(item, index)
+        item.text = ""
+        style = item.widget.style() if item.widget else QStyle()
+        style.drawControl(QStyle.CE_ItemViewItem, item, painter, item.widget)
         state = STATES.get(node.diff_state)
         selected = bool(option.state & QStyle.State_Selected)
         if selected:
@@ -77,9 +77,9 @@ class DiffItemDelegate(QStyledItemDelegate):
             color = option.palette.text().color()
         name = ("📁 " if node.is_dir else "   ") + node.name
         suffix = f"  [{state[0]}]" if state else ""
-        rect = opt.rect.adjusted(4, 0, -4, 0)
-        if not opt.icon.isNull():
-            rect = rect.adjusted(opt.decorationSize.width() + 4, 0, 0, 0)
+        rect = item.rect.adjusted(4, 0, -4, 0)
+        if not item.icon.isNull():
+            rect = rect.adjusted(item.decorationSize.width() + 4, 0, 0, 0)
         font = QFont(option.font)
         font.setBold(node.diff_state in {"new", "created_dir"})
         painter.save()
@@ -764,7 +764,7 @@ class PreviewPanel(QWidget):
             self.editRejected.emit(report.rejected_actions[0][1])
             return False
         candidate.actions = report.valid_actions
-        candidate.excluded_count = self.inventory.total_files - len({a.src_rel for a in candidate.actions})
+        candidate.excluded_count = self.inventory.total_files - len({action.src_rel for action in candidate.actions})
         # Let Qt finish closing the editor before resetting its model.
         self._pending_edit = True
 

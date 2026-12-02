@@ -409,7 +409,7 @@ static unsigned pick_threads(const std::wstring& path) {
     return ok && !result.IncursSeekPenalty ? cap : 1;
 #else
     (void)path;
-    // Unknown storage: avoid parallel random reads by default; --threads can opt in.
+    // Unknown storage: avoid parallel random reads by default; the THREADS argument can opt in.
     return 1;
 #endif
 }

@@ -1,5 +1,6 @@
-# Display one search or its history as an interactive graph.
-# Click and hover signals pass file records to the enclosing panel.
+"""One search, or the session's search history, as an interactive graph.
+
+Click and hover signals pass file records to the enclosing panel."""
 
 from __future__ import annotations
 
@@ -363,7 +364,7 @@ class SearchGraphWidget(QWidget):
 
         def swap_scene() -> None:
             fade_out.deleteLater()
-            render()  # Rebuild connections and nodes without changing the API.
+            render()
             fresh_items = self._scene.items()
             for item in fresh_items:
                 item.setOpacity(0.0)
@@ -460,7 +461,7 @@ class SearchGraphWidget(QWidget):
             query = record["query"]
             count = len(record["results"])
             node = _Node(query, f"{count} files", "history_entry",
-                         lambda idx=history_index: self.show_history_item(idx), "#c4b5fd")
+                         lambda chosen=history_index: self.show_history_item(chosen), "#c4b5fd")
             self._scene.addItem(node)
             if len(recent) == 1:
                 angle = math.pi / 2
@@ -485,24 +486,24 @@ class SearchGraphWidget(QWidget):
 
     @staticmethod
     def _type_color(file_type: str) -> str:
-        ext = file_type.lower().lstrip(".")
-        if ext in {"pdf"}:
+        extension = file_type.lower().lstrip(".")
+        if extension in {"pdf"}:
             return "#fb7185"
-        if ext in {"doc", "docx", "odt", "txt", "rtf"}:
+        if extension in {"doc", "docx", "odt", "txt", "rtf"}:
             return "#60a5fa"
-        if ext in {"png", "jpg", "jpeg", "gif", "webp"}:
+        if extension in {"png", "jpg", "jpeg", "gif", "webp"}:
             return "#c4b5fd"
-        if ext in {"py", "js", "jsx", "cpp", "c", "h", "hpp", "java", "ts", "tsx", "rs"}:
+        if extension in {"py", "js", "jsx", "cpp", "c", "h", "hpp", "java", "ts", "tsx", "rs"}:
             return "#4ade80"
-        if ext in {"xls", "xlsx", "csv", "ods"}:
+        if extension in {"xls", "xlsx", "csv", "ods"}:
             return "#34d399"
-        if ext in {"ppt", "pptx", "key"}:
+        if extension in {"ppt", "pptx", "key"}:
             return "#fb923c"
-        if ext in {"zip", "rar", "7z", "tar"}:
+        if extension in {"zip", "rar", "7z", "tar"}:
             return "#facc15"
-        if ext in {"mp4", "mov", "webm", "avi"}:
+        if extension in {"mp4", "mov", "webm", "avi"}:
             return "#22d3ee"
-        if ext in {"mp3", "wav", "flac", "m4a"}:
+        if extension in {"mp3", "wav", "flac", "m4a"}:
             return "#f0abfc"
         return "#fcd34d"
 
@@ -510,7 +511,7 @@ class SearchGraphWidget(QWidget):
         # Switch back to the standard query-in-center / files-around-it view.
         self._scene.clear()
         # Highest score first.
-        ranked = sorted(payload["results"], key=lambda x: x["score"], reverse=True)
+        ranked = sorted(payload["results"], key=lambda result: result["score"], reverse=True)
         results = ranked[:self.max_results]
         total = len(ranked)
 
@@ -540,7 +541,7 @@ class SearchGraphWidget(QWidget):
             file_type = item["type"] or "FILE"  # Empty for files without an extension.
             # We still rank by score, but don't show any numerical match rating.
             node = _Node(filename, file_type.upper(), "file",
-                         lambda p=path: self.file_clicked.emit(p),
+                         lambda target=path: self.file_clicked.emit(target),
                          self._type_color(file_type),
                          # Keep the most recently hovered file visible in the
                          # right panel after the cursor leaves the circle.

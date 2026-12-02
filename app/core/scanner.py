@@ -115,7 +115,7 @@ class Scanner:
         self.root = resolve_safe(root)
         self._root_string = str(self.root)
         self.exclude_patterns = exclude_patterns or []
-        self.progress_cb = progress_cb or (lambda n, total, name: None)
+        self.progress_cb = progress_cb or (lambda count, total, name: None)
         self.cancelled = cancelled or (lambda: False)
         self.threads = int(threads)
         if not 0 <= self.threads <= 64:
