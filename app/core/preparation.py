@@ -3,7 +3,7 @@ import logging
 from pathlib import Path
 import sys
 
-from app.ai.evidence import ContentEvidence, extract_evidence
+from app.core.file_reading import ContentEvidence, extract_evidence
 from app.constants import EXECUTABLE_EXTENSIONS, SHORTCUT_EXTENSIONS
 from app.core.blocked_paths import checked_path
 from app.core.file_kinds import kind_of

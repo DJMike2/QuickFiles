@@ -8,7 +8,7 @@ import re
 import sqlite3
 import unicodedata
 
-from app.ai.evidence import compact
+from app.core.file_reading import compact
 
 log = logging.getLogger(__name__)
 
