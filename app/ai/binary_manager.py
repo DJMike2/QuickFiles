@@ -17,7 +17,7 @@ from pathlib import Path
 from app.ai.model_downloader import download_file
 
 log = logging.getLogger(__name__)
-ENGINE_RELEASE = "b11869"
+ENGINE_RELEASE = "b12911"
 
 
 class BinaryManager:
@@ -140,7 +140,7 @@ class BinaryManager:
             if upgrade or self.gpu_binary_path is None:
                 system = "win" if sys.platform == "win32" else "ubuntu"
                 suffix = r"\.zip" if system == "win" else r"\.tar\.gz"
-                cuda_version = "13.4" if arch == "arm64" else "12.4" if system == "win" else "12.8"
+                cuda_version = "13.5" if arch == "arm64" else "12.4" if system == "win" else "12.8"
                 tag = f"cuda-{cuda_version}" if variant == "cuda" else "vulkan"
                 gpu = find_asset([rf"^llama-{ENGINE_RELEASE}-bin-{system}-{re.escape(tag)}-{arch}{suffix}$"])
                 if gpu:
