@@ -40,7 +40,7 @@ class Preparation:
             raise ValueError('File changed since inventory; scan again')
         key = cache_key('content-evidence-v4', str(root), entry.rel_path, before, self.readers)
         stored = self.cache.get(key)
-        if isinstance(stored, dict) and stored.get('status') in CACHED and set(stored) == {'status', 'text', 'limitation'} and all(
+        if isinstance(stored, dict) and stored.get('status') in CACHED and set(stored) == {'status', 'text'} and all(
                 isinstance(value, str) for value in stored.values()):
             evidence = ContentEvidence(**stored)
             self.cache_hits += 1
