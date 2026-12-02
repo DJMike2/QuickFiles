@@ -24,8 +24,9 @@ STATES = {
     "new": ("Moved here", "#0077bb", "#55bbff"),
     "created_dir": ("New folder", "#1a7a1a", "#55e055"),
     "removed": ("Removed", "#cc1111", "#ff5555"),
+    "trashed": ("Duplicate, to Trash", "#cc1111", "#ff5555"),
 }
-STRUCK = {"removed"}
+STRUCK = {"removed", "trashed"}
 
 
 def _display_reason(action):
@@ -35,6 +36,9 @@ def _display_reason(action):
 
 def _tooltip(node, after):
     action = node.action
+    if action and action.type == "trash":
+        return "\n".join(["🔴 Exact duplicate", f"  Same contents as:  {action.dst_rel}",
+                          "  Goes to the Trash when you apply; Undo copies it back."])
     if action and not node.is_dir:
         lines = ["🔵 Moved here", f"  From:  {action.src_rel}", f"  To:    {action.dst_rel}"]
         if action.reason:
@@ -466,8 +470,12 @@ class PreviewPanel(QWidget):
             line.setFrameShape(QFrame.HLine)
             line.setStyleSheet("color:#ddd;")
             self.details.addWidget(line)
-            self._row("From", action.src_rel)
-            self._row("To", action.dst_rel)
+            if action.type == "trash":
+                self._row("Same contents as", action.dst_rel)
+                self._row("On apply", "Goes to the Trash. Undo copies it back.")
+            else:
+                self._row("From", action.src_rel)
+                self._row("To", action.dst_rel)
             self._row("Reason", _display_reason(action))
         self.details.addStretch()
 
@@ -549,6 +557,8 @@ class PreviewPanel(QWidget):
         actions = copy.deepcopy(self.plan.actions)
         changed = False
         for action in actions:
+            if action.type == "trash":
+                continue  # its dst_rel names the copy that stays, not a destination
             if action.dst_rel == old or (node.is_dir and action.dst_rel.startswith(old + "/")):
                 action.dst_rel = new + action.dst_rel[len(old):]
                 action.reason = "Destination edited in preview"
@@ -622,12 +632,14 @@ class PreviewPanel(QWidget):
 
     def _retarget_file(self, node, new_rel, actions):
         source = node.action.src_rel if node.action else node.rel_path
+        # Moving a duplicate in the preview means keeping it: it no longer goes to the Trash.
+        actions = [action for action in actions if not (action.type == "trash" and action.src_rel == source)]
         if new_rel == source:
-            remaining = [action for action in actions if action.dst_rel != node.rel_path]
+            remaining = [action for action in actions if action.type == "trash" or action.dst_rel != node.rel_path]
             return None if len(remaining) == len(actions) else remaining
         changed = False
         for action in actions:
-            if action.dst_rel == node.rel_path:
+            if action.type != "trash" and action.dst_rel == node.rel_path:
                 action.dst_rel = new_rel
                 action.type = "move"
                 action.reason = "Moved in preview"
@@ -640,7 +652,7 @@ class PreviewPanel(QWidget):
     def _retarget_folder(self, node, new_rel, actions, displaced):
         prefix = node.rel_path + "/"
         for action in actions:
-            if action.dst_rel == node.rel_path or action.dst_rel.startswith(prefix):
+            if action.type != "trash" and (action.dst_rel == node.rel_path or action.dst_rel.startswith(prefix)):
                 action.dst_rel = new_rel + action.dst_rel[len(node.rel_path):]
                 if action.type != "mkdir":
                     action.type = "move"
