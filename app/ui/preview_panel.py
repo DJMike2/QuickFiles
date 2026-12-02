@@ -461,7 +461,9 @@ class PreviewPanel(QWidget):
         self._row("Status", state[0] if state else "Unchanged",
                   (state[2] if self._dark else state[1]) if state else "#888")
         if self.inventory and node.rel_path in self.inventory.protected_directories:
-            self._row("Protected", "Folder kept unchanged. Contents are excluded from this scan.", "#888")
+            note = self.inventory.folder_notes.get(node.rel_path, '').rstrip('.')
+            self._row("Protected", (note + ". " if note else "") +
+                      "Folder kept unchanged. Contents are excluded from this scan.", "#888")
         if node.action:
             action = node.action
             line = QFrame()
