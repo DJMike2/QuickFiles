@@ -757,7 +757,7 @@ class PreviewPanel(QWidget):
             return False
         candidate = OrganizationPlan(self.plan.root, actions, list(self.plan.warnings),
                                      authorization=self.plan.authorization)
-        report = Validator(Path(self.plan.root), allow_suffix_on_collision=False,
+        report = Validator(Path(self.plan.root),
                            shortcuts_movable=self.shortcuts_movable,
                            executables_movable=self.executables_movable).validate_plan(candidate)
         if report.rejected_actions:

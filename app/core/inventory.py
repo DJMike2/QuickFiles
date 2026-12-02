@@ -20,7 +20,6 @@ class ScanInventory:
     entries: list[FileEntry] = field(default_factory=list)
     directories: list[str] = field(default_factory=list)
     protected_directories: list[str] = field(default_factory=list)
-    content_read_bytes: int = 1200
     skipped_count: int = 0
     error_count: int = 0
     authorization: dict = field(default_factory=dict)

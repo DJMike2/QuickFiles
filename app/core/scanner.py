@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 
-from app.constants import CONSERVATIVE_EXTENSIONS, DEFAULT_CONTENT_READ_BYTES
+from app.constants import CONSERVATIVE_EXTENSIONS
 from app.core.blocked_paths import blocked_roots, resolve_safe, validate_root_selection
 from app.core.inventory import FileEntry, ScanInventory
 from app.core.naming import relative_parts
@@ -111,11 +111,9 @@ def _read_output(pipe, chunks, stop):
 
 
 class Scanner:
-    def __init__(self, root: Path, *, content_read_bytes=DEFAULT_CONTENT_READ_BYTES,
-                 exclude_patterns=None, progress_cb=None, cancelled=None, threads=0, filing_folders=None):
+    def __init__(self, root: Path, *, exclude_patterns=None, progress_cb=None, cancelled=None, threads=0, filing_folders=None):
         self.root = resolve_safe(root)
         self._root_string = str(self.root)
-        self.content_read_bytes = content_read_bytes
         self.exclude_patterns = exclude_patterns or []
         self.progress_cb = progress_cb or (lambda n, total, name: None)
         self.cancelled = cancelled or (lambda: False)
@@ -135,7 +133,7 @@ class Scanner:
         if not self.binary_path.is_file():
             raise OSError("Native scanner is missing. Run 'python tools/build_scanner.py' "
                           "or install a build containing the scanner binary.")
-        inventory = ScanInventory(root=str(self.root), content_read_bytes=self.content_read_bytes)
+        inventory = ScanInventory(root=str(self.root))
         # Close the policy before launching to support Windows file sharing.
         with _scratch_dir() as temporary:
             policy = temporary / "policy.bin"

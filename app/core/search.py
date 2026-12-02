@@ -206,8 +206,7 @@ class FileSearch:
 
         def read(entry):
             try:
-                return read_content(entry, 64 * 1024, max_chars=self.excerpt_chars, detailed=True,
-                                    cancelled=cancelled)
+                return read_content(entry, 64 * 1024, max_chars=self.excerpt_chars, cancelled=cancelled)
             except (OSError, ValueError, RuntimeError) as exc:
                 return exc  # Raised again in walk order below.
 
