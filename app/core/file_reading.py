@@ -229,30 +229,6 @@ class _HTMLText(HTMLParser):
             self.parts.append(data)
 
 
-def literal_passages(source, width=140, count=16):
-    """Finite support choices copied from evidence, including Unicode verbatim.
-
-    Constraining quote outputs to these passages prevents transport/copy mistakes
-    from rejecting an otherwise sound judgment. Relevance still needs semantic
-    matching and independent review; a literal passage alone is not approval.
-    """
-    source = compact(source)
-    passages, start = [], 0
-    while start < len(source) and len(passages) < count:
-        end = min(len(source), start+width)
-        if end < len(source):
-            boundary = source.rfind(' ', start+width//2, end)
-            if boundary > start:
-                end = boundary
-        value = source[start:end].strip()
-        if value:
-            passages.append(value)
-        start = end
-        while start < len(source) and source[start].isspace():
-            start += 1
-    return list(dict.fromkeys(passages))
-
-
 def _xml_text(archive, member, budget):
     with archive.open(member) as stream:
         xml = stream.read(budget).decode("utf-8", "replace")

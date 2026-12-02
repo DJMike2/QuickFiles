@@ -4,11 +4,8 @@ import json
 import logging
 from contextlib import closing
 from pathlib import Path
-import re
 import sqlite3
-import unicodedata
 
-from app.core.file_reading import compact
 
 log = logging.getLogger(__name__)
 
@@ -51,22 +48,3 @@ class LocalCache:
 
 def cache_key(*values):
     return hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-
-
-def validate_profile(value, evidence):
-    def normalized(text):
-        return re.sub(r'[^\w]+', '', unicodedata.normalize('NFKC', text).casefold())
-
-    fields = ('description', 'scope_kind', 'scope', 'topic', 'quote')
-    if value.get('scope_kind') not in {'course', 'client', 'project', 'topic', 'kind', 'unknown', 'mixed'}:
-        raise ValueError('Invalid profile scope')
-    for name, limit in (('description', 200), ('topic', 96), ('quote', 140)):
-        if not isinstance(value.get(name), str) or len(value[name]) > limit:
-            raise ValueError('Invalid profile text')
-    if (not isinstance(value.get('scope'), list) or len(value['scope']) > 4
-            or any(not isinstance(name, str) or not normalized(name)
-                   or normalized(name) not in normalized(evidence) for name in value['scope'])):
-        raise ValueError('Every supplied identity must occur in this item evidence')
-    if value['scope_kind'] != 'unknown' and (not value['quote'] or compact(value['quote']) not in compact(evidence)):
-        raise ValueError('A non-unknown profile needs an exact supporting passage; zero is only valid for unknown')
-    return {name: value[name] for name in fields}
