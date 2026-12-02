@@ -157,7 +157,7 @@ class Executor:
                 report = Validator(
                     self.root, shortcuts_movable=self.shortcuts_movable,
                     executables_movable=self.executables_movable,
-                ).validate_plan(OrganizationPlan(str(self.root), [action]), self._folders)
+                ).validate_plan(OrganizationPlan(str(self.root), [action]), self._folders, fresh=False)
                 if report.rejected_actions:
                     raise ValueError(report.rejected_actions[0][1])
                 action = report.valid_actions[0]
@@ -178,6 +178,7 @@ class Executor:
                 self._ensure_parents(batch_id, destination)
                 op_id = self._record(batch_id, action.type, source, destination, checksum)
                 if action.type == "mkdir":
+                    self._folders.check(destination)
                     destination.mkdir()
                     self._folders.created(destination)
                 else:
