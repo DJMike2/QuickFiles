@@ -89,8 +89,9 @@ class FolderAuthorization:
     def moved(self, source, destination):
         del self.records[self.key(source.parent)]['entries'][source.name]
         self.records[self.key(destination.parent)]['entries'][destination.name] = entry_state(destination.stat())
-        self.check(source)
-        self.check(destination)
+        checked = set()
+        self.check(source, checked=checked)
+        self.check(destination, checked=checked)
 
 
 def _extension(name):

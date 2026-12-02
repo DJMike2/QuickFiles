@@ -184,8 +184,9 @@ class Executor:
                     # Check again after parent creation/journaling, immediately before mutation.
                     if identity(source.stat()) != action.source_identity:
                         raise ValueError('Source changed before moving; scan again')
-                    self._folders.check(source)
-                    self._folders.check(destination)
+                    checked = set()
+                    self._folders.check(source, checked=checked)
+                    self._folders.check(destination, checked=checked)
                     safe_move(source, destination)
                 moved = True
                 # Once a move starts, finish verifying that file even if cancellation arrives.
