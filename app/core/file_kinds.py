@@ -1,4 +1,4 @@
-"""Format metadata for broad organization; it never asserts unseen file contents."""
+"""A file's kind, type and size as people read them, from its name and metadata alone."""
 from pathlib import PurePosixPath
 import re
 
@@ -31,3 +31,11 @@ def type_label(name, *, is_dir=False, executable=False):
     # Compressed tarballs are known by both parts: "TAR.GZ archive".
     shown = ''.join(suffixes[-2:]) if kind == 'archive' and suffixes[-2:-1] == ['.tar'] else extension
     return f'{shown[1:].upper()} {KIND_NOUNS[kind] if kind else "file"}'
+
+
+def size_text(size):
+    """A byte count as people read it: "1.4 MB"."""
+    for unit, scale in (('GB', 1e9), ('MB', 1e6), ('KB', 1e3)):
+        if size >= scale:
+            return f'{size / scale:,.1f} {unit}'
+    return f'{size} bytes'
