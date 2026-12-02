@@ -13,6 +13,12 @@ about (most specific first) and its general category. Grouping turns them into f
 3. Readable files still without a folder: the model proposes sets that serve one purpose (a trip,
    an apartment, a job), with all of them in view; each member is confirmed on its own.
 4. The categories of the files still without a folder are judged and paired like the named labels.
+5. Duplicate planned folders become one. Candidates are the pairs the model proposes with every
+   folder in view (each naming the other) and the pairs whose names share a word; two folders for
+   named things join only when an isolated check finds them to be the same thing, two category
+   folders only when it finds the same kind of file. A planned folder proposed for an existing
+   one joins it file by file, as a new subfolder when that folder keeps its files in subfolders.
+   A named thing's folder never dissolves into a general category.
 A new folder needs at least two files. Every move into an existing folder is confirmed per file,
 because existing folders are the user's own and a wrong addition there is the costliest mistake;
 a file confirmed for an existing folder goes into the subfolder of it that fits, when one does."""
@@ -129,6 +135,7 @@ class Grouping:
                                describe=False)
         verdicts = self._unify(categories, verdicts, 'useful', self.runtime.check_join)
         self._assign(categories, verdicts, 'useful', 'Same kind of file: {}')
+        self._merge_folders(rows)
         return self.placed
 
     @staticmethod
@@ -479,6 +486,94 @@ class Grouping:
         if len(listing) > LISTING_CHARS:
             listing = '\n'.join(['Folders:', *(f'- {path}' for path in folders)])
         return folders, listing
+
+    def _merge_folders(self, rows):
+        planned = self._planned(rows)
+        folders, listing = self._folder_listing(planned)
+        if len(folders) < 2 or not planned:
+            return
+
+        def propose(name):
+            try:
+                target = self._resolve(self.runtime.propose_merge(listing, name, self.progress, self.cancelled), new=False)
+            except LLMServerError:
+                self._failed('Folder merge proposal failed: %s', name, exc_info=True)
+                return None
+            return target if target in folders and target != name else None
+        names = sorted(planned, key=str.casefold)
+        with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+            targets = dict(zip(names, pool.map(propose, names)))
+        # The model proposes a target for each planned folder with every folder in view. Two
+        # planned folders are a candidate pair only when each names the other (Photos, Images): a
+        # one-sided proposal is the model's habit of always picking something. Existing folders
+        # cannot propose, so a proposal to join one is enough; its files are confirmed one by one
+        # (Specifications next to Specs, Kyoto next to Photos/Japan 2025).
+        pairs = set()
+        for name, target in targets.items():
+            if target in self.existing:
+                pairs.add((name, target))
+            elif target and targets.get(target) == name:
+                pairs.add(tuple(sorted((name, target), key=lambda folder: (len(planned[folder]), folder))))
+        # Two planned folders whose names share a word may also be one thing under two names
+        # (Chelan Lake, Lake Chelan Trip): a candidate pair unless their labels were already
+        # compared and found different. Every pair gets one isolated check below.
+        words = {name: self._words(name) for name in names}
+        spread = Counter(word for found in words.values() for word in found)
+        for first in names:
+            for second in names:
+                shared = words[first] & words[second]
+                if first < second and any(spread[word] <= COMMON_WORD_LABELS for word in shared) \
+                        and frozenset((label_key(first), label_key(second))) not in self.different:
+                    pairs.add(tuple(sorted((first, second), key=lambda folder: (len(planned[folder]), folder))))
+        pairs = sorted(pairs)
+
+        def joins(pair):
+            # Merging unifies duplicates; it never lets one folder absorb another. Two category
+            # folders must hold the same kind of file, two folders for things must name the same
+            # thing, and folders of different kinds stay apart.
+            source, target = pair
+            if target in self.existing:
+                return True  # its files are confirmed one by one below
+            categories = (source in self.categories, target in self.categories)
+            if categories[0] != categories[1]:
+                return False
+            check = self.runtime.same_thing if source in set(self.things.values()) else self.runtime.check_join
+            try:
+                return check(self._folder_text(source, planned[source]), self._folder_text(target, planned[target]),
+                             self.progress, self.cancelled)
+            except LLMServerError:
+                self._failed('Folder merge check failed: %s -> %s', source, target, exc_info=True)
+                return False
+        with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+            accepted = [pair for pair, ok in zip(pairs, pool.map(joins, pairs)) if ok]
+        moved = set()
+        for source, target in sorted(accepted, key=lambda pair: len(planned[pair[0]])):
+            if source in moved or target in moved or source not in planned:
+                continue
+            members = [(row, self.placed.pop(row['id'])[1]) for row in planned.pop(source)]
+            if target in self.existing:
+                rest = self._confirm(target, members)
+                # An existing folder that keeps its files in subfolders (School/PHYS 211) gets
+                # this one as a new subfolder; otherwise the files join it directly.
+                if any(path.startswith(target + '/') for path in self.existing) and len(members) - len(rest) >= 2:
+                    inside = f'{target}/{source}'
+                    self.placed.update({row['id']: (inside, why) for row, why in members
+                                        if self.placed.get(row['id'], ('',))[0] == target})
+                    self.new.update({key: inside for key, name in self.new.items() if name == source})
+                    self.new[label_key(inside)] = inside
+                    target = inside
+            else:
+                rest = []
+                self.placed.update({row['id']: (target, why) for row, why in members})
+            kept = len(members) - len(rest)
+            planned[target] = planned.get(target, []) + [row for row, _ in members if self.placed.get(row['id'], ('',))[0] == target]
+            if len(rest) >= 2:
+                self.placed.update({row['id']: (source, why) for row, why in rest})
+                planned[source] = [row for row, _ in rest]
+            else:
+                moved.add(source)
+                self.new = {key: target if name == source else name for key, name in self.new.items()}
+            log.info('Folder merge: %s -> %s (%d of %d files)', source, target, kept, len(members))
 
     @staticmethod
     def _known_by(members):
