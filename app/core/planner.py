@@ -180,6 +180,25 @@ class Planner:
         words = re.findall(r'[^\W\d_]{3,}|\d{2,}', stem.casefold())
         return '' if any(word in found for word in words) else name + extension
 
+    @staticmethod
+    def _names(root, files, placed):
+        """{file id: the name it will have}: its own, or the clearer one proposed for it. Where that
+        name is already used in the folder the file ends up in, it is numbered ("Receipt 2.jpg")."""
+        folder = {row['id']: placed.get(row['id'], ('',))[0] for row in files}
+        names = {row['id']: row['name'] for row in files if not row['name_new']}
+        used = {(folder[identifier], name.casefold()) for identifier, name in names.items()}
+        for row in files:
+            if row['id'] in names:
+                continue
+            stem, extension = os.path.splitext(row['name_new'])
+            name, number = row['name_new'], 1
+            while (folder[row['id']], name.casefold()) in used or (root / folder[row['id']] / name).exists():
+                number += 1
+                name = f'{stem} {number}{extension}'
+            used.add((folder[row['id']], name.casefold()))
+            names[row['id']] = name
+        return names
+
     def _describe(self, root, files, copies):
         """Adds what, things and category to every file row (empty when the model gave no usable answer)."""
         order = sorted((row['name'] for row in files), key=str.casefold)
@@ -291,14 +310,22 @@ class Planner:
                 self._describe(root, files, copies)
             with log_stage(log, 'Grouping'):
                 placed = self._group(root, files, existing, existing_only)
+            # A watched arrival is applied without a preview, so it keeps its name.
+            names = {row['id']: row['name'] for row in files} if existing_only else self._names(root, files, placed)
             for row in files:
                 folder, why = placed.get(row['id'], ('', ''))
                 log.info('File %s -> %s (things: %s; category: %s)', row['rel_path'], folder or 'stays',
                          ' | '.join(row['things']) or '-', row['category'] or '-')
+                name = names[row['id']]
+                renamed = f"\nRenamed from {row['name']}: that name said nothing about the file." if name != row['name'] else ''
                 if folder:
-                    plan.actions.append(PlanAction('move', row['rel_path'], f"{folder}/{row['name']}", category=folder,
+                    plan.actions.append(PlanAction('move', row['rel_path'], f"{folder}/{name}", category=folder,
                                                    source_identity=row['source_identity'],
-                                                   reason=f"{row['what']}\nWhy here: {why}"))
+                                                   reason=f"{row['what']}\nWhy here: {why}{renamed}"))
+                elif renamed:
+                    plan.actions.append(PlanAction('rename', row['rel_path'], name, category='',
+                                                   source_identity=row['source_identity'],
+                                                   reason=row['what'] + renamed))
         self.check()
         report = Validator(root, shortcuts_movable=self.shortcuts_movable,
                            executables_movable=self.executables_movable).validate_plan(plan)
