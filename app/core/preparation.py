@@ -5,14 +5,15 @@ import shutil
 import sys
 
 from app.core.file_reading import ContentEvidence, extract_evidence
-from app.constants import EXECUTABLE_EXTENSIONS, SHORTCUT_EXTENSIONS
+from app.constants import EXECUTABLE_EXTENSIONS, SEARCH_KINDS, SHORTCUT_EXTENSIONS
 from app.core.blocked_paths import checked_path
 from app.core.file_state import identity
 from app.core.cache import LocalCache, cache_key
 
 log = logging.getLogger(__name__)
-# Results that stay true while a file and the available readers are unchanged; failed reads are not kept.
-CACHED = {'content', 'archive_listing'}
+# Results that stay true while a file and the available readers are unchanged. A scanned PDF can
+# take seconds to show that it has no text, so that answer is kept too; failed reads are not.
+CACHED = {'content', 'archive_listing', 'no_text'}
 
 
 class Preparation:
@@ -80,6 +81,11 @@ class Preparation:
                 self.progress(f'Reading files… {len(rows)+1:,}')
                 evidence, snapshot = self.read(root, entry)
                 basis = evidence.status if evidence.status in {'content', 'archive_listing'} else 'filename'
+                # A file without text that can be looked at is shown to the model as a picture.
+                if basis == 'filename' and entry.extension in SEARCH_KINDS['image']:
+                    basis = 'image'
+                elif entry.extension == '.pdf' and evidence.status == 'no_text':
+                    basis = 'scan'
                 rows.append({'id': len(rows) + 1, 'name': entry.filename, 'rel_path': entry.rel_path,
                              'size': state.st_size, 'modified': state.st_mtime, 'basis': basis,
                              'evidence': evidence.text if basis in {'content', 'archive_listing'} else '', 'source_identity': snapshot})
