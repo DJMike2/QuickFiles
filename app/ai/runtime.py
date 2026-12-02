@@ -87,7 +87,7 @@ class AIRuntime(ModelRuntime):
         return "Local AI ready" if self.available else "Local AI setup required"
 
     def _generate(self, system, user, status_cb=None, cancelled=None, *, max_tokens=None,
-                  temperature=None, schema=None, grammar=None):
+                  temperature=None, schema=None, grammar=None, images=()):
         if cancelled and cancelled():
             raise InterruptedError("Planning stopped")
         settings = self.model_manager.runtime_settings
@@ -96,7 +96,7 @@ class AIRuntime(ModelRuntime):
         # reserves its share before it starts.
         raw = server.chat(system, user, max_tokens or settings["max_tokens"],
                           settings["temperature"] if temperature is None else temperature,
-                          schema=schema, grammar=grammar,
+                          schema=schema, grammar=grammar, images=images,
                           check_context=system in ORGANIZER_PROMPTS or system == SEARCH_SCOPE_PROMPT)
         if cancelled and cancelled():
             raise InterruptedError("Planning stopped")
@@ -107,8 +107,9 @@ class AIRuntime(ModelRuntime):
         return json.dumps({'model': self.model_manager.model_info,
                            'settings': self.model_manager.runtime_settings}, sort_keys=True)
 
-    def _answer(self, system, user, schema, max_tokens, status_cb, cancelled):
-        raw = self._generate(system, user, status_cb, cancelled, schema=schema, max_tokens=max_tokens, temperature=0)
+    def _answer(self, system, user, schema, max_tokens, status_cb, cancelled, images=()):
+        raw = self._generate(system, user, status_cb, cancelled, schema=schema, max_tokens=max_tokens, temperature=0,
+                             images=images)
         try:
             value = json.loads(raw)
         except ValueError as error:
@@ -123,9 +124,10 @@ class AIRuntime(ModelRuntime):
         value = self._answer(FOLDER_ROLE_PROMPT, evidence, schema, 80, status_cb, cancelled)
         return {'what': value['what'].strip(), 'role': value['role']}
 
-    def describe_file(self, text, status_cb=None, cancelled=None):
-        """{'what', 'things', 'category'}: what one file is, the named things it is about and its kind."""
-        value = self._answer(FILE_PROMPT, text, FILE_SCHEMA, FILE_TOKENS, status_cb, cancelled)
+    def describe_file(self, text, status_cb=None, cancelled=None, *, picture=None):
+        """{'what', 'things', 'category'}: what one file is, the named things it is about and its kind.
+        picture: JPEG bytes that show a file without text (a photo, a scanned page)."""
+        value = self._answer(FILE_PROMPT, text, FILE_SCHEMA, FILE_TOKENS, status_cb, cancelled, [picture] if picture else ())
         return {'what': ' '.join(value['what'].split()), 'things': [' '.join(thing.split()) for thing in value['things']],
                 'category': ' '.join(value['category'].split())}
 
