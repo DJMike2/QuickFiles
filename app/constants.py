@@ -28,8 +28,11 @@ EXECUTABLE_EXTENSIONS = set(
 )
 LIBRARY_EXTENSIONS = set(".dll .sys .drv .ocx".split())
 LIVE_DATA_EXTENSIONS = set(".pst .ost .sqlite .sqlite3 .vhd .vhdx .vmdk".split())
+# A download in progress belongs to the browser or client writing it; moving it breaks the resume.
+PARTIAL_DOWNLOAD_EXTENSIONS = set(".part .partial .crdownload .download .opdownload".split())
 CONSERVATIVE_EXTENSIONS = (
     SHORTCUT_EXTENSIONS | EXECUTABLE_EXTENSIONS | LIBRARY_EXTENSIONS | LIVE_DATA_EXTENSIONS
+    | PARTIAL_DOWNLOAD_EXTENSIONS
 )
 READABLE_EXTENSIONS = set(
     ".txt .md .json .yaml .yml .csv .ini .log .cfg .toml .xml .py .js .ts .html .htm .css .java .c .cpp .h .cs .go .rs .rb .php .sh .r .sql".split()

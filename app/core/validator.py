@@ -8,7 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from app.constants import (
-    EXECUTABLE_EXTENSIONS, LIBRARY_EXTENSIONS, LIVE_DATA_EXTENSIONS, SHORTCUT_EXTENSIONS,
+    EXECUTABLE_EXTENSIONS, LIBRARY_EXTENSIONS, LIVE_DATA_EXTENSIONS, PARTIAL_DOWNLOAD_EXTENSIONS,
+    SHORTCUT_EXTENSIONS,
 )
 from app.core.blocked_paths import checked_path, resolve_safe, validate_root_selection
 from app.core.naming import relative_parts
@@ -35,6 +36,8 @@ class Validator:
             raise ValueError("Moving libraries and drivers is disabled")
         if suffix in LIVE_DATA_EXTENSIONS:
             raise ValueError("Moving live databases and disk images is disabled")
+        if suffix in PARTIAL_DOWNLOAD_EXTENSIONS:
+            raise ValueError("Moving a download in progress is disabled")
         if suffix in SHORTCUT_EXTENSIONS and not self.shortcuts_movable:
             raise ValueError("Moving shortcuts is disabled")
         if suffix in EXECUTABLE_EXTENSIONS and not self.executables_movable:
