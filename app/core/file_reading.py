@@ -7,6 +7,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 import html
 from html.parser import HTMLParser
+import locale
 import logging
 from pathlib import Path
 import re
@@ -350,6 +351,9 @@ def extract_evidence(entry, *, cancelled=None):
                 raw = stream.read(TEXT_BYTES)
             encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
             text = raw.decode(encoding, "replace")
+            if _garbled(text):
+                # Older text files use the system's own code page (an operating system setting).
+                text = raw.decode(locale.getpreferredencoding(False), "replace")
             if _garbled(text):
                 return ContentEvidence("unreadable")
             if extension in {'.html', '.htm'}:
