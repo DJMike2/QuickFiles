@@ -9,7 +9,7 @@ from app.ai.runtime import AIRuntime
 from app.ai.embeddings import EmbeddingRuntime
 from app.ai.vision import VisionDescriptions
 from app.core.search import FileSearch
-from app.storage import Journal
+from app.journal import Journal
 
 
 class AppContext:
