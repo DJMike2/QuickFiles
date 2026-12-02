@@ -5,13 +5,16 @@ from dataclasses import dataclass, field
 @dataclass
 class FileEntry:
     rel_path: str
-    filename: str
     extension: str
     abs_path: str
     size_bytes: int = 0
     modified_ts: float = 0
     is_conservative: bool = False
     depth: int = 0
+
+    @property
+    def filename(self):
+        return self.rel_path.rpartition('/')[2]
 
 
 @dataclass

@@ -246,7 +246,7 @@ class Scanner:
         _, dot, suffix = name.rpartition(".")
         extension = (dot + suffix).lower() if dot else ""
         entry = FileEntry(
-            rel_path=relative, filename=name, extension=extension,
+            rel_path=relative, extension=extension,
             abs_path=os.path.join(self._root_string, *parts), size_bytes=int(record["sz"]),
             modified_ts=float(record["mt"]), is_conservative=extension in CONSERVATIVE_EXTENSIONS,
             depth=len(parts) - 1,

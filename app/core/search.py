@@ -293,7 +293,7 @@ class FileSearch:
                                 and self._reusable(old, extension, vision, described)):
                             walked.append((relative, None, old))
                             continue
-                        entry = FileEntry(relative, name, extension, path, size_bytes=info.st_size)
+                        entry = FileEntry(relative, extension, path, size_bytes=info.st_size)
                         walked.append((relative, entry, info))
                         if len(walked) >= READ_CHUNK:
                             index_walked()
