@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 from app.ai.schema import OrganizationPlan, PlanAction
 from app.core.file_kinds import type_label
 from app.core.naming import is_valid_filename
-from app.core.simulator import build_trees
+from app.core.preview_tree import build_trees
 from app.core.validator import Validator
 
 # state: (label, light colour, dark colour). Struck-through states show where things left.
