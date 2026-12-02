@@ -10,7 +10,7 @@ import subprocess
 import unicodedata
 import zipfile
 
-from app.ai.content import _check_cancelled, _pdf_text, _slide_number
+from app.core.file_reading import _check_cancelled, _pdf_text, _slide_number
 from app.constants import READABLE_EXTENSIONS
 
 log = logging.getLogger(__name__)

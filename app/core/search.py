@@ -15,7 +15,7 @@ import stat
 
 import numpy as np
 
-from app.ai.content import read_content
+from app.core.file_reading import read_content
 from app.ai.llm_server import LLMServerError
 from app.constants import SEARCH_KINDS
 from app.core.blocked_paths import checked_read_path, resolve_safe, validate_root_selection, walk_read_check
