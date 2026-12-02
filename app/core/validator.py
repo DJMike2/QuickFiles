@@ -42,6 +42,26 @@ class Validator:
         if sys.platform != 'win32' and source.stat().st_mode & 0o111 and not self.executables_movable:
             raise ValueError('Moving executable files requires explicit opt-in')
 
+    def _check_trash(self, action, authorization, checked_folders, trashed):
+        """A duplicate bound for the Trash: an item directly inside the selected folder, beside the
+        equal item that stays (dst_rel). Their contents are compared again when the plan is applied."""
+        action.src_rel, action.dst_rel = ("/".join(relative_parts(path)) for path in (action.src_rel, action.dst_rel))
+        if "/" in action.src_rel or "/" in action.dst_rel or action.src_rel == action.dst_rel:
+            raise ValueError("Only an item directly inside the selected folder can go to the Trash as a duplicate")
+        source, kept = checked_path(self.root, action.src_rel), checked_path(self.root, action.dst_rel)
+        if source.is_symlink() or kept.is_symlink() or not (
+                (source.is_file() and kept.is_file()) or (source.is_dir() and kept.is_dir())):
+            raise ValueError(f"The duplicate or the copy that stays is missing: {action.src_rel}")
+        if os.path.normcase(action.src_rel) in trashed or os.path.normcase(action.dst_rel) in trashed:
+            raise ValueError("More than one operation uses this item")
+        if source.is_file():
+            self._reject_immovable(source)
+        authorization.check(source, checked=checked_folders)
+        snapshot = identity(source.stat())
+        if action.source_identity is not None and action.source_identity != snapshot:
+            raise ValueError('Source changed since preview; scan again')
+        action.source_identity = snapshot
+
     def validate_plan(self, plan, folder_state=None):
         valid, reason = validate_root_selection(self.root)
         if not valid:
@@ -62,11 +82,20 @@ class Validator:
             normalized = key(value)
             return path.exists() or path.is_symlink() or normalized in destinations
 
-        for original in plan.actions:
+        trashed = set()
+        # Duplicates go first: each is compared with the copy that stays before anything moves.
+        for original in sorted(plan.actions, key=lambda action: action.type != "trash"):
             action = copy.copy(original)
             try:
+                if action.type == "trash":
+                    self._check_trash(action, authorization, checked_folders, trashed)
+                    report.valid_actions.append(action)
+                    trashed.add(key(action.src_rel))
+                    continue
                 if action.type not in {"move", "rename", "mkdir"}:
                     raise ValueError(f"Unsupported action: {action.type}")
+                if any(key(path).split("/")[0] in trashed for path in (action.src_rel, action.dst_rel) if path):
+                    raise ValueError("The operation uses a duplicate that goes to the Trash")
                 action.dst_rel = "/".join(relative_parts(action.dst_rel))
                 destination = checked_path(self.root, action.dst_rel)
                 authorization.check(destination, checked=checked_folders)
