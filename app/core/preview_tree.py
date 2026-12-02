@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from app.ai.schema import PlanAction
+from app.core.plan import PlanAction
 
 
 @dataclass

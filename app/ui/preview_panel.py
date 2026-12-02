@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QSplitter, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTreeView, QVBoxLayout, QWidget,
 )
 
-from app.ai.schema import OrganizationPlan, PlanAction
+from app.core.plan import OrganizationPlan, PlanAction
 from app.core.file_kinds import type_label
 from app.core.naming import is_valid_filename
 from app.core.preview_tree import build_trees

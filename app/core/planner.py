@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 
 from app.ai.llm_server import LLMServerError
 from app.ai.prompts import CATALOG_PROMPT
-from app.ai.schema import OrganizationPlan, PlanAction
+from app.core.plan import OrganizationPlan, PlanAction
 from app.core.blocked_paths import checked_path
 from app.core.file_kinds import kind_of
 from app.core.folder_policy import FolderAuthorization, FolderPolicy
