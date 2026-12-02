@@ -70,6 +70,13 @@ class Preparation:
                         or (sys.platform != 'win32' and state.st_mode & 0o111 and not self.executables_movable)):
                     self.held[entry.rel_path] = 'File eligibility policy'
                     continue
+                # A file that cannot be opened cannot be compared, verified or safely moved.
+                try:
+                    with path.open('rb'):
+                        pass
+                except OSError:
+                    self.held[entry.rel_path] = 'File cannot be opened'
+                    continue
                 self.progress(f'Reading files… {len(rows)+1:,}')
                 evidence, snapshot = self.read(root, entry)
                 basis = evidence.status if evidence.status in {'content', 'archive_listing'} else 'filename'
