@@ -1,3 +1,4 @@
+"""A small local key-value cache for what was already read from files or asked of the model."""
 import hashlib
 import json
 import logging
@@ -12,7 +13,7 @@ from app.ai.evidence import compact
 log = logging.getLogger(__name__)
 
 
-class EvidenceCache:
+class LocalCache:
     def __init__(self, path=None):
         self.path = Path(path) if path else None
 

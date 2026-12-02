@@ -13,7 +13,7 @@ from app.core.file_kinds import kind_of
 from app.core.file_state import identity
 from app.core.inventory import FileEntry, ScanInventory
 from app.core.naming import is_valid_filename
-from app.core.organization import EvidenceCache, cache_key
+from app.core.cache import LocalCache, cache_key
 from app.core.scanner import Scanner
 from app.logging_setup import log_stage
 
@@ -143,7 +143,7 @@ class FolderPolicy:
         self.runtime = runtime
         self.progress = progress_cb or (lambda message: None)
         self.cancelled = cancelled or (lambda: False)
-        self.cache = EvidenceCache(cache_path)
+        self.cache = LocalCache(cache_path)
         self.version = cache_key('folder-structure-v2', FOLDER_ROLE_PROMPT, runtime.model_cache_key)
 
     def classify(self, path, include=None):

@@ -6,7 +6,7 @@ import threading
 from app.ai.llm_server import ContextTooLargeError
 from app.ai.prompts import SEARCH_SCOPE_PROMPT, SEARCH_SCOPE_ROLES
 from app.core.folder_policy import folder_evidence
-from app.core.organization import EvidenceCache, cache_key
+from app.core.cache import LocalCache, cache_key
 
 log = logging.getLogger(__name__)
 
@@ -17,7 +17,7 @@ class SearchScope:
 
     def __init__(self, runtime, cache_path, status, cancelled):
         self.runtime = runtime
-        self.cache = EvidenceCache(cache_path)
+        self.cache = LocalCache(cache_path)
         self.status = status
         self.cancelled = cancelled
         self.version = cache_key('search-scope-v1', SEARCH_SCOPE_PROMPT, runtime.model_cache_key)

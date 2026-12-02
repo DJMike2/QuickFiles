@@ -8,7 +8,7 @@ from app.constants import EXECUTABLE_EXTENSIONS, SHORTCUT_EXTENSIONS
 from app.core.blocked_paths import checked_path
 from app.core.file_kinds import kind_of
 from app.core.file_state import identity
-from app.core.organization import EvidenceCache, cache_key
+from app.core.cache import LocalCache, cache_key
 
 log = logging.getLogger(__name__)
 
@@ -18,7 +18,7 @@ class Preparation:
                  shortcuts_movable=False, executables_movable=False):
         self.progress = progress_cb or (lambda message: None)
         self.cancelled = cancelled or (lambda: False)
-        self.cache = EvidenceCache(cache_path)
+        self.cache = LocalCache(cache_path)
         self.shortcuts_movable = shortcuts_movable
         self.executables_movable = executables_movable
         self.held = {}
