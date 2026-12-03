@@ -39,7 +39,8 @@ target_include_directories(quickfiles_ui PUBLIC app/ui)
 set_target_properties(quickfiles_ui PROPERTIES CXX_VISIBILITY_PRESET hidden)
 target_link_libraries(quickfiles_ui PUBLIC Qt6::Widgets pybind11::embed)
 
-add_executable(quickfiles app/ui/main.cpp)
+# The manifest is used by Windows builds only.
+add_executable(quickfiles app/ui/main.cpp app/ui/quickfiles.manifest)
 target_link_libraries(quickfiles PRIVATE quickfiles_ui)
 # A packaged program finds Qt and Python in the folders shipped beside it (release/package.py).
 set_target_properties(quickfiles PROPERTIES WIN32_EXECUTABLE TRUE BUILD_RPATH "\$ORIGIN/lib;\$ORIGIN/python/lib")
