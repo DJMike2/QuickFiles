@@ -3,6 +3,7 @@ from contextlib import nullcontext
 import logging
 from pathlib import Path
 
+from app.core.cache import close_caches
 from app.core.executor import Executor
 from app.core.plan import OrganizationPlan
 from app.core.planner import Planner
@@ -36,6 +37,7 @@ def run(context, kind, operation, status, progress, cancelled):
                         result = operation(context, status, progress, cancelled)
                 finally:
                     context.journal.close()
+                    close_caches()
         except InterruptedError:
             stopped = True
         except Exception as exc:
