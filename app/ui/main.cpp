@@ -1,11 +1,50 @@
 // QuickFiles: the window, with the Python backend loaded inside this process.
 #include <QApplication>
+#include <QEventLoop>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <cstdio>
 
 #include "backend.h"
 #include "main_window.h"
 #include "startup.h"
+
+// QuickFiles --check REPORT [ENGINE]: verifies a packaged program with disposable files and no model
+// downloads (release/check.py), then opens and closes the window. The exit code is 0 when all passed.
+static int checkPackage(BackendOptions options, const QString &report, const QString &engine) {
+    QTemporaryDir appData;
+    options.appDataDir = appData.path();
+    // Python reads the environment once, when it starts.
+    qputenv("QUICKFILES_CHECK_REPORT", report.toUtf8());
+    qputenv("QUICKFILES_CHECK_ENGINE", engine.toUtf8());
+    Backend backend(options);
+    QEventLoop loading;
+    QString failure;
+    QObject::connect(&backend, &Backend::started, &loading, &QEventLoop::quit);
+    QObject::connect(&backend, &Backend::startFailed, &loading, [&](const QString &message) {
+        failure = message;
+        loading.quit();
+    });
+    backend.start();
+    loading.exec();
+    if (!failure.isEmpty()) {
+        fprintf(stderr, "%s\n", qPrintable(failure));
+        return 1;
+    }
+    const QString result = backend.text("__import__('release.check', fromlist=['check_package']).check_package("
+                                        "__import__('os').environ['QUICKFILES_CHECK_REPORT'], __import__('os').environ['QUICKFILES_CHECK_ENGINE'] or None)");
+    if (result != "0") {
+        fprintf(stderr, "Package check failed: %s\n", qPrintable(result));
+        return 1;
+    }
+    MainWindow window(&backend, earlySettings(options.appDataDir, options.codebase));
+    window.backendReady();
+    window.show();
+    QCoreApplication::processEvents();
+    window.close();
+    QCoreApplication::processEvents();
+    return window.isVisible() ? 1 : 0;
+}
 
 int main(int argc, char **argv) {
     QApplication application(argc, argv);
@@ -18,6 +57,8 @@ int main(int argc, char **argv) {
     options.codebase = findCodebase();
     options.sitePackages = findSitePackages(options.codebase);
     options.pythonHome = findPythonHome();
+    if (arguments.value(1) == "--check")
+        return checkPackage(options, arguments.value(2), arguments.value(3));
 
     Backend backend(options);
     MainWindow window(&backend, earlySettings(options.appDataDir, options.codebase));
