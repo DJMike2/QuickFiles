@@ -28,6 +28,12 @@ about (most specific first) and its general category. Grouping turns them into f
    course or project even when it does not name it; a move into an existing folder, or of a file
    known only by its name, gets the strict check.
 7. A category folder that ended up holding several kinds of file gets a name that fits them all.
+8. The planned folders are arranged the way the location already works. Files bound for a folder
+   that keeps its files in subfolders get a new subfolder when they are one more thing of that
+   kind (a new unit beside the units); a new folder that is one more of an existing folder's
+   subfolders goes inside it (a new client inside Clients); and new folders of one kind that
+   stand next to each other get a shared parent (two batches of photos inside Photos). Each is
+   proposed with everything in view and confirmed on its own.
 A new folder needs at least two files. Every move into an existing folder is confirmed per file,
 because existing folders are the user's own and a wrong addition there is the costliest mistake;
 a file confirmed for an existing folder goes into the subfolder of it that fits, when one does."""
@@ -180,6 +186,8 @@ class Grouping:
         self._merge_folders(rows)
         self._place_leftovers(rows)
         self._name_mixed(rows)
+        if self.allow_new:
+            self._arrange(rows)
         return self.placed
 
     @staticmethod
@@ -710,6 +718,139 @@ class Grouping:
                 log.info('Folder renamed: %s -> %s', path, name)
                 planned[name] = planned[path]
                 self.placed.update({row['id']: (name, self.placed[row['id']][1]) for row in planned[path]})
+
+    def _subfolders(self):
+        """{existing folder: its existing subfolders' names} for the folders that keep subfolders."""
+        inside = defaultdict(list)
+        for path in self.existing:
+            if '/' in path:
+                inside[path.rpartition('/')[0]].append(path.rpartition('/')[2])
+        return {parent: sorted(names, key=str.casefold) for parent, names in inside.items() if parent in self.existing}
+
+    def _parent_text(self, parent, names):
+        folder = self.existing.get(parent, {})
+        about = f"\nAbout: {folder['about']}" if folder.get('about') else ''
+        own = f" and {len(folder['names'])} files of its own" if folder.get('names') else ''
+        return f'Folder "{parent}" keeps these subfolders{own}: {"; ".join(names[:12])}{about}'
+
+    def _rename_folder(self, old, new, rows):
+        """Every file planned for the new folder `old` goes to `new` instead."""
+        for row in rows:
+            if self.placed.get(row['id'], ('',))[0] == old:
+                self.placed[row['id']] = (new, self.placed[row['id']][1])
+        self.new = {key: new if name == old else name for key, name in self.new.items()}
+        self.new[label_key(new)] = new
+        for kinds in (self.categories, self.purposes):
+            if old in kinds:
+                kinds.discard(old)
+                kinds.add(new)
+        self.things = {key: new if name == old else name for key, name in self.things.items()}
+
+    def _arrange(self, rows):
+        self._into_subfolders(rows)
+        self._beside_siblings(rows)
+        self._shared_parents(rows)
+
+    def _into_subfolders(self, rows):
+        """Files bound directly for an existing folder that keeps subfolders: when they are one
+        more thing of the subfolders' kind (the next unit, year, client) they get a new subfolder
+        named like those, instead of lying loose beside them."""
+        kept = self._subfolders()
+        direct = defaultdict(list)
+        for row in rows:
+            folder = self.placed.get(row['id'], ('',))[0]
+            if folder in kept:
+                direct[folder].append(row)
+        for parent, members in sorted(direct.items()):
+            if len(members) < 2:
+                continue
+            files = '\n'.join(f"- {row['name']}: {row['what']}" for row in members[:12])
+            try:
+                name = folder_name(self.runtime.name_subfolder(self._parent_text(parent, kept[parent]), files, self.progress, self.cancelled))
+            except LLMServerError:
+                self._failed('Subfolder proposal failed: %s', parent, exc_info=True)
+                continue
+            path = f'{parent}/{name}'
+            if not name or path in self.existing or label_key(name) in {label_key(other) for other in kept[parent]}:
+                continue
+            # Each file must fit the new subfolder formed by the others, judged on its own.
+            with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+                fits = list(pool.map(lambda row: self._check(path, [other for other in members if other is not row], row, strict=False), members))
+            chosen = [row for row, ok in zip(members, fits) if ok]
+            if len(chosen) >= 2:
+                self.new[label_key(path)] = path
+                self.placed.update({row['id']: (path, self.placed[row['id']][1]) for row in chosen})
+                log.info('New subfolder: %s (%d of %d files)', path, len(chosen), len(members))
+
+    def _beside_siblings(self, rows):
+        """A new top-level folder that is one more of an existing folder's subfolders goes inside
+        it, named the way they are."""
+        kept = self._subfolders()
+        planned = self._planned(rows)
+        top = sorted((path for path in planned if '/' not in path), key=str.casefold)
+        if not kept or not top:
+            return
+        listing = 'Folders that keep subfolders:\n' + '\n'.join(f'- {parent}: {"; ".join(names[:8])}' for parent, names in sorted(kept.items()))
+
+        def arrange(path):
+            text = self._folder_text(path, planned[path])
+            try:
+                parent = self._resolve(self.runtime.propose_parent(listing, text, self.progress, self.cancelled), new=False)
+                if parent not in kept:
+                    return None
+                sibling, name = self.runtime.check_sibling(self._parent_text(parent, kept[parent]), text, self.progress, self.cancelled)
+            except LLMServerError:
+                self._failed('Folder arrangement failed: %s', path, exc_info=True)
+                return None
+            name = folder_name(name) or path
+            return f'{parent}/{name}' if sibling else None
+        with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+            moves = dict(zip(top, pool.map(arrange, top)))
+        for path, inside in moves.items():
+            if inside and inside not in self.existing and inside not in self._planned(rows):
+                log.info('Folder goes beside its kind: %s -> %s', path, inside)
+                self._rename_folder(path, inside, rows)
+
+    def _shared_parents(self, rows):
+        """New top-level folders of one kind get one parent, so the top of the location does not
+        fill with them. The sets are proposed with every new folder in view; each member is then
+        confirmed on its own as one more of the others."""
+        planned = self._planned(rows)
+        top = sorted((path for path in planned if '/' not in path), key=str.casefold)
+        if len(top) < 2:
+            return
+        listing = 'New folders:\n' + '\n'.join(
+            f"{n}. {path} ({len(planned[path])} files): " + '; '.join(f"{row['name']} ({row['what'][:60]})" for row in planned[path][:2])
+            for n, path in enumerate(top, 1))
+        try:
+            sets = self.runtime.propose_parents(listing[:LISTING_CHARS], len(top), self.progress, self.cancelled)
+        except LLMServerError:
+            self._failed('Shared parent proposal failed', exc_info=True)
+            return
+        used = set()
+        for proposed in sets:
+            members = [top[number - 1] for number in proposed['members'] if top[number - 1] not in used]
+            parent = self._resolve(proposed['parent'].replace('_', ' '))
+            if len(members) < 2 or not parent or parent in members or '/' in parent:
+                continue
+
+            def confirmed(path):
+                others = [other for other in members if other != path]
+                try:
+                    return self.runtime.check_sibling(f'Folder "{parent}" would keep these subfolders: {"; ".join(others)}',
+                                                      self._folder_text(path, planned[path]), self.progress, self.cancelled)[0]
+                except LLMServerError:
+                    self._failed('Shared parent check failed: %s', path, exc_info=True)
+                    return False
+            with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+                chosen = [path for path, ok in zip(members, pool.map(confirmed, members)) if ok]
+            if len(chosen) < 2:
+                continue
+            log.info('Shared parent: %s for %s', parent, ', '.join(chosen))
+            for path in chosen:
+                used.add(path)
+                # A folder named like its parent keeps only what it adds ("Photos 2019" in Photos stays as it is).
+                self._rename_folder(path, f'{parent}/{path}', rows)
 
     def _place_leftovers(self, rows):
         planned = self._planned(rows)
