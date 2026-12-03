@@ -532,7 +532,10 @@ class Grouping:
             folder = self.existing[path]
             about = f"\nAbout: {folder['about']}" if folder['about'] else ''
             examples = f"\nFor example: {', '.join(folder['names'][:3])}" if folder['names'] else ''
-            return f'Existing folder "{path}" ({len(folder["names"])} files){about}{examples}'
+            # What kinds of file it holds: three names cannot show that a folder is all videos.
+            kinds = Counter(os.path.splitext(name)[1].lower() or 'no extension' for name in folder['names'])
+            types = '\nIts files: ' + ', '.join(f'{count} {kind}' for kind, count in kinds.most_common(4)) if kinds else ''
+            return f'Existing folder "{path}" ({len(folder["names"])} files){about}{types}{examples}'
         examples = '\n'.join(f"  - {row['name']}: {row['what']}" for row in members[:3])
         title = f'Folder "{path}"' if path else 'A folder not named yet'
         lines = [f'{title} ({len(members)} file{"" if len(members) == 1 else "s"})']
@@ -565,12 +568,22 @@ class Grouping:
 
     def _narrow(self, path, row):
         """The existing folder inside `path` that the file belongs in, when there is one: a 2025
-        tax form goes to Taxes/2025, not next to it in Taxes."""
-        if path not in self.existing:
+        tax form goes to Taxes/2025, not next to it in Taxes. The model picks among the subfolders
+        with all of them in view, so a file is not put in the first one that seems close (a
+        genetics worksheet in the cells unit), and an isolated check confirms the pick."""
+        inner = [folder for folder in self.existing if folder.startswith(path + '/') and '/' not in folder[len(path) + 1:]]
+        if path not in self.existing or not inner:
             return path
-        for inner in self.existing:
-            if inner.startswith(path + '/') and '/' not in inner[len(path) + 1:] and self._check(inner, [], row):
-                return self._narrow(inner, row)
+        choice = inner[0]
+        if len(inner) > 1:
+            listing = 'Folders:\n' + '\n'.join(self._existing_line(folder) for folder in inner)
+            try:
+                choice = self._resolve(self.runtime.place_file(listing, file_text(row), self.progress, self.cancelled), new=False)
+            except LLMServerError:
+                self._failed('Subfolder choice failed; the file goes to %s: %s', path, row['rel_path'], exc_info=True)
+                return path
+        if choice in inner and self._check(choice, [], row):
+            return self._narrow(choice, row)
         return path
 
     def _planned(self, rows):
