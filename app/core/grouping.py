@@ -878,7 +878,10 @@ class Grouping:
         it, named the way they are."""
         kept = self._subfolders()
         planned = self._planned(rows)
-        top = sorted((path for path in planned if '/' not in path), key=str.casefold)
+        # Only a folder for a named thing can be one more client, course or game; a folder for a
+        # kind of file, a purpose or a series is not one of a folder's named subfolders.
+        named = set(self.things.values())
+        top = sorted((path for path in planned if '/' not in path and path in named), key=str.casefold)
         if not kept or not top:
             return
 
@@ -907,6 +910,11 @@ class Grouping:
             try:
                 parent = self._resolve(self.runtime.propose_parent(listing, text, self.progress, self.cancelled), new=False)
                 if parent not in kept:
+                    return None
+                # A fact: the new folder must hold a kind of file its would-be siblings hold.
+                beside = {os.path.splitext(name)[1].lower() for folder, facts in self.existing.items()
+                          if folder.startswith(parent + '/') for name in facts['names']}
+                if beside and not beside & {os.path.splitext(row['name'])[1].lower() for row in planned[path]}:
                     return None
                 sibling, name = self.runtime.check_sibling(f'{self._parent_text(parent, kept[parent])}\nEach subfolder is a: {kinds[parent]}',
                                                            text, self.progress, self.cancelled)
