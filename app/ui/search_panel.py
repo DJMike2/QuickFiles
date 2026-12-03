@@ -1,4 +1,4 @@
-# AI search graph, file details, and a single-turn chat sidebar.
+"""AI search graph, file details, and a single-turn chat sidebar."""
 
 from __future__ import annotations
 
@@ -358,9 +358,9 @@ class SearchPanel(QWidget):
         try:
             target = Path(path)
             if target.is_file():
-                stat = target.stat()
-                raw_size = stat.st_size
-                raw_modified = stat.st_mtime
+                info = target.stat()
+                raw_size = info.st_size
+                raw_modified = info.st_mtime
                 available = True
         except OSError:
             pass

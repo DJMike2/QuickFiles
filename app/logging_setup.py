@@ -85,7 +85,7 @@ def setup_logging(directory: Path):
     root.setLevel(logging.INFO)
     for name in ("pypdf._reader", "pypdf._cmap"):
         logger = logging.getLogger(name)
-        if not any(isinstance(f, _PDFWarningFilter) for f in logger.filters):
+        if not any(isinstance(existing, _PDFWarningFilter) for existing in logger.filters):
             logger.addFilter(_PDFWarningFilter())
 
 

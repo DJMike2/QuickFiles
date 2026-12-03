@@ -2,7 +2,6 @@
 
 APP_NAME = "QuickFiles"
 APP_DATA_DIR_NAME = "DesktopOrganizerAI"
-DEFAULT_CONTENT_READ_BYTES = 32 * 1024
 
 # Broad kinds that search can filter by; a file may belong to more than one.
 SEARCH_KINDS = {

@@ -111,7 +111,7 @@ class Executor:
             return result
         # Check the complete approved map before creating a batch or any directory.
         self._folders = FolderAuthorization(self.root, plan.authorization)
-        report = Validator(self.root, allow_suffix_on_collision=False,
+        report = Validator(self.root,
             shortcuts_movable=self.shortcuts_movable,
             executables_movable=self.executables_movable).validate_plan(plan, self._folders)
         if report.rejected_actions:

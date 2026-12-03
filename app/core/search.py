@@ -202,12 +202,11 @@ class FileSearch:
             pending.clear()
 
         def excluded(name):
-            return any(fnmatch.fnmatch(name, p) for p in self.exclude_patterns)
+            return any(fnmatch.fnmatch(name, pattern) for pattern in self.exclude_patterns)
 
         def read(entry):
             try:
-                return read_content(entry, 64 * 1024, max_chars=self.excerpt_chars, detailed=True,
-                                    cancelled=cancelled)
+                return read_content(entry, 64 * 1024, max_chars=self.excerpt_chars, cancelled=cancelled)
             except (OSError, ValueError, RuntimeError) as exc:
                 return exc  # Raised again in walk order below.
 
@@ -294,7 +293,7 @@ class FileSearch:
                                 and self._reusable(old, extension, vision, described)):
                             walked.append((relative, None, old))
                             continue
-                        entry = FileEntry(relative, name, extension, path, size_bytes=info.st_size)
+                        entry = FileEntry(relative, extension, path, size_bytes=info.st_size)
                         walked.append((relative, entry, info))
                         if len(walked) >= READ_CHUNK:
                             index_walked()
@@ -346,7 +345,7 @@ class FileSearch:
         after = request.get('modified_after') or ''
         before = request.get('modified_before') or ''
         # Exclusions also match words separated by punctuation or number boundaries.
-        excluded = [p for p in map(keyword_pattern, request['exclude_terms']) if p]
+        excluded = [pattern for pattern in map(keyword_pattern, request['exclude_terms']) if pattern]
         kept = []
         for row in rows:
             path = Path(row['path'])
@@ -355,7 +354,7 @@ class FileSearch:
                 continue
             name = (readable(path.stem) + ' ' + readable(path.parent.as_posix())).casefold()
             if (any(term in row['path'].casefold() for term in request['exclude_terms'])
-                    or any(p.search(name) for p in excluded)):
+                    or any(pattern.search(name) for pattern in excluded)):
                 continue
             if low and row['size'] < low or high and row['size'] > high:
                 continue
@@ -369,7 +368,7 @@ class FileSearch:
     @staticmethod
     def _describe(request):
         parts = []
-        formats = request.get('kinds', []) + [x.lstrip('.').upper() for x in request['extensions']]
+        formats = request.get('kinds', []) + [extension.lstrip('.').upper() for extension in request['extensions']]
         if formats:
             parts.append(' or '.join(formats) + ' files')
         if request.get('min_size_mb'):
@@ -400,9 +399,9 @@ class FileSearch:
     def _rank_candidates(candidates, original, request, topic, queries):
         terms = list(dict.fromkeys(own_terms(topic) + request.get('keywords', [])
                                    + own_terms(original[:1000])))
-        patterns = [(term, p) for term in terms if (p := keyword_pattern(term))]
+        patterns = [(term, pattern) for term in terms if (pattern := keyword_pattern(term))]
         subject = set(request.get('subject_terms', terms))
-        named = [p for term in request['identifiers'] if (p := keyword_pattern(term))]
+        named = [pattern for term in request['identifiers'] if (pattern := keyword_pattern(term))]
         carries = np.zeros(len(candidates), dtype=bool)
         documents = []
         lengths = np.empty(len(candidates), dtype=float)
@@ -411,10 +410,10 @@ class FileSearch:
             path = Path(row['path'])
             fields = ((readable(path.stem) + ' ' + path.suffix[1:]).casefold(),
                       readable(path.parent.as_posix()).casefold(), row['text'].casefold())
-            carries[index] = bool(named) and all(any(p.search(field) for field in fields) for p in named)
+            carries[index] = bool(named) and all(any(pattern.search(field) for field in fields) for pattern in named)
             text = ' '.join(fields)
             lengths[index] = len(re.findall(r'[^\W_]+', text))
-            counts = {term: len(p.findall(text)) for term, p in patterns
+            counts = {term: len(pattern.findall(text)) for term, pattern in patterns
                       if row['text'].strip() or term in subject}
             counts = {term: count for term, count in counts.items() if count}
             documents.append(counts)

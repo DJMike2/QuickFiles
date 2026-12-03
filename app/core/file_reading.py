@@ -144,8 +144,8 @@ def _slide_number(name):
     return int(match[1]) if match else 0
 
 
-def read_content(entry, read_limit=1200, *, max_chars=180, detailed=False, cancelled=None):
-    """detailed=True (search) reads a few PDF pages, every slide and more archive entries."""
+def read_content(entry, read_limit=1200, *, max_chars=180, cancelled=None):
+    """A short excerpt for search: three PDF pages, every slide, a document's text or archive names."""
     _check_cancelled(cancelled)
     if read_limit <= 0:
         return ""
@@ -154,8 +154,8 @@ def read_content(entry, read_limit=1200, *, max_chars=180, detailed=False, cance
     text = ""
     try:
         if extension == ".pdf":
-            text = _pdf_text(path, 3 if detailed else 1, cancelled=cancelled)
-        elif extension == ".pptx" and detailed:
+            text = _pdf_text(path, 3, cancelled=cancelled)
+        elif extension == ".pptx":
             with zipfile.ZipFile(path) as archive:
                 slides = sorted((name for name in archive.namelist()
                                  if re.fullmatch(r"ppt/slides/slide\d+\.xml", name)), key=_slide_number)
@@ -164,15 +164,14 @@ def read_content(entry, read_limit=1200, *, max_chars=180, detailed=False, cance
                     with archive.open(name) as stream:
                         parts.append(stream.read(100_000).decode("utf-8", "replace"))
             text = html.unescape(re.sub(r"<[^>]+>", " ", " ".join(parts)))
-        elif extension in {".docx", ".pptx", ".xlsx"}:
-            member = {".docx": "word/document.xml", ".pptx": "ppt/slides/slide1.xml",
-                      ".xlsx": "xl/sharedStrings.xml"}[extension]
+        elif extension in {".docx", ".xlsx"}:
+            member = {".docx": "word/document.xml", ".xlsx": "xl/sharedStrings.xml"}[extension]
             with zipfile.ZipFile(path) as archive, archive.open(member) as stream:
                 xml = stream.read(200_000).decode("utf-8", "replace")
             text = html.unescape(re.sub(r"<[^>]+>", " ", xml))
         elif extension == ".zip" and entry.size_bytes < 500_000_000:
             with zipfile.ZipFile(path) as archive:
-                text = "Archive entries: " + ", ".join(item.filename for item in archive.infolist()[:25 if detailed else 6])
+                text = "Archive entries: " + ", ".join(item.filename for item in archive.infolist()[:25])
         elif extension in READABLE_EXTENSIONS:
             with path.open("rb") as stream:
                 text = stream.read(min(read_limit, max(1200, max_chars * 3))).decode("utf-8", "replace")
@@ -181,6 +180,7 @@ def read_content(entry, read_limit=1200, *, max_chars=180, detailed=False, cance
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, subprocess.SubprocessError):
         log.warning('Could not read file content: %s', path, exc_info=True)
     return re.sub(r"\s+", " ", text).strip()[:max_chars]
+
 
 # How much of one file is read: plain text, the XML inside an Office file, and the text kept.
 TEXT_BYTES = 32 * 1024

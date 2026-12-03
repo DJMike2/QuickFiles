@@ -50,7 +50,7 @@ def _within(path: Path, root: Path) -> bool:
     if len(prefix) > len(parts):
         return False
     if sys.platform == "win32":
-        return all(a.casefold() == b.casefold() for a, b in zip(parts, prefix))
+        return all(part.casefold() == expected.casefold() for part, expected in zip(parts, prefix))
     return parts[:len(prefix)] == prefix
 
 

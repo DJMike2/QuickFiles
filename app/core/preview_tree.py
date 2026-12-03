@@ -48,7 +48,7 @@ def _tree(inventory, plan, order=None, displaced=None):
         if directory in displaced:
             continue
         insert(directory, is_dir=True)
-    moves = {a.src_rel: a for a in plan.actions if a.type in {"move", "rename"}} if plan else {}
+    moves = {action.src_rel: action for action in plan.actions if action.type in {"move", "rename"}} if plan else {}
     for entry in inventory.entries:
         if entry.rel_path not in moves:
             insert(entry.rel_path)
