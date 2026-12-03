@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import stat
 import sys
+import time
 
 from app.ai.prompts import FOLDER_ROLE_PROMPT
 from app.core.blocked_paths import checked_read_path, resolve_safe, validate_root_selection
@@ -39,12 +40,32 @@ def directory_state(path):
     return {'identity': entry_state(info), 'entries': contents}
 
 
+def names_match(path, record):
+    """directory_state(path) == record as far as it shows without reading every entry: the folder is
+    the same directory and holds exactly the recorded names."""
+    if path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction()):
+        raise ValueError('Folder became a link')
+    info = path.stat()
+    if not stat.S_ISDIR(info.st_mode) or entry_state(info) != record['identity']:
+        return False
+    names = os.listdir(path)
+    return len(names) == len(record['entries']) and record['entries'].keys() >= set(names)
+
+
+# While moves are applied, every entry of a folder is read again at least this often. In between,
+# a move confirms the folder's names: reading every entry around every move made applying slower
+# with each file the folder holds.
+COMPLETE_CHECK_SECONDS = 2.0
+
+
 class FolderAuthorization:
     def __init__(self, root, records):
         self.root = resolve_safe(Path(root))
         self.records = deepcopy(records)
         self._journal_current = False
         self._chains = {}
+        self._moving = False
+        self._read_at = {}
 
     def journal_state(self):
         """What undo needs from the records: which folders exist and that each is still the same
@@ -56,6 +77,23 @@ class FolderAuthorization:
     def journal_saved(self):
         """The journal now holds journal_state(); it is saved again once a folder is created or removed."""
         self._journal_current = True
+
+    def begin_moves(self):
+        """Apply has checked the whole plan against every folder and starts moving. Each file is
+        still checked by itself right before its move; see COMPLETE_CHECK_SECONDS for its folders."""
+        self._moving = True
+
+    def _unchanged(self, folder, key, record):
+        now = time.monotonic()
+        if self._moving and now - self._read_at.get(key, float('-inf')) < COMPLETE_CHECK_SECONDS:
+            unchanged = names_match(folder, record)
+        else:
+            unchanged = directory_state(folder) == record
+            self._read_at[key] = now
+        if not unchanged:
+            # Read completely from here on, so every later move reports the change as well.
+            self._moving = False
+        return unchanged
 
     def key(self, path):
         return os.path.normcase(path.relative_to(self.root).as_posix()).replace('\\', '/')
@@ -80,7 +118,7 @@ class FolderAuthorization:
             if record is None:
                 raise ValueError('Folder was not authorized; scan again')
             if fresh:
-                valid = directory_state(parent) == record
+                valid = self._unchanged(parent, key, record)
             else:
                 valid = entry_state(parent.stat()) == record['identity']
             if not valid:

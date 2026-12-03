@@ -151,6 +151,7 @@ class Executor:
         batch_id = self.journal.begin_batch(str(self.root), len(actions), self._folders.journal_state())
         self._folders.journal_saved()
         result.batch_id = batch_id
+        self._folders.begin_moves()
         for index, action in enumerate(actions):
             if self.cancelled():
                 result.skipped += len(actions) - index
