@@ -16,13 +16,11 @@ import time
 import urllib.error
 import urllib.request
 
-from app.platforms import external_environment
-
 log = logging.getLogger(__name__)
 
 
 def engine_environment(binary):
-    environment = external_environment()
+    environment = os.environ.copy()
     environment["PATH"] = str(binary.parent) + os.pathsep + environment.get("PATH", "")
     if sys.platform == "linux":
         paths = [str(binary.parent), environment.get("LD_LIBRARY_PATH", "")]

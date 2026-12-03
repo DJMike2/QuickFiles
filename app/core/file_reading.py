@@ -21,7 +21,6 @@ import unicodedata
 import zipfile
 
 from app.constants import READABLE_EXTENSIONS
-from app.platforms import external_environment
 
 log = logging.getLogger(__name__)
 _PDFIUM_LOCK = threading.Lock()
@@ -88,7 +87,6 @@ def _pdf_text(path, pages=1, *, cancelled=None):
     if shutil.which("pdftotext"):
         command = ["pdftotext", "-f", "1", "-l", str(pages), "-nopgbrk", str(path), "-"]
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   env=external_environment(),
                                    creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
         try:
             deadline = time.monotonic() + 4 * pages

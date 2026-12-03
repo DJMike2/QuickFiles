@@ -11,7 +11,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
-from app.platforms import MIN_CUDA_GLIBC, external_environment, glibc_version
+from app.platforms import MIN_CUDA_GLIBC, glibc_version
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +30,6 @@ def _run(arguments):
     try:
         return subprocess.run(
             arguments, capture_output=True, text=True, timeout=8,
-            env=external_environment(),
             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):

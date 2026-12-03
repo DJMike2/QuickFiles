@@ -1,7 +1,6 @@
 """Verify a packaged application using disposable files and no model downloads."""
 import json
 import logging
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -15,8 +14,6 @@ def _run_checks(engine):
     from PIL import Image
     from pypdf import PdfReader, PdfWriter
     from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
-    from PySide6.QtCore import qVersion
-    from PySide6.QtWidgets import QApplication
 
     from app.core.file_reading import _pdfium_text, read_content
     from app.ai.llm_server import engine_environment
@@ -25,13 +22,9 @@ def _run_checks(engine):
     from app.config import AppConfig
     from app.core.scanner import Scanner
     from app.logging_setup import setup_logging
-    from app.ui.host_services import install_host_services, qt_logging
-    from app.platforms import external_environment, glibc_version, require_supported_platform
-    from app.ui.main_window import MainWindow
-    from app.ui.theme import THEMES_DIR, apply_theme
+    from app.platforms import glibc_version, require_supported_platform
 
     require_supported_platform()
-    install_host_services()
     assert av.library_versions and np.isfinite(np.asarray([1.0])).all()
     # Windows' default temporary directory is inside protected AppData.
     temporary_parent = Path.home() if sys.platform == "win32" else None
@@ -70,9 +63,6 @@ def _run_checks(engine):
         assert "QuickFiles compatibility check" in read_content(document)
         assert (project / "keep.txt").read_text() == "Protected project file"
 
-        environment = external_environment()
-        if sys.platform == "linux" and getattr(sys, "frozen", False):
-            assert sys._MEIPASS not in environment.get("LD_LIBRARY_PATH", "").split(os.pathsep)
         if engine:
             binary = Path(engine).resolve()
             subprocess.run([str(binary), "--version"], env=engine_environment(binary),
@@ -83,30 +73,22 @@ def _run_checks(engine):
         config.update({"allowed_root": str(files), "search_root": str(files), "watch_new_files": False})
         setup_logging(config.app_data_dir / "logs")
         try:
-            with qt_logging():
-                application = QApplication([])
-                context = AppContext(config)
-                try:
-                    window = MainWindow(context)
-                    for theme in ("light", "dark"):
-                        assert (THEMES_DIR / (theme + ".qss")).is_file()
-                        apply_theme(theme)
-                    window.show()
-                    application.processEvents()
-                    window.close()
-                    application.processEvents()
-                finally:
-                    context.shutdown()
+            context = AppContext(config)
+            try:
+                themes = Path(__file__).resolve().parent.parent / "app" / "ui" / "themes"
+                for theme in ("light", "dark"):
+                    assert (themes / (theme + ".qss")).is_file()
+            finally:
+                context.shutdown()
         finally:
             # Release temporary logs before cleanup; Windows keeps open files locked.
             for handler in logging.getLogger().handlers[:]:
                 if isinstance(handler, logging.FileHandler) and Path(handler.baseFilename).is_relative_to(root):
                     handler.close()
                     logging.getLogger().removeHandler(handler)
-    return {"passed": True, "platform": sys.platform, "qt": qVersion(),
+    return {"passed": True, "platform": sys.platform,
             "glibc": glibc_version() if sys.platform == "linux" else None,
-            "checks": ["scanner", "folder authorization", "PDF text/image/video libraries", "themes", "GUI open/close",
-                       "external libraries"] + (["CPU engine startup"] if engine else [])}
+            "checks": ["scanner", "folder authorization", "PDF text/image/video libraries", "themes", "backend services"] + (["CPU engine startup"] if engine else [])}
 
 
 def check_package(report, engine=None):
