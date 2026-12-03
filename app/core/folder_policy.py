@@ -44,6 +44,7 @@ class FolderAuthorization:
         self.root = resolve_safe(Path(root))
         self.records = deepcopy(records)
         self._journal_current = False
+        self._chains = {}
 
     def journal_state(self):
         """What undo needs from the records: which folders exist and that each is still the same
@@ -59,15 +60,20 @@ class FolderAuthorization:
     def key(self, path):
         return os.path.normcase(path.relative_to(self.root).as_posix()).replace('\\', '/')
 
+    def _folders_above(self, path):
+        """[(folder, key)] from the item's folder up to the selected folder, remembered per folder."""
+        chain = self._chains.get(path.parent)
+        if chain is None:
+            if not path.is_relative_to(self.root):
+                raise ValueError('Path leaves the selected folder')
+            chain = self._chains[path.parent] = [(parent, self.key(parent)) for parent in path.parents
+                                                 if parent.is_relative_to(self.root)]
+        return chain
+
     def check(self, path, *, fresh=True, checked=None):
-        if not path.is_relative_to(self.root):
-            raise ValueError('Path leaves the selected folder')
-        for parent in path.parents:
-            if not parent.is_relative_to(self.root):
-                break
+        for parent, key in self._folders_above(path):
             if not parent.exists():
                 continue
-            key = self.key(parent)
             if checked is not None and key in checked:
                 continue
             record = self.records.get(key)
