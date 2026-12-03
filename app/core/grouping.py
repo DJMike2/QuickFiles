@@ -43,6 +43,7 @@ import logging
 import os
 import re
 
+from app.constants import SEARCH_KINDS
 from app.core.file_reading import compact
 from app.ai.llm_server import LLMServerError
 from app.core.naming import is_valid_filename
@@ -106,6 +107,15 @@ def series_facts(members):
     return '\n'.join(lines)
 
 
+MEDIA = ('image', 'video', 'audio')
+
+
+def media_kind(name):
+    """'image', 'video' or 'audio' for a picture, a video or a sound file; '' for any other file."""
+    extension = os.path.splitext(name)[1].lower()
+    return next((kind for kind in MEDIA if extension in SEARCH_KINDS[kind]), '')
+
+
 def file_kinds(names):
     """'4 .mp4, 1 .png': what kinds of file a folder holds, the most common first."""
     kinds = Counter(os.path.splitext(name)[1].lower() or 'no extension' for name in names)
@@ -144,6 +154,8 @@ class Grouping:
         self.things = {}  # label key -> the folder its named thing got
         self.failures = 0  # model calls without a usable answer
         self.different = set()  # {folder key, folder key} of labels compared and found different
+        self.series_folders = set()  # planned new folders that hold one numbered series
+        self._media = {}  # existing folder -> the one kind of media it holds, or ''
 
     def _failed(self, message, *args, **kwargs):
         """A model call that gave no usable answer: the step goes on without it, and the planner
@@ -191,6 +203,9 @@ class Grouping:
         self._assign(categories, verdicts, 'useful', 'Same kind of file: {}')
         self._merge_folders(rows)
         self._place_leftovers(rows)
+        # With most files filed, the few that are left are looked at together once more: a shared
+        # purpose is easier to see among ten files than among a hundred.
+        self._discover([row for row in rows if row['id'] not in self.placed and row['basis'] != 'filename'])
         self._name_mixed(rows)
         if self.allow_new:
             self._arrange(rows)
@@ -528,7 +543,7 @@ class Grouping:
             else:
                 key = label_key(path)
                 if key not in self.new:
-                    self.categories.add(path)
+                    self.series_folders.add(path)
                 self.new.setdefault(key, path)
                 self.placed.update({row['id']: (self.new[key], why) for row in rest})
             log.info('Series folder: %s (%d of %d files) -> %s', members[0]['name'], len(rest), len(members), path)
@@ -553,7 +568,22 @@ class Grouping:
             lines.append(f'Most of its files are: {kind}')
         return '\n'.join([*lines, 'For example:', examples])
 
+    def _only_media(self, path):
+        """The one kind of media ('image', 'video', 'audio') that an existing folder holds, with
+        everything inside it, when it holds at least two files and nothing else: Clips with its
+        folders of clips, Screenshots, Music. '' for every other folder."""
+        if path not in self._media:
+            names = [name for folder, facts in self.existing.items() if folder == path or folder.startswith(path + '/')
+                     for name in facts['names']]
+            kinds = {media_kind(name) for name in names}
+            self._media[path] = kinds.pop() if len(names) >= 2 and len(kinds) == 1 else ''
+        return self._media[path]
+
     def _check(self, path, members, row, *, strict=True):
+        # A fact, not a judgment: a folder of videos is not where a picture or a document goes,
+        # whatever they are about (a game's screenshot does not join that game's clips).
+        if path in self.existing and self._only_media(path) and media_kind(row['name']) != self._only_media(path):
+            return False
         try:
             return self.runtime.check_fit(self._folder_text(path, members), file_text(row), self.progress,
                                           self.cancelled, strict=strict)
@@ -828,10 +858,26 @@ class Grouping:
             return f'{parent}/{name}' if sibling else None
         with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
             moves = dict(zip(top, pool.map(arrange, top)))
+        left = False
         for path, inside in moves.items():
-            if inside and inside not in self.existing and inside not in self._planned(rows):
-                log.info('Folder goes beside its kind: %s -> %s', path, inside)
-                self._rename_folder(path, inside, rows)
+            if not inside or inside in self.existing or inside in self._planned(rows):
+                continue
+            kind = self._only_media(inside.rpartition('/')[0])
+            others = [row for row in planned[path] if kind and media_kind(row['name']) != kind]
+            if len(others) == len(planned[path]):
+                continue
+            log.info('Folder goes beside its kind: %s -> %s (%d of %d files)', path, inside, len(planned[path]) - len(others), len(planned[path]))
+            if len(others) == 1:
+                # One file of another kind cannot keep the old folder by itself.
+                del self.placed[others[0]['id']]
+                left = True
+            keep = {row['id']: self.placed[row['id']] for row in others if row['id'] in self.placed}
+            self._rename_folder(path, inside, rows)
+            if keep:
+                self.placed.update(keep)
+                self.new[label_key(path)] = path
+        if left:
+            self._place_leftovers(rows)
 
     def _shared_parents(self, rows):
         """New top-level folders of one kind get one parent, so the top of the location does not
@@ -884,6 +930,8 @@ class Grouping:
         # and of its narrower forms: "Food photos" are Photos.
         kinds = {}
         for path, members in planned.items():
+            if path in self.series_folders:
+                continue  # one batch from one device: not the home of every other file of that kind
             kind, count = Counter(member['category'] for member in members).most_common(1)[0]
             if label_key(kind) and count * 2 > len(members):
                 kinds[path] = self._words(kind) or {label_key(kind)}
