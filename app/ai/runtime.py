@@ -5,7 +5,7 @@ from app.ai.llm_server import ContextTooLargeError, IncompleteResponseError, LLM
 from app.ai.model_runtime import ModelRuntime
 from app.ai.prompts import (BELONGS_PROMPT, CATEGORY_PROMPT, DISCOVER_PROMPT, FILE_PROMPT, FOLDER_NAME_PROMPT,
                             FITS_PROMPT, FOLDER_ROLE_PROMPT, JOIN_PROMPT, MERGE_PROMPT, NAMED_PROMPT,
-                            ORGANIZER_PROMPTS, PARENT_PROMPT, PARENTS_PROMPT, PEERS_PROMPT, PLACE_PROMPT, SAME_PROMPT, SERIES_PROMPT,
+                            ORGANIZER_PROMPTS, PARENT_PROMPT, PEERS_PROMPT, PLACE_PROMPT, SAME_PROMPT, SERIES_PROMPT,
                             SIBLING_PROMPT, SUBFOLDER_PROMPT,
                             SEARCH_NAME_REVIEW_PROMPT, SEARCH_REVIEW_PROMPT, SEARCH_SCOPE_PROMPT, SEARCH_SCOPE_ROLES,
                             SEARCH_TERMS_PROMPT)
@@ -216,24 +216,6 @@ class AIRuntime(ModelRuntime):
         """A name for a new subfolder that would hold these files inside the parent ("" for none); unverified."""
         schema = _schema(name=FOLDER_NAME)
         return ' '.join(self._answer(SUBFOLDER_PROMPT, f'{parent_text}\n\nFiles:\n{files_text}', schema, 40, status_cb, cancelled)['name'].split())
-
-    def propose_parents(self, listing, count, status_cb=None, cancelled=None):
-        """[{'parent', 'members'}]: sets of the `count` numbered new folders proposed for one parent each; unverified."""
-        group = _schema(parent={**FOLDER_NAME, 'minLength': 1},
-                        members={'type': 'array', 'minItems': 2, 'items': {'enum': list(range(1, count + 1))}})
-        schema = _schema(sets={'type': 'array', 'maxItems': max(1, count // 2), 'items': group})
-        raw = self._generate(PARENTS_PROMPT, listing, status_cb, cancelled, schema=schema,
-                             max_tokens=40 * max(1, count // 2) + 32, temperature=0)
-        try:
-            sets = json.loads(raw)['sets']
-            if not isinstance(sets, list) or not all(
-                    isinstance(group, dict) and set(group) == {'parent', 'members'} and isinstance(group['parent'], str)
-                    and isinstance(group['members'], list)
-                    and all(type(member) is int and 1 <= member <= count for member in group['members']) for group in sets):
-                raise ValueError('sets outside the requested form')
-        except (ValueError, TypeError, KeyError) as error:
-            raise LLMServerError('The local model returned invalid folder sets') from error
-        return [{'parent': ' '.join(group['parent'].split()), 'members': sorted(set(group['members']))} for group in sets]
 
     def place_file(self, listing, file_text, status_cb=None, cancelled=None):
         """The listed folder a model proposes for one file, as written ("" for none); unverified."""

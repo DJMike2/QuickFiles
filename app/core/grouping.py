@@ -33,10 +33,10 @@ about (most specific first) and its general category. Grouping turns them into f
 7. A category folder that ended up holding several kinds of file gets a name that fits them all.
 8. The planned folders are arranged the way the location already works. Files bound for a folder
    that keeps its files in subfolders get a new subfolder when they are one more thing of that
-   kind (a new unit beside the units); a new folder that is one more of an existing folder's
-   subfolders goes inside it (a new client inside Clients); and new folders of one kind that
-   stand next to each other get a shared parent (two batches of photos inside Photos). Each is
-   proposed with everything in view and confirmed on its own.
+   kind (a new unit beside the units); a new folder for a named thing that is one more of an
+   existing folder's subfolders goes inside it (a new client inside Clients); and batches of one
+   kind of media whose names share a word get one parent (two years of photos inside Photos).
+   The first two are proposed with everything in view and confirmed on their own.
 A new folder needs at least two files. Every move into an existing folder is confirmed per file,
 because existing folders are the user's own and a wrong addition there is the costliest mistake;
 a file confirmed for an existing folder goes into the subfolder of it that fits, when one does."""
@@ -840,7 +840,6 @@ class Grouping:
         self._into_subfolders(rows)
         self._beside_siblings(rows)
         self._batch_parents(rows)
-        self._shared_parents(rows)
 
     def _into_subfolders(self, rows):
         """Files bound directly for an existing folder that keeps subfolders: when they are one
@@ -951,75 +950,27 @@ class Grouping:
             self._place_leftovers(rows)
 
     def _batch_parents(self, rows):
-        """Two or more series folders of one kind of media standing at the top (the pictures of two
-        cameras or years) go inside one parent, each keeping its name. The parent is named with the
-        word their names share, or by the model from them all."""
+        """Series folders of one kind of media whose names share a word for what they hold (the
+        photos of two cameras or two years) go inside one parent named with that word, each keeping
+        its name. Batches that share no such word (photos and screenshots) stay apart."""
         planned = self._planned(rows)
-        by_kind = defaultdict(list)
+        by_word = defaultdict(list)
         for path in sorted(self.series_folders & set(planned)):
             kinds = Counter(media_kind(row['name']) for row in planned[path])
             kind, count = kinds.most_common(1)[0]
             if '/' not in path and kind and count == len(planned[path]):
-                by_kind[kind].append(path)
-        for kind, folders in by_kind.items():
-            if len(folders) < 2:
-                continue
-            shared = set.intersection(*(self._kind_words(path) for path in folders))
-            name = max(shared, key=len).capitalize() + 's' if shared else ''
-            if not name:
-                try:
-                    name = self.runtime.name_folder('Folders to keep inside one new folder:\n' + '\n'.join(
-                        f'- {path} ({len(planned[path])} files)' for path in folders), self.progress, self.cancelled)
-                except LLMServerError:
-                    self._failed('Batch parent naming failed', exc_info=True)
-                    continue
-            parent = self._resolve(name.replace('_', ' '))
-            if not parent or parent in folders or '/' in parent:
+                for word in self._kind_words(path):
+                    if not word.isdigit():
+                        by_word[kind, word].append(path)
+        used = set()
+        for (kind, word), folders in sorted(by_word.items(), key=lambda item: (-len(item[1]), -len(item[0][1]), item[0])):
+            folders = [path for path in folders if path not in used]
+            parent = self._resolve(word.capitalize() + 's')
+            if len(folders) < 2 or not parent or parent in folders or '/' in parent:
                 continue
             log.info('Batches under one parent: %s for %s', parent, ', '.join(folders))
             for path in folders:
-                self._rename_folder(path, f'{parent}/{path}', rows)
-
-    def _shared_parents(self, rows):
-        """New top-level folders of one kind get one parent, so the top of the location does not
-        fill with them. The sets are proposed with every new folder in view; each member is then
-        confirmed on its own as one more of the others, and a set needs three confirmed folders."""
-        planned = self._planned(rows)
-        top = sorted((path for path in planned if '/' not in path), key=str.casefold)
-        if len(top) < 3:
-            return
-        listing = 'New folders:\n' + '\n'.join(
-            f"{n}. {path} ({len(planned[path])} files): " + '; '.join(f"{row['name']} ({row['what'][:60]})" for row in planned[path][:2])
-            for n, path in enumerate(top, 1))
-        try:
-            sets = self.runtime.propose_parents(listing[:LISTING_CHARS], len(top), self.progress, self.cancelled)
-        except LLMServerError:
-            self._failed('Shared parent proposal failed', exc_info=True)
-            return
-        used = set()
-        for proposed in sets:
-            members = [top[number - 1] for number in proposed['members'] if top[number - 1] not in used]
-            parent = self._resolve(proposed['parent'].replace('_', ' '))
-            # Three folders of one kind show a kind; two could be any pair that shares a word.
-            if len(members) < 3 or not parent or parent in members or '/' in parent:
-                continue
-
-            def confirmed(path):
-                others = [other for other in members if other != path]
-                try:
-                    return self.runtime.check_sibling(f'Folder "{parent}" would keep these subfolders: {"; ".join(others)}',
-                                                      self._folder_text(path, planned[path]), self.progress, self.cancelled)[0]
-                except LLMServerError:
-                    self._failed('Shared parent check failed: %s', path, exc_info=True)
-                    return False
-            with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
-                chosen = [path for path, ok in zip(members, pool.map(confirmed, members)) if ok]
-            if len(chosen) < 3:
-                continue
-            log.info('Shared parent: %s for %s', parent, ', '.join(chosen))
-            for path in chosen:
                 used.add(path)
-                # A folder named like its parent keeps only what it adds ("Photos 2019" in Photos stays as it is).
                 self._rename_folder(path, f'{parent}/{path}', rows)
 
     def _place_leftovers(self, rows):
