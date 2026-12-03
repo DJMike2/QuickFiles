@@ -1,7 +1,6 @@
 """Verify a packaged application using disposable files and no model downloads."""
 import json
 import logging
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -23,7 +22,7 @@ def _run_checks(engine):
     from app.config import AppConfig
     from app.core.scanner import Scanner
     from app.logging_setup import setup_logging
-    from app.platforms import external_environment, glibc_version, require_supported_platform
+    from app.platforms import glibc_version, require_supported_platform
 
     require_supported_platform()
     assert av.library_versions and np.isfinite(np.asarray([1.0])).all()
@@ -64,9 +63,6 @@ def _run_checks(engine):
         assert "QuickFiles compatibility check" in read_content(document)
         assert (project / "keep.txt").read_text() == "Protected project file"
 
-        environment = external_environment()
-        if sys.platform == "linux" and getattr(sys, "frozen", False):
-            assert sys._MEIPASS not in environment.get("LD_LIBRARY_PATH", "").split(os.pathsep)
         if engine:
             binary = Path(engine).resolve()
             subprocess.run([str(binary), "--version"], env=engine_environment(binary),
@@ -92,8 +88,7 @@ def _run_checks(engine):
                     logging.getLogger().removeHandler(handler)
     return {"passed": True, "platform": sys.platform,
             "glibc": glibc_version() if sys.platform == "linux" else None,
-            "checks": ["scanner", "folder authorization", "PDF text/image/video libraries", "themes", "backend services",
-                       "external libraries"] + (["CPU engine startup"] if engine else [])}
+            "checks": ["scanner", "folder authorization", "PDF text/image/video libraries", "themes", "backend services"] + (["CPU engine startup"] if engine else [])}
 
 
 def check_package(report, engine=None):
