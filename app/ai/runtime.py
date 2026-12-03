@@ -121,8 +121,10 @@ class AIRuntime(ModelRuntime):
     def describe_folder(self, evidence, status_cb=None, cancelled=None):
         """{'what', 'role', 'kept'} for one folder: unit, collection or uncertain; a collection is
         kept sorted, or is a dump of unrelated files."""
-        schema = _schema(what=_text(100, 1), role={'enum': ['unit', 'collection', 'uncertain']}, kept={'enum': ['sorted', 'dump']})
-        value = self._answer(FOLDER_ROLE_PROMPT, evidence, schema, 90, status_cb, cancelled)
+        # What the name says comes first, so the verdict about how the folder is kept follows from it.
+        schema = _schema(what=_text(100, 1), role={'enum': ['unit', 'collection', 'uncertain']}, name_says=_text(60, 1),
+                         kept={'enum': ['dump', 'sorted']})
+        value = self._answer(FOLDER_ROLE_PROMPT, evidence, schema, 110, status_cb, cancelled)
         return {'what': value['what'].strip(), 'role': value['role'], 'kept': value['kept']}
 
     def describe_file(self, text, status_cb=None, cancelled=None, *, picture=None):
