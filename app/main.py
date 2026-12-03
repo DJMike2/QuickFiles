@@ -14,7 +14,9 @@ def main():
 
     from app.config import AppConfig
     from app.logging_setup import log_unhandled_exception, qt_logging, setup_logging
+    from app.ui.host_services import install_host_services
 
+    install_host_services()
     config = AppConfig()
     setup_logging(config.app_data_dir / "logs")
     previous_hook = sys.excepthook
