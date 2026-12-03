@@ -36,11 +36,17 @@ Windows 7/8.x and macOS are unsupported. Linux CUDA acceleration requires Ubuntu
 or equivalent libraries; older supported systems use CPU inference. A compatible GPU
 and driver are also required. Linux builds run natively without Wine.
 
-**Requirements:** Python 3.10+ and a C++17 compiler available in your terminal.
+**Requirements:** Python 3.10+ with its development headers, a C++17 compiler, CMake 3.21+ and the
+Qt 6 development files (Qt 6.12 is the last series that supports Windows 10).
+
+The window is a C++ program built with Qt; the organizer and search run in Python inside it.
+If Qt is not installed system-wide, `python tools/install_qt.py` downloads it (needs `pip install py7zr`)
+and prints its folder. Set `CMAKE_PREFIX_PATH` to that folder before building; on Windows also add
+its `bin` folder to `PATH` before running the program.
 
 | Platform | Compiler |
 | --- | --- |
-| Windows | MinGW-w64 with POSIX threads, such as MSYS2's mingw64 toolchain |
+| Windows | Visual Studio 2022 with the C++ workload for the window; MinGW-w64 with POSIX threads, such as MSYS2's mingw64 toolchain, for the scanner |
 | Linux | `g++` with static runtime libraries |
 
 Run these commands from the repository folder:
@@ -51,9 +57,10 @@ Run these commands from the repository folder:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt pybind11
 python tools/build_scanner.py
-python -m app.main
+python tools/build_ui.py
+build/ui/quickfiles
 ```
 
 </details>
@@ -64,9 +71,10 @@ python -m app.main
 ```bat
 python -m venv .venv
 .venv\Scripts\activate
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt pybind11
 python tools\build_scanner.py
-python -m app.main
+python tools\build_ui.py
+build\ui\quickfiles.exe
 ```
 
 </details>
