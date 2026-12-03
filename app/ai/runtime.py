@@ -50,8 +50,8 @@ def _string(item, rule):
 
 # The answer to FILE_PROMPT and its output allowance.
 FILE_SCHEMA = _schema(what=_text(200, 1), things={'type': 'array', 'maxItems': 4, 'items': {**FOLDER_NAME, 'minLength': 1}},
-                      category={**FOLDER_NAME, 'maxLength': 40, 'minLength': 1})
-FILE_TOKENS = 180
+                      category={**FOLDER_NAME, 'maxLength': 40, 'minLength': 1}, name=FOLDER_NAME)
+FILE_TOKENS = 220
 
 
 class AIRuntime(ModelRuntime):
@@ -125,11 +125,12 @@ class AIRuntime(ModelRuntime):
         return {'what': value['what'].strip(), 'role': value['role']}
 
     def describe_file(self, text, status_cb=None, cancelled=None, *, picture=None):
-        """{'what', 'things', 'category'}: what one file is, the named things it is about and its kind.
+        """{'what', 'things', 'category', 'name'}: what one file is, the named things it is about, its
+        kind, and a clear name for it (the planner decides whether its own name needs one).
         picture: JPEG bytes that show a file without text (a photo, a scanned page)."""
         value = self._answer(FILE_PROMPT, text, FILE_SCHEMA, FILE_TOKENS, status_cb, cancelled, [picture] if picture else ())
         return {'what': ' '.join(value['what'].split()), 'things': [' '.join(thing.split()) for thing in value['things']],
-                'category': ' '.join(value['category'].split())}
+                'category': ' '.join(value['category'].split()), 'name': ' '.join(value['name'].split())}
 
     def judge_named(self, listing, index, label, status_cb=None, cancelled=None):
         """{'kind', 'folder'} for one named label, judged against the whole label listing."""

@@ -15,18 +15,21 @@ from datetime import datetime
 import logging
 import os
 from pathlib import Path, PurePosixPath
+import re
 
 from app.ai import media
 from app.ai.llm_server import LLMServerError
 from app.ai.prompts import FILE_PROMPT, ORGANIZER_PROMPTS
 from app.core.plan import OrganizationPlan, PlanAction
+from app.constants import SEARCH_KINDS
 from app.core.blocked_paths import checked_path
 from app.core.file_kinds import size_text, type_label
 from app.core import duplicates
 from app.core.file_state import identity
 from app.core.folder_policy import FolderPolicy
 from app.core import grouping
-from app.core.grouping import Grouping, label_key
+from app.core.grouping import Grouping, folder_name, label_key
+from app.core.naming import is_valid_filename
 from app.core.cache import LocalCache, cache_key
 from app.core.preparation import Preparation
 from app.core.validator import Validator
@@ -40,6 +43,10 @@ DESCRIBE_CHARS = 1500
 # How a file without text is shown to the model, and the long side of that picture in pixels.
 PICTURE = {'image': media.image_frame, 'scan': media.scanned_page}
 PICTURE_SIDE = {'image': 1024, 'scan': 1280}
+# A file can be given a clearer name only when its contents were seen.
+NAMEABLE = {'content', 'image', 'scan'}
+# Types whose names are chosen by people. Code, configuration and data files are found by name.
+NAMED_BY_PEOPLE = SEARCH_KINDS['image'] | SEARCH_KINDS['document'] | SEARCH_KINDS['spreadsheet'] | SEARCH_KINDS['presentation']
 # Names on each side of a file in name order: series and families sit next to each other.
 NEIGHBOURS = 2
 
@@ -140,15 +147,57 @@ class Planner:
 
     @staticmethod
     def _supported(row, answer):
-        """The answer with distinct things only. A file known only by its name can be about nothing
-        its name does not say; a thing from elsewhere (a nearby file's name) is dropped."""
+        """The answer with distinct things only, and the proposed name as a file name ('' for none).
+        A file known only by its name can be about nothing its name does not say; a thing from
+        elsewhere (a nearby file's name) is dropped. For the same reason only a file whose text or
+        picture was seen can be given a better name, and that name must say something the old one
+        does not."""
         things, seen = [], set()
         for thing in answer['things']:
             key = label_key(thing)
             if key and key not in seen and (row['basis'] != 'filename' or key in label_key(row['name'])):
                 seen.add(key)
                 things.append(thing)
-        return {'what': answer['what'], 'things': things, 'category': answer['category']}
+        return {'what': answer['what'], 'things': things, 'category': answer['category'],
+                'name_new': Planner._clear_name(row, answer)}
+
+    @staticmethod
+    def _clear_name(row, answer):
+        """The proposed name as a file name when the file's own name says nothing about it, else ''.
+
+        A name says something when one of its words (three letters or more, or a number of two
+        digits or more) occurs in what the file was found to be: "lab3 writeup" names a lab,
+        "5038", "IMG_0412" and "t" name nothing. Only a file whose text or picture was seen, and
+        whose name is for people rather than programs (a document or a picture), gets a new one."""
+        stem, extension = os.path.splitext(row['name'])
+        name = folder_name(answer['name'])
+        if name.casefold().endswith(extension.casefold()):
+            name = name[:len(name) - len(extension)].rstrip(' .')
+        if (row['basis'] not in NAMEABLE or extension.lower() not in NAMED_BY_PEOPLE or not name
+                or label_key(name) == label_key(stem) or not is_valid_filename(name + extension)):
+            return ''
+        found = label_key(' '.join([answer['what'], *answer['things'], name]))
+        words = re.findall(r'[^\W\d_]{3,}|\d{2,}', stem.casefold())
+        return '' if any(word in found for word in words) else name + extension
+
+    @staticmethod
+    def _names(root, files, placed):
+        """{file id: the name it will have}: its own, or the clearer one proposed for it. Where that
+        name is already used in the folder the file ends up in, it is numbered ("Receipt 2.jpg")."""
+        folder = {row['id']: placed.get(row['id'], ('',))[0] for row in files}
+        names = {row['id']: row['name'] for row in files if not row['name_new']}
+        used = {(folder[identifier], name.casefold()) for identifier, name in names.items()}
+        for row in files:
+            if row['id'] in names:
+                continue
+            stem, extension = os.path.splitext(row['name_new'])
+            name, number = row['name_new'], 1
+            while (folder[row['id']], name.casefold()) in used or (root / folder[row['id']] / name).exists():
+                number += 1
+                name = f'{stem} {number}{extension}'
+            used.add((folder[row['id']], name.casefold()))
+            names[row['id']] = name
+        return names
 
     def _describe(self, root, files, copies):
         """Adds what, things and category to every file row (empty when the model gave no usable answer)."""
@@ -157,7 +206,7 @@ class Planner:
         cache = LocalCache(self.cache_path)
         pending = []
         for row in files:
-            row.update(what='', things=[], category='')
+            row.update(what='', things=[], category='', name_new='')
             if row['id'] in copies:
                 continue
             index = position[row['name']]
@@ -165,10 +214,11 @@ class Planner:
             request = self._request(row, nearby)
             # A picture is not in the request text; the file's identity stands for it in the key.
             shown = [row['source_identity'], PICTURE_SIDE[row['basis']]] if row['basis'] in PICTURE_SIDE else None
-            key = cache_key('file-description-v2', FILE_PROMPT, self.runtime.model_cache_key, request, shown)
+            key = cache_key('file-description-v3', FILE_PROMPT, self.runtime.model_cache_key, request, shown)
             stored = cache.get(key)
-            if (isinstance(stored, dict) and set(stored) == {'what', 'things', 'category'} and stored['what']
+            if (isinstance(stored, dict) and set(stored) == {'what', 'things', 'category', 'name'} and stored['what']
                     and isinstance(stored['what'], str) and isinstance(stored['category'], str)
+                    and isinstance(stored['name'], str)
                     and isinstance(stored['things'], list) and all(isinstance(thing, str) for thing in stored['things'])):
                 row.update(self._supported(row, stored))
             else:
@@ -197,7 +247,7 @@ class Planner:
             list(pool.map(describe, pending))
         by_id = {row['id']: row for row in files}
         for identifier, original in copies.items():
-            by_id[identifier].update({field: by_id[original][field] for field in ('what', 'things', 'category')})
+            by_id[identifier].update({field: by_id[original][field] for field in ('what', 'things', 'category')})  # a copy keeps its own name
         log.info('File descriptions: files=%d described=%d cached=%d copies=%d', len(files), len(pending),
                  len(files) - len(pending) - len(copies), len(copies))
 
@@ -260,14 +310,22 @@ class Planner:
                 self._describe(root, files, copies)
             with log_stage(log, 'Grouping'):
                 placed = self._group(root, files, existing, existing_only)
+            # A watched arrival is applied without a preview, so it keeps its name.
+            names = {row['id']: row['name'] for row in files} if existing_only else self._names(root, files, placed)
             for row in files:
                 folder, why = placed.get(row['id'], ('', ''))
                 log.info('File %s -> %s (things: %s; category: %s)', row['rel_path'], folder or 'stays',
                          ' | '.join(row['things']) or '-', row['category'] or '-')
+                name = names[row['id']]
+                renamed = f"\nRenamed from {row['name']}: that name said nothing about the file." if name != row['name'] else ''
                 if folder:
-                    plan.actions.append(PlanAction('move', row['rel_path'], f"{folder}/{row['name']}", category=folder,
+                    plan.actions.append(PlanAction('move', row['rel_path'], f"{folder}/{name}", category=folder,
                                                    source_identity=row['source_identity'],
-                                                   reason=f"{row['what']}\nWhy here: {why}"))
+                                                   reason=f"{row['what']}\nWhy here: {why}{renamed}"))
+                elif renamed:
+                    plan.actions.append(PlanAction('rename', row['rel_path'], name, category='',
+                                                   source_identity=row['source_identity'],
+                                                   reason=row['what'] + renamed))
         self.check()
         report = Validator(root, shortcuts_movable=self.shortcuts_movable,
                            executables_movable=self.executables_movable).validate_plan(plan)
