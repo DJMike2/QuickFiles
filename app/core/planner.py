@@ -5,7 +5,8 @@
    that hold files are the existing destinations.
 2. Describe: one model call per loose file reads its name, type, size, date, the beginning of its
    text and the names next to it, and answers what it is, the named things it is about and its
-   general category. Answers are cached between scans.
+   general category. Exact duplicates are found first (see duplicates) and offered for the Trash
+   instead of being described; answers are cached between scans.
 3. Group (Grouping): the labels become folders.
 4. Validate: paths, collisions and file and folder snapshots are checked before a preview."""
 from collections import Counter, defaultdict
@@ -18,7 +19,10 @@ from pathlib import Path, PurePosixPath
 from app.ai.llm_server import LLMServerError
 from app.ai.prompts import FILE_PROMPT, ORGANIZER_PROMPTS
 from app.core.plan import OrganizationPlan, PlanAction
+from app.core.blocked_paths import checked_path
 from app.core.file_kinds import size_text, type_label
+from app.core import duplicates
+from app.core.file_state import identity
 from app.core.folder_policy import FolderPolicy
 from app.core import grouping
 from app.core.grouping import Grouping, label_key
@@ -77,6 +81,40 @@ class Planner:
                 for path in inventory.directories
                 if os.path.normcase(path).replace('\\', '/') in inventory.authorization]
 
+    def _content_hash(self, path, cancelled):
+        """duplicates.content_hash, remembered for an unchanged file: two large equal files are
+        read once, not on every scan. Apply always compares the contents again."""
+        if path.is_dir():
+            return duplicates.content_hash(path, cancelled)
+        cache = LocalCache(self.cache_path)
+        key = cache_key('content-hash-v1', str(path), identity(path.stat()))
+        stored = cache.get(key)
+        if not isinstance(stored, str):
+            stored = duplicates.content_hash(path, cancelled)
+            cache.put(key, stored)
+        return stored
+
+    def _copies(self, root, files):
+        """{file id: id of the identical file kept in its place}."""
+        by_path = {checked_path(root, row['rel_path']): row['id'] for row in files}
+        return {by_path[copy]: by_path[kept]
+                for copy, kept in duplicates.find(by_path, self.cancelled, self._content_hash).items()}
+
+    def _trash(self, root, inventory, files, copies):
+        """Trash actions for the exact duplicates directly inside the selected folder: loose files,
+        and whole subfolders whatever they hold. A program or project folder is never opened or
+        changed inside; it can only go as a whole when another folder equals it byte for byte."""
+        rows = {row['id']: row for row in files}
+        actions = [PlanAction('trash', rows[copy]['rel_path'], rows[kept]['rel_path'], category='',
+                              source_identity=rows[copy]['source_identity'],
+                              reason=f"Exact copy of {rows[kept]['name']}")
+                   for copy, kept in copies.items()]
+        folders = [root / name for name in inventory.directories + inventory.protected_directories
+                   if name != '.' and '/' not in name]
+        actions += [PlanAction('trash', copy.name, kept.name, category='', reason=f'Exact copy of the folder {kept.name}')
+                    for copy, kept in sorted(duplicates.find(folders, self.cancelled).items())]
+        return actions
+
     @staticmethod
     def _request(row, nearby):
         modified = datetime.fromtimestamp(row['modified']).strftime('%Y-%m-%d')
@@ -104,7 +142,7 @@ class Planner:
                 things.append(thing)
         return {'what': answer['what'], 'things': things, 'category': answer['category']}
 
-    def _describe(self, files):
+    def _describe(self, files, copies):
         """Adds what, things and category to every file row (empty when the model gave no usable answer)."""
         order = sorted((row['name'] for row in files), key=str.casefold)
         position = {name: index for index, name in enumerate(order)}
@@ -112,6 +150,8 @@ class Planner:
         pending = []
         for row in files:
             row.update(what='', things=[], category='')
+            if row['id'] in copies:
+                continue
             index = position[row['name']]
             nearby = order[max(0, index - NEIGHBOURS):index] + order[index + 1:index + 1 + NEIGHBOURS]
             request = self._request(row, nearby)
@@ -137,7 +177,11 @@ class Planner:
             cache.put(key, value)
         with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
             list(pool.map(describe, pending))
-        log.info('File descriptions: files=%d described=%d cached=%d', len(files), len(pending), len(files) - len(pending))
+        by_id = {row['id']: row for row in files}
+        for identifier, original in copies.items():
+            by_id[identifier].update({field: by_id[original][field] for field in ('what', 'things', 'category')})
+        log.info('File descriptions: files=%d described=%d cached=%d copies=%d', len(files), len(pending),
+                 len(files) - len(pending) - len(copies), len(copies))
 
     def _group(self, root, files, existing, existing_only):
         """{file id: (folder, reason)}; an unchanged folder reuses its last grouping.
@@ -181,9 +225,21 @@ class Planner:
         with log_stage(log, 'Content preparation'):
             files = preparation.prepare(inventory, only_files)
         existing = self._existing(inventory)
+        with log_stage(log, 'Duplicates'):
+            copies = self._copies(root, files)
+            if not existing_only:
+                # A full scan ends in a preview, so the extra copies are offered for the Trash and
+                # leave the plan here: the model never sees them. A watched arrival is applied
+                # without a preview; there a copy is only described once and filed with its twin.
+                plan.actions = self._trash(root, inventory, files, copies)
+                gone = {action.src_rel for action in plan.actions}
+                files = [row for row in files if row['rel_path'] not in gone]
+                existing = [folder for folder in existing if folder['path'].split('/')[0] not in gone]
+                copies = {}
+                log.info('Duplicates: %d offered for the Trash', len(gone))
         if files and (existing or not existing_only):
             with log_stage(log, 'File descriptions'):
-                self._describe(files)
+                self._describe(files, copies)
             with log_stage(log, 'Grouping'):
                 placed = self._group(root, files, existing, existing_only)
             for row in files:
@@ -198,10 +254,10 @@ class Planner:
         report = Validator(root, shortcuts_movable=self.shortcuts_movable,
                            executables_movable=self.executables_movable).validate_plan(plan)
         # A rejected move can leave a new folder with a single file; that folder is not made.
-        counts = Counter(action.category for action in report.valid_actions)
+        counts = Counter(action.category for action in report.valid_actions if action.type == 'move')
         existing_paths = {folder['path'] for folder in existing}
         plan.actions = [action for action in report.valid_actions
-                        if action.category in existing_paths or counts[action.category] >= 2]
+                        if action.type != 'move' or action.category in existing_paths or counts[action.category] >= 2]
         plan.warnings = report.warnings
         plan.excluded_count = inventory.total_files - len(plan.actions)
         log.info('Preview ready: moves=%d held=%d warnings=%d', len(plan.actions), plan.excluded_count, len(plan.warnings))

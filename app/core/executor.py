@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.core.plan import OrganizationPlan
+from app.core import duplicates
 from app.core.blocked_paths import checked_path, resolve_safe
 from app.core.folder_policy import FolderAuthorization
 from app.core.validator import Validator
@@ -101,6 +102,27 @@ class Executor:
                 self.journal.mark_op_failed(op_id, str(exc))
                 raise
 
+    def _trash(self, batch_id, action):
+        """Send a duplicate to the Trash once it is shown, now, to equal the item that stays.
+        The journal keeps the content hash and the kept item, from which undo restores it."""
+        source, kept = checked_path(self.root, action.src_rel), checked_path(self.root, action.dst_rel)
+        checksum = duplicates.content_hash(source, self.cancelled)
+        if duplicates.content_hash(kept, self.cancelled) != checksum:
+            raise ValueError('The two items are no longer identical; nothing was removed')
+        if identity(source.stat()) != action.source_identity:
+            raise ValueError('Source changed while preparing to remove; scan again')
+        if self.cancelled():
+            raise InterruptedError('Apply stopped before removing the duplicate')
+        op_id = self._record(batch_id, 'trash', source, kept, checksum)
+        try:
+            self._folders.check(source)
+            duplicates.move_to_trash(source)
+            self._folders.removed(source)
+        except Exception as exc:
+            self.journal.mark_op_failed(op_id, str(exc))
+            raise
+        return op_id
+
     def apply(self, plan):
         result = ExecutionResult()
         actions = plan.actions
@@ -139,6 +161,11 @@ class Executor:
                 if report.rejected_actions:
                     raise ValueError(report.rejected_actions[0][1])
                 action = report.valid_actions[0]
+                if action.type == 'trash':
+                    op_id = self._trash(batch_id, action)
+                    self.journal.mark_op_success(op_id, self._folders.records)
+                    result.succeeded += 1
+                    continue
                 destination = checked_path(self.root, action.dst_rel)
                 source = checked_path(self.root, action.src_rel) if action.type != "mkdir" else destination
                 checksum = ''

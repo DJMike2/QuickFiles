@@ -54,7 +54,12 @@ def _tree(inventory, plan, order=None, displaced=None):
             insert(entry.rel_path)
     if plan:
         for action in plan.actions:
-            insert(action.dst_rel, is_dir=action.type == "mkdir", action=action)
+            if action.type == "trash":
+                # A duplicate stays visible where it is, marked as leaving for the Trash.
+                node = insert(action.src_rel)
+                node.diff_state, node.action = "trashed", action
+            else:
+                insert(action.dst_rel, is_dir=action.type == "mkdir", action=action)
 
     def sort(node):
         ranks = {path: index for index, path in enumerate((order or {}).get(node.rel_path, []))}

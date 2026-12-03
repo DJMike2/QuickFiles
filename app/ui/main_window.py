@@ -419,7 +419,11 @@ class MainWindow(QMainWindow):
     def _apply(self):
         if not self.ctx.runtime.available or not self.plan or not self.plan.actions:
             return
-        if QMessageBox.question(self, "Apply plan", f"Apply {len(self.plan.actions):,} file operations?",
+        duplicates = sum(action.type == "trash" for action in self.plan.actions)
+        question = f"Apply {len(self.plan.actions):,} file operations?"
+        if duplicates:
+            question += f"\n{duplicates:,} exact duplicate{'' if duplicates == 1 else 's'} will go to the Trash."
+        if QMessageBox.question(self, "Apply plan", question,
                                 QMessageBox.Yes | QMessageBox.Cancel) != QMessageBox.Yes:
             return
         plan = self.plan
