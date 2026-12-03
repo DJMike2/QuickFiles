@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import time
 from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QFileSystemWatcher, Qt, QTimer
@@ -13,12 +14,10 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
+from app import operations
 from app.constants import APP_NAME, CONSERVATIVE_EXTENSIONS, EXECUTABLE_EXTENSIONS, SHORTCUT_EXTENSIONS
 from app.core.arrival import is_ignored
 from app.core.blocked_paths import validate_root_selection
-from app.core.executor import Executor
-from app.core.planner import Planner
-from app.core.undo import UndoEngine
 from app.ui.first_run_dialog import FirstRunDialog
 from app.ui.preview_panel import PreviewPanel
 from app.ui.search_panel import SearchPanel
@@ -26,7 +25,6 @@ from app.ui.settings_dialog import SettingsDialog
 from app.ui.theme import apply_theme
 from app.ui.title_bar import EdgeResizer, TitleBar
 from app.ui.worker import Worker
-from app.logging_setup import log_stage
 
 log = logging.getLogger(__name__)
 
@@ -214,12 +212,7 @@ class MainWindow(QMainWindow):
 
     def _undoable_batch(self):
         """Only moves applied since this window opened can be undone."""
-        batch = self.ctx.journal.get_latest_batch()
-        if batch is None or batch.applied_at < self._opened_at:
-            return None
-        if not any(op.succeeded and not op.undone for op in batch.ops):
-            return None
-        return batch
+        return operations.undoable_batch(self.ctx, self._opened_at)
 
     def _watching(self):
         return bool(self.config.get("watch_new_files"))
@@ -318,23 +311,7 @@ class MainWindow(QMainWindow):
         if not self.ctx.runtime.available:
             self.status.setText("Local AI is not set up, so the new file was left in place.")
             return
-        shortcuts = self.config.get("shortcuts_movable")
-        executables = self.config.get("executables_movable")
-        excludes = list(self.config.get("exclude_patterns") or [])
-
-        def operation(status, progress, cancelled):
-            _, plan = Planner(self.ctx.runtime, status, cancelled, shortcuts_movable=shortcuts,
-                              executables_movable=executables,
-                              cache_path=self.config.app_data_dir / "organizer_cache.db").scan(
-                root, exclude_patterns=excludes, only_files={path.name for path in paths}, existing_only=True)
-            result = Executor(root, self.ctx.journal, progress, cancelled, shortcuts, executables).apply(plan)
-            if result.batch_id is None:
-                return []
-            batch = self.ctx.journal.get_batch_by_id(result.batch_id)
-            return [(Path(op.src_abs).name, Path(op.dst_abs).parent.relative_to(root).as_posix())
-                    for op in batch.ops if op.succeeded and not op.error_msg and op.op_type == 'move']
-
-        self._start("watch", operation)
+        self._start("watch", partial(operations.file_arrivals, self.ctx, root, [path.name for path in paths]))
 
     def _show_from_tray(self):
         self.showNormal()
@@ -396,25 +373,9 @@ class MainWindow(QMainWindow):
         root = root.resolve()
         self.path.setText(str(root))
         self.config.set("allowed_root", str(root))
-        excludes = list(self.config.get("exclude_patterns"))
-        shortcuts = self.config.get("shortcuts_movable")
-        executables = self.config.get("executables_movable")
         self._invalidate()
         self._show_banner("")
-
-        def operation(status, progress, cancelled):
-            # The planner validates its own preview; Apply validates again against the disk.
-            with log_stage(log, "Organizer scan"):
-                inventory, plan = Planner(self.ctx.runtime, status, cancelled,
-                    shortcuts_movable=shortcuts, executables_movable=executables,
-                    cache_path=self.config.app_data_dir / "organizer_cache.db").scan(
-                        root, exclude_patterns=excludes,
-                        progress_cb=lambda count, total, name: status(f"Scanning… {count:,} files"))
-            if cancelled():
-                raise InterruptedError("Planning stopped")
-            return inventory, plan
-
-        self._start("scan", operation)
+        self._start("scan", partial(operations.scan, self.ctx, root))
 
     def _apply(self):
         if not self.ctx.runtime.available or not self.plan or not self.plan.actions:
@@ -426,16 +387,7 @@ class MainWindow(QMainWindow):
         if QMessageBox.question(self, "Apply plan", question,
                                 QMessageBox.Yes | QMessageBox.Cancel) != QMessageBox.Yes:
             return
-        plan = self.plan
-        shortcuts = self.config.get("shortcuts_movable")
-        executables = self.config.get("executables_movable")
-
-        def operation(status, progress, cancelled):
-            return Executor(
-                Path(plan.root), self.ctx.journal, progress, cancelled, shortcuts, executables,
-            ).apply(plan)
-
-        self._start("apply", operation)
+        self._start("apply", partial(operations.apply, self.ctx, self.plan))
 
     def _undo(self):
         batch = self._undoable_batch()
@@ -445,11 +397,7 @@ class MainWindow(QMainWindow):
                                 "Conflicting files will be skipped.",
                                 QMessageBox.Yes | QMessageBox.Cancel) != QMessageBox.Yes:
             return
-
-        def operation(status, progress, cancelled):
-            return UndoEngine(Path(batch.root), self.ctx.journal, progress).undo_batch(batch.id)
-
-        self._start("undo", operation)
+        self._start("undo", partial(operations.undo, self.ctx, batch))
 
     def _start(self, kind, operation):
         if self.search_worker:
