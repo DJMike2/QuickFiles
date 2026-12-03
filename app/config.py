@@ -8,6 +8,7 @@ import os
 import sys
 from pathlib import Path
 
+from app import host
 from app.constants import APP_DATA_DIR_NAME
 
 DEFAULTS = {
@@ -31,11 +32,8 @@ def app_data_path() -> Path:
 
 
 def desktop_path() -> Path:
-    # Qt resolves Windows known-folder redirection and Linux desktop settings.
-    from PySide6.QtCore import QStandardPaths
-
-    path = QStandardPaths.writableLocation(QStandardPaths.DesktopLocation)
-    return Path(path) if path else Path.home() / "Desktop"
+    # The host resolves Windows known-folder redirection and Linux desktop settings.
+    return host.standard_folder("Desktop") or Path.home() / "Desktop"
 
 
 class AppConfig:

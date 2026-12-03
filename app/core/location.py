@@ -1,30 +1,25 @@
 """Plain facts about where a selected folder is, so the model judges folders and files in context.
 
 Only facts the operating system reports are used: the user's standard folders (Windows known
-folders, Linux XDG user directories, both through Qt) and the kind of drive that holds the folder."""
+folders, Linux XDG user directories, both through the host) and the kind of drive that holds the folder."""
 import logging
 import os
 import sys
 from pathlib import Path
 
-log = logging.getLogger(__name__)
+from app import host
 
-_STANDARD = (('Desktop', 'DesktopLocation'), ('Documents', 'DocumentsLocation'), ('Downloads', 'DownloadLocation'),
-             ('Pictures', 'PicturesLocation'), ('Music', 'MusicLocation'), ('Videos', 'MoviesLocation'))
+log = logging.getLogger(__name__)
 
 
 def standard_folders():
     """{resolved path: label} for the user's standard folders, as the OS reports them."""
-    try:
-        from PySide6.QtCore import QStandardPaths
-    except ImportError:
-        return {}
     home = Path.home().resolve()
     found = {}
-    for label, attribute in _STANDARD:
+    for label in host.STANDARD_FOLDERS:
         try:
-            path = QStandardPaths.writableLocation(getattr(QStandardPaths, attribute))
-            resolved = Path(path).resolve() if path else None
+            path = host.standard_folder(label)
+            resolved = path.resolve() if path else None
         except (OSError, RuntimeError, ValueError):
             continue
         if resolved and resolved != home:
