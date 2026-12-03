@@ -41,10 +41,10 @@ log = logging.getLogger(__name__)
 # say what a file is and keeps each request small.
 DESCRIBE_CHARS = 1500
 # How a file without text is shown to the model, and the long side of that picture in pixels.
-PICTURE = {'image': media.image_frame, 'scan': media.scanned_page}
-PICTURE_SIDE = {'image': 1024, 'scan': 1280}
+PICTURE = {'image': media.image_frame, 'scan': media.scanned_page, 'video': media.video_frames}
+PICTURE_SIDE = {'image': 1024, 'scan': 1280, 'video': 1024}
 # A file can be given a clearer name only when its contents were seen.
-NAMEABLE = {'content', 'image', 'scan'}
+NAMEABLE = {'content', 'image', 'scan', 'video'}
 # Types whose names are chosen by people. Code, configuration and data files are found by name.
 NAMED_BY_PEOPLE = SEARCH_KINDS['image'] | SEARCH_KINDS['document'] | SEARCH_KINDS['spreadsheet'] | SEARCH_KINDS['presentation']
 # Names on each side of a file in name order: series and families sit next to each other.
@@ -130,6 +130,8 @@ class Planner:
     def _request(row, nearby):
         modified = datetime.fromtimestamp(row['modified']).strftime('%Y-%m-%d')
         lines = [f"File: {row['name']}", f"Type: {type_label(row['name'])}, {size_text(row['size'])}, modified {modified}"]
+        if row.get('facts'):
+            lines.append(f"Details: {row['facts']}")
         if row['basis'] == 'content':
             cut = ' (beginning only)' if len(row['evidence']) > DESCRIBE_CHARS else ''
             lines.append(f"Text{cut}:\n{row['evidence'][:DESCRIBE_CHARS]}")
@@ -139,6 +141,8 @@ class Planner:
             lines.append('Contents: the attached picture is this file.')
         elif row['basis'] == 'scan':
             lines.append('Contents: no text layer; the attached picture is its first page.')
+        elif row['basis'] == 'video':
+            lines.append('Contents: the attached picture shows four moments of this video.')
         else:
             lines.append('Contents: not readable; only the name and type are known.')
         if nearby:
@@ -148,14 +152,14 @@ class Planner:
     @staticmethod
     def _supported(row, answer):
         """The answer with distinct things only, and the proposed name as a file name ('' for none).
-        A file known only by its name can be about nothing its name does not say; a thing from
-        elsewhere (a nearby file's name) is dropped. For the same reason only a file whose text or
+        A file known only by its name (and the tags it carries) can be about nothing they do not
+        say; a thing from elsewhere (a nearby file's name) is dropped. For the same reason only a file whose text or
         picture was seen can be given a better name, and that name must say something the old one
         does not."""
         things, seen = [], set()
         for thing in answer['things']:
             key = label_key(thing)
-            if key and key not in seen and (row['basis'] != 'filename' or key in label_key(row['name'])):
+            if key and key not in seen and (row['basis'] != 'filename' or key in label_key(row['name'] + row.get('facts', ''))):
                 seen.add(key)
                 things.append(thing)
         return {'what': answer['what'], 'things': things, 'category': answer['category'],
