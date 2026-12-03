@@ -234,7 +234,10 @@ class Grouping:
         folder = self.existing[path]
         about = f": {folder['about']}" if folder['about'] else ''
         if not folder['names']:
-            return f'- {path} (no files of its own){about}'
+            # The survey's note on a folder that only keeps subfolders describes what is in them
+            # (Photos: "photos of a trip to Japan"); its subfolders say what it is for.
+            inner = self._inner(path)
+            return f"- {path} (no files of its own; subfolders: {', '.join(inner[:6])})" if inner else f'- {path} (no files of its own){about}'
         return f"- {path} ({len(folder['names'])} files; e.g. {', '.join(folder['names'][:3])}){about}"
 
     def _chunks(self, heading, labels, describe):
@@ -610,12 +613,19 @@ class Grouping:
                 self.placed.update({row['id']: (self.new[key], why) for row in rest})
             log.info('Series folder: %s (%d of %d files) -> %s', members[0]['name'], len(rest), len(members), path)
 
+    def _inner(self, path):
+        """The names of the existing folders directly inside an existing folder."""
+        return sorted((folder.rpartition('/')[2] for folder in self.existing if folder.rpartition('/')[0] == path), key=str.casefold)
+
     def _folder_text(self, path, members, kinds=False):
         """A folder as a judgment sees it. kinds: also say which kinds of file a planned folder
         holds, for the judgments about where the folder itself goes; a check of one file against
         a planned folder is not told, so a resume is not kept from two cover letters by its type."""
         if path in self.existing:
             folder = self.existing[path]
+            inner = self._inner(path)
+            if not folder['names'] and inner:
+                return f'Existing folder "{path}" (no files of its own; it keeps the subfolders: {", ".join(inner[:8])})'
             about = f"\nAbout: {folder['about']}" if folder['about'] else ''
             examples = f"\nFor example: {', '.join(folder['names'][:3])}" if folder['names'] else ''
             # What kinds of file it holds: three names cannot show that a folder is all videos.
@@ -625,7 +635,9 @@ class Grouping:
         title = f'Folder "{path}"' if path else 'A folder not named yet'
         count = f'{len(members)} file{"" if len(members) == 1 else "s"}'
         lines = [f'{title} ({count}: {file_kinds(row["name"] for row in members)})' if kinds else f'{title} ({count})']
-        known = self._known_by(members)
+        # A set proposed for a shared purpose has no name yet and shares no named thing: a name two
+        # of its files happen to share (one employer among several applications) would mislead.
+        known = self._known_by(members) if path else ''
         if known:
             lines.append(f'Names in its files: {known}')
         # What most of its files are, in their own category words: three examples cannot show it.
