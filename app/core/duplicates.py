@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import shutil
 
+from app import host
 from app.core.file_state import file_hash
 
 log = logging.getLogger(__name__)
@@ -99,8 +100,7 @@ def find(paths, cancelled=None, hashed=content_hash):
 
 def move_to_trash(path):
     """Send a file or folder to the system Trash / Recycle Bin, where the user can restore it."""
-    from PySide6.QtCore import QFile
-    if not QFile.moveToTrash(str(path)) or path.exists():
+    if not host.move_to_trash(path) or path.exists():
         raise OSError(f'Could not move to the Trash: {path.name}')
 
 
