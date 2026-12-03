@@ -4,7 +4,7 @@
    project, a dataset, an extracted download...). Only collections are entered, and collections
    that hold files are the existing destinations.
 2. Describe: one model call per loose file reads its name, type, size, date, the beginning of its
-   text and the names next to it, and answers what it is, the named things it is about and its
+   text (or a picture of it: an image, or the first page of a PDF without text) and the names next to it, and answers what it is, the named things it is about and its
    general category. Exact duplicates are found first (see duplicates) and offered for the Trash
    instead of being described; answers are cached between scans.
 3. Group (Grouping): the labels become folders.
@@ -16,6 +16,7 @@ import logging
 import os
 from pathlib import Path, PurePosixPath
 
+from app.ai import media
 from app.ai.llm_server import LLMServerError
 from app.ai.prompts import FILE_PROMPT, ORGANIZER_PROMPTS
 from app.core.plan import OrganizationPlan, PlanAction
@@ -36,6 +37,9 @@ log = logging.getLogger(__name__)
 # Titles, headings and identifying codes come first in a document; the beginning is enough to
 # say what a file is and keeps each request small.
 DESCRIBE_CHARS = 1500
+# How a file without text is shown to the model, and the long side of that picture in pixels.
+PICTURE = {'image': media.image_frame, 'scan': media.scanned_page}
+PICTURE_SIDE = {'image': 1024, 'scan': 1280}
 # Names on each side of a file in name order: series and families sit next to each other.
 NEIGHBOURS = 2
 
@@ -124,6 +128,10 @@ class Planner:
             lines.append(f"Text{cut}:\n{row['evidence'][:DESCRIBE_CHARS]}")
         elif row['basis'] == 'archive_listing':
             lines.append('Archive contents (names only, not opened):\n' + row['evidence'][:DESCRIBE_CHARS])
+        elif row['basis'] == 'image':
+            lines.append('Contents: the attached picture is this file.')
+        elif row['basis'] == 'scan':
+            lines.append('Contents: no text layer; the attached picture is its first page.')
         else:
             lines.append('Contents: not readable; only the name and type are known.')
         if nearby:
@@ -142,7 +150,7 @@ class Planner:
                 things.append(thing)
         return {'what': answer['what'], 'things': things, 'category': answer['category']}
 
-    def _describe(self, files, copies):
+    def _describe(self, root, files, copies):
         """Adds what, things and category to every file row (empty when the model gave no usable answer)."""
         order = sorted((row['name'] for row in files), key=str.casefold)
         position = {name: index for index, name in enumerate(order)}
@@ -155,26 +163,36 @@ class Planner:
             index = position[row['name']]
             nearby = order[max(0, index - NEIGHBOURS):index] + order[index + 1:index + 1 + NEIGHBOURS]
             request = self._request(row, nearby)
-            key = cache_key('file-description-v2', FILE_PROMPT, self.runtime.model_cache_key, request)
+            # A picture is not in the request text; the file's identity stands for it in the key.
+            shown = [row['source_identity'], PICTURE_SIDE[row['basis']]] if row['basis'] in PICTURE_SIDE else None
+            key = cache_key('file-description-v2', FILE_PROMPT, self.runtime.model_cache_key, request, shown)
             stored = cache.get(key)
             if (isinstance(stored, dict) and set(stored) == {'what', 'things', 'category'} and stored['what']
                     and isinstance(stored['what'], str) and isinstance(stored['category'], str)
                     and isinstance(stored['things'], list) and all(isinstance(thing, str) for thing in stored['things'])):
                 row.update(self._supported(row, stored))
             else:
-                pending.append((row, request, key))
+                pending.append((row, request, key, nearby))
         if pending:
             self.progress('Reading what each file is…')
 
         def describe(item):
-            row, request, key = item
+            row, request, key, nearby = item
+            picture = None
+            if row['basis'] in PICTURE_SIDE:
+                picture = PICTURE[row['basis']](checked_path(root, row['rel_path']), PICTURE_SIDE[row['basis']])
+                if picture is None:
+                    # It cannot be decoded after all: described from its name, and not kept.
+                    row['basis'] = 'filename'
+                    request, key = self._request(row, nearby), None
             try:
-                value = self.runtime.describe_file(request, self.progress, self.cancelled)
+                value = self.runtime.describe_file(request, self.progress, self.cancelled, picture=picture)
             except LLMServerError:
                 log.warning('File description failed; the file stays: %s', row['rel_path'], exc_info=True)
                 return
             row.update(self._supported(row, value))
-            cache.put(key, value)
+            if key:
+                cache.put(key, value)
         with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
             list(pool.map(describe, pending))
         by_id = {row['id']: row for row in files}
@@ -239,7 +257,7 @@ class Planner:
                 log.info('Duplicates: %d offered for the Trash', len(gone))
         if files and (existing or not existing_only):
             with log_stage(log, 'File descriptions'):
-                self._describe(files, copies)
+                self._describe(root, files, copies)
             with log_stage(log, 'Grouping'):
                 placed = self._group(root, files, existing, existing_only)
             for row in files:
