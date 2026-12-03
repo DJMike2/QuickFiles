@@ -14,6 +14,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
 add_library(quickfiles_ui STATIC
   app/ui/theme.cpp
+  app/ui/title_bar.cpp
 )
 target_include_directories(quickfiles_ui PUBLIC app/ui)
 target_link_libraries(quickfiles_ui PUBLIC Qt6::Widgets)
