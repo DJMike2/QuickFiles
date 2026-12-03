@@ -582,7 +582,10 @@ class Grouping:
                 self.placed.update({row['id']: (self.new[key], why) for row in rest})
             log.info('Series folder: %s (%d of %d files) -> %s', members[0]['name'], len(rest), len(members), path)
 
-    def _folder_text(self, path, members):
+    def _folder_text(self, path, members, kinds=False):
+        """A folder as a judgment sees it. kinds: also say which kinds of file a planned folder
+        holds, for the judgments about where the folder itself goes; a check of one file against
+        a planned folder is not told, so a resume is not kept from two cover letters by its type."""
         if path in self.existing:
             folder = self.existing[path]
             about = f"\nAbout: {folder['about']}" if folder['about'] else ''
@@ -592,7 +595,8 @@ class Grouping:
             return f'Existing folder "{path}" ({len(folder["names"])} files){about}{types}{examples}'
         examples = '\n'.join(f"  - {row['name']}: {row['what']}" for row in members[:3])
         title = f'Folder "{path}"' if path else 'A folder not named yet'
-        lines = [f'{title} ({len(members)} file{"" if len(members) == 1 else "s"}: {file_kinds(row["name"] for row in members)})']
+        count = f'{len(members)} file{"" if len(members) == 1 else "s"}'
+        lines = [f'{title} ({count}: {file_kinds(row["name"] for row in members)})' if kinds else f'{title} ({count})']
         known = self._known_by(members)
         if known:
             lines.append(f'Names in its files: {known}')
@@ -905,7 +909,7 @@ class Grouping:
             f'- {parent} (each subfolder is a {kinds[parent]}): {self._subfolder_line(parent, names, 8)}' for parent, names in sorted(kept.items()))
 
         def arrange(path):
-            text = self._folder_text(path, planned[path])
+            text = self._folder_text(path, planned[path], kinds=True)
             try:
                 parent = self._resolve(self.runtime.propose_parent(listing, text, self.progress, self.cancelled), new=False)
                 if parent not in kept:
