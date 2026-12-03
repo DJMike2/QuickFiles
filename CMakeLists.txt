@@ -15,11 +15,13 @@ find_package(pybind11 CONFIG REQUIRED)
 
 add_library(quickfiles_ui STATIC
   app/ui/backend.cpp
+  app/ui/first_run_dialog.cpp
   app/ui/host_services.cpp
   app/ui/preview_panel.cpp
   app/ui/preview_tree.cpp
   app/ui/search_graph.cpp
   app/ui/search_panel.cpp
+  app/ui/settings_dialog.cpp
   app/ui/startup.cpp
   app/ui/theme.cpp
   app/ui/title_bar.cpp
