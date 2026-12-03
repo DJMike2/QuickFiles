@@ -1,0 +1,99 @@
+"""Assemble dist/QuickFiles: the window, the Python backend with its own Python, and Qt.
+
+usage: python release/package.py QT_FOLDER   (after tools/build_scanner.py and tools/build_ui.py)
+Run with the Python the window was built against; that Python is the one shipped."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import sysconfig
+
+ROOT = Path(__file__).resolve().parent.parent
+DIST = ROOT / "dist" / "QuickFiles"
+WINDOWS = sys.platform == "win32"
+# Parts of the standard library a packaged program never uses.
+UNUSED = shutil.ignore_patterns("__pycache__", "site-packages", "dist-packages", "test", "tests", "idlelib", "tkinter",
+                                "turtledemo", "ensurepip", "venv", "lib2to3", "config-*")
+QT_PLUGINS = ("platforms", "platforminputcontexts", "platformthemes", "xcbglintegrations", "egldeviceintegrations",
+              "imageformats", "iconengines", "wayland-decoration-client", "wayland-graphics-integration-client",
+              "wayland-shell-integration")
+
+
+def copy_backend():
+    for path in (ROOT / "app").rglob("*.py"):
+        target = DIST / path.relative_to(ROOT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target)
+    shutil.copytree(ROOT / "app" / "ui" / "themes", DIST / "app" / "ui" / "themes")
+    scanner = ROOT / "app" / "core" / "native" / "bin" / ("fastscan.exe" if WINDOWS else "fastscan")
+    (DIST / scanner.relative_to(ROOT)).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(scanner, DIST / scanner.relative_to(ROOT))
+    (DIST / "models").mkdir()
+    shutil.copy2(ROOT / "models" / "settings.json", DIST / "models" / "settings.json")
+    (DIST / "release").mkdir()
+    shutil.copy2(ROOT / "release" / "check.py", DIST / "release" / "check.py")
+
+
+def copy_python():
+    """The interpreter library, its standard library and the backend's packages, under python/."""
+    home = DIST / "python"
+    base = Path(sys.base_prefix)
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    if WINDOWS:
+        for library in base.glob("*.dll"):
+            shutil.copy2(library, DIST / library.name)
+        shutil.copytree(base / "DLLs", home / "DLLs")
+        shutil.copytree(base / "Lib", home / "Lib", ignore=UNUSED)
+    else:
+        (home / "lib").mkdir(parents=True)
+        library = Path(sysconfig.get_config_var("LIBDIR")) / sysconfig.get_config_var("INSTSONAME")
+        shutil.copy2(library, home / "lib" / library.name)
+        shutil.copytree(sysconfig.get_path("stdlib"), home / "lib" / f"python{version}", ignore=UNUSED)
+    subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-compile", "--target", str(home / "site-packages"),
+                    "-r", str(ROOT / "requirements.txt")], check=True)
+    shutil.rmtree(home / "site-packages" / "bin", ignore_errors=True)  # command-line tools of the packages
+
+
+def copy_qt(qt):
+    if WINDOWS:
+        subprocess.run([str(qt / "bin" / "windeployqt.exe"), "--release", "--no-translations", "--no-opengl-sw",
+                        "--no-system-d3d-compiler", "--no-compiler-runtime", str(DIST / "QuickFiles.exe")], check=True)
+        # The C++ runtime of the Visual Studio that built the program, beside it as Microsoft allows.
+        vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+        studio = subprocess.run([str(vswhere), "-latest", "-products", "*", "-property", "installationPath"],
+                                capture_output=True, text=True, check=True).stdout.strip()
+        runtime = max(Path(studio).glob("VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT"))
+        for library in runtime.glob("*.dll"):
+            shutil.copy2(library, DIST / library.name)
+        return
+    for name in QT_PLUGINS:
+        if (qt / "plugins" / name).is_dir():
+            shutil.copytree(qt / "plugins" / name, DIST / "plugins" / name)
+    (DIST / "lib").mkdir()
+    # Every Qt library the program or a plugin names, followed through the libraries themselves.
+    pending = [DIST / "QuickFiles", *(DIST / "plugins").rglob("*.so")]
+    while pending:
+        listed = subprocess.run(["ldd", str(pending.pop())], capture_output=True, text=True).stdout
+        for line in listed.splitlines():
+            name = line.split()[0] if line.split() else ""
+            if (qt / "lib" / name).is_file() and not (DIST / "lib" / name).exists():
+                shutil.copy2(qt / "lib" / name, DIST / "lib" / name)
+                pending.append(DIST / "lib" / name)
+    (DIST / "qt.conf").write_text("[Paths]\nPrefix = .\n")
+
+
+def main():
+    qt = Path(sys.argv[1]).resolve()
+    shutil.rmtree(DIST, ignore_errors=True)
+    DIST.mkdir(parents=True)
+    program = ROOT / "build" / "ui" / ("quickfiles.exe" if WINDOWS else "quickfiles")
+    shutil.copy2(program, DIST / ("QuickFiles.exe" if WINDOWS else "QuickFiles"))
+    copy_backend()
+    copy_python()
+    copy_qt(qt)
+    print(DIST)
+
+
+if __name__ == "__main__":
+    main()
