@@ -59,6 +59,8 @@ def copy_qt(qt):
     if WINDOWS:
         subprocess.run([str(qt / "bin" / "windeployqt.exe"), "--release", "--no-translations", "--no-opengl-sw",
                         "--no-system-d3d-compiler", "--no-compiler-runtime", str(DIST / "QuickFiles.exe")], check=True)
+        # The package check runs the window without a screen, on Qt's offscreen platform.
+        shutil.copy2(qt / "plugins" / "platforms" / "qoffscreen.dll", DIST / "platforms" / "qoffscreen.dll")
         # The C++ runtime of the Visual Studio that built the program, beside it as Microsoft allows.
         vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
         studio = subprocess.run([str(vswhere), "-latest", "-products", "*", "-property", "installationPath"],
