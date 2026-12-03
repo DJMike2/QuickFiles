@@ -60,7 +60,7 @@ becomes a new subfolder there (`School/CSE 331` next to `School/PHYS 211`).
 
 ## Applying and undoing
 
-- **Folder changes require another scan.** Approved folders and source files are checked again before each move; the app accounts for its own changes within the batch.
+- **Folder changes require another scan.** Before each move the file itself and the names in its folders are checked again, and every folder is read completely at least every two seconds while applying; the app accounts for its own changes within the batch.
 - **No overwrites.** Occupied destinations are rejected. Completed moves are checked with SHA-256 and recorded in a local journal.
 - **Duplicates go to the Trash, not away for good.** Each is compared with the copy that stays again, right before removal. Undo copies it back.
 - **Undo touches journalled paths only.** It checks folder identities, file hashes and occupied original locations. Changed files and nonempty created folders are preserved.
