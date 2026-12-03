@@ -2,6 +2,9 @@
 
 Each file arrives with three short model facts (see Planner): what it is, the named things it is
 about (most specific first) and its general category. Grouping turns them into folders:
+0. An existing folder that holds one kind of media and is named for the kind a loose file is
+   (Screenshots, Wallpapers, Music) is offered that file first: where a person already keeps a
+   kind of file together, a new one of that kind belongs there whatever it shows.
 1. Each file's first named thing is its label. A label is judged on its own against the whole
    label list, so spellings, codes and titles of one thing get one folder, while owners, dates and
    bare file names get none. Labels that share a word are then compared in pairs (another
@@ -189,7 +192,9 @@ class Grouping:
         if not rows or not (self.allow_new or self.existing):
             return {}
         self.progress('Grouping related files…')
-        named = self._labels(lambda row: row['things'][0] if row['things'] else '', rows)
+        self._claim_kinds(rows)
+        rows_named = [row for row in rows if row['id'] not in self.placed]
+        named = self._labels(lambda row: row['things'][0] if row['things'] else '', rows_named)
         verdicts = self._judge(self.runtime.judge_named, 'Labels (id. label - files; examples):', named)
         verdicts = self._unify(named, self._confirm_cross(named, verdicts), 'thing', self.runtime.same_thing)
         self._assign(named, verdicts, 'thing', 'It belongs to {}')
@@ -493,6 +498,30 @@ class Grouping:
             for (row, thing, path), ok in zip(candidates, pool.map(confirmed, candidates)):
                 if ok:
                     self.placed[row['id']] = (self._narrow(path, row), f'It belongs to {thing}')
+
+    @staticmethod
+    def _kind_words(text):
+        """The words of a kind of file, singular or plural alike: 'Game screenshots' -> {game, screenshot}."""
+        return {word[:-1] if word.endswith('s') and len(word) > 3 else word for word in re.findall(r'[^\W_]{3,}', compact(text).casefold())}
+
+    def _claim_kinds(self, rows):
+        """Existing folders that hold one kind of media take the loose files whose own category is
+        what the folder is named for, each confirmed on its own: a game's screenshot goes to
+        Screenshots, where screenshots are kept, before its game's name can pull it elsewhere."""
+        homes = [(path, self._only_media(path), self._kind_words(path.rpartition('/')[2])) for path in self.existing if self._only_media(path)]
+        offers = []
+        for row in rows:
+            kind, words = media_kind(row['name']), self._kind_words(row['category'])
+            found = [path for path, media, name in homes if media == kind and name and name <= words]
+            if len(found) == 1:
+                offers.append((row, found[0]))
+        with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+            fits = list(pool.map(lambda offer: self._check(offer[1], [], offer[0]), offers))
+        for (row, path), ok in zip(offers, fits):
+            if ok:
+                self.placed[row['id']] = (self._narrow(path, row), f'Same kind of file as the folder {path}')
+        if offers:
+            log.info('Kind folders: %d of %d offered files joined', sum(fits), len(offers))
 
     def _series(self, rows):
         """Keeps each numbered series together. A camera's pictures or a recorder's clips are one
