@@ -106,6 +106,12 @@ def series_facts(members):
     return '\n'.join(lines)
 
 
+def file_kinds(names):
+    """'4 .mp4, 1 .png': what kinds of file a folder holds, the most common first."""
+    kinds = Counter(os.path.splitext(name)[1].lower() or 'no extension' for name in names)
+    return ', '.join(f'{count} {kind}' for kind, count in kinds.most_common(4))
+
+
 def file_text(row):
     """One file as a judgment sees it: its name, what it is and the named things found in it."""
     names = f"\nNames in it: {'; '.join(row['things'])}" if row['things'] else ''
@@ -533,12 +539,11 @@ class Grouping:
             about = f"\nAbout: {folder['about']}" if folder['about'] else ''
             examples = f"\nFor example: {', '.join(folder['names'][:3])}" if folder['names'] else ''
             # What kinds of file it holds: three names cannot show that a folder is all videos.
-            kinds = Counter(os.path.splitext(name)[1].lower() or 'no extension' for name in folder['names'])
-            types = '\nIts files: ' + ', '.join(f'{count} {kind}' for kind, count in kinds.most_common(4)) if kinds else ''
+            types = f"\nIts files: {file_kinds(folder['names'])}" if folder['names'] else ''
             return f'Existing folder "{path}" ({len(folder["names"])} files){about}{types}{examples}'
         examples = '\n'.join(f"  - {row['name']}: {row['what']}" for row in members[:3])
         title = f'Folder "{path}"' if path else 'A folder not named yet'
-        lines = [f'{title} ({len(members)} file{"" if len(members) == 1 else "s"})']
+        lines = [f'{title} ({len(members)} file{"" if len(members) == 1 else "s"}: {file_kinds(row["name"] for row in members)})']
         known = self._known_by(members)
         if known:
             lines.append(f'Names in its files: {known}')
@@ -740,11 +745,15 @@ class Grouping:
                 inside[path.rpartition('/')[0]].append(path.rpartition('/')[2])
         return {parent: sorted(names, key=str.casefold) for parent, names in inside.items() if parent in self.existing}
 
+    def _subfolder_line(self, parent, names, limit):
+        """'Valorant (4 .mp4); Apex Legends (3 .mp4)': the subfolders with the kinds of file each holds."""
+        return '; '.join(f"{name} ({file_kinds(self.existing[f'{parent}/{name}']['names']) or 'only folders'})" for name in names[:limit])
+
     def _parent_text(self, parent, names):
         folder = self.existing.get(parent, {})
         about = f"\nAbout: {folder['about']}" if folder.get('about') else ''
         own = f" and {len(folder['names'])} files of its own" if folder.get('names') else ''
-        return f'Folder "{parent}" keeps these subfolders{own}: {"; ".join(names[:12])}{about}'
+        return f'Folder "{parent}" keeps these subfolders{own}: {self._subfolder_line(parent, names, 12)}{about}'
 
     def _rename_folder(self, old, new, rows):
         """Every file planned for the new folder `old` goes to `new` instead."""
@@ -803,7 +812,7 @@ class Grouping:
         top = sorted((path for path in planned if '/' not in path), key=str.casefold)
         if not kept or not top:
             return
-        listing = 'Folders that keep subfolders:\n' + '\n'.join(f'- {parent}: {"; ".join(names[:8])}' for parent, names in sorted(kept.items()))
+        listing = 'Folders that keep subfolders:\n' + '\n'.join(f'- {parent}: {self._subfolder_line(parent, names, 8)}' for parent, names in sorted(kept.items()))
 
         def arrange(path):
             text = self._folder_text(path, planned[path])
