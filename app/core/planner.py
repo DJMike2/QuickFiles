@@ -160,8 +160,12 @@ class Planner:
         picture was seen can be given a better name, and that name must say something the old one
         does not."""
         things, seen = [], set()
+        # The camera that took a picture is a fact about the file, not what the file is about.
+        camera = label_key(re.search(r'camera: ([^,]*)', row.get('facts', '') + ',').group(1)) if 'camera: ' in row.get('facts', '') else ''
         for thing in answer['things']:
             key = label_key(thing)
+            if camera and (key in camera or camera in key):
+                continue
             if key and key not in seen and (row['basis'] != 'filename' or key in label_key(row['name'] + row.get('facts', ''))):
                 seen.add(key)
                 things.append(thing)

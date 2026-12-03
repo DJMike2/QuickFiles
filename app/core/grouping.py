@@ -470,6 +470,19 @@ class Grouping:
         batch whatever each of them shows, so they are not spread over folders by subject: the
         members without a folder join the one most of the series has, or get one for the series."""
         for members in series_of(rows):
+            # A new folder made of this series alone, holding less than most of it, splits the batch
+            # by what single pictures show (the guitars, the dogs): those members count as not filed.
+            ids = {row['id'] for row in members}
+            holds = Counter(folder for identifier, (folder, _) in self.placed.items())
+            inside = Counter(self.placed[row['id']][0] for row in members if row['id'] in self.placed)
+            for folder, count in inside.items():
+                if folder not in self.existing and count == holds[folder] and count * 2 <= len(members):
+                    for row in members:
+                        if self.placed.get(row['id'], ('',))[0] == folder:
+                            del self.placed[row['id']]
+                    self.new = {key: name for key, name in self.new.items() if name != folder}
+                    self.things = {key: name for key, name in self.things.items() if name != folder}
+                    log.info('Series kept whole: %s (%d files) is not split off into %s', members[0]['name'], count, folder)
             rest = [row for row in members if row['id'] not in self.placed]
             if not rest:
                 continue
