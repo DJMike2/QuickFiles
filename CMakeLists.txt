@@ -13,6 +13,7 @@ endif()
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
 add_library(quickfiles_ui STATIC
+  app/ui/preview_tree.cpp
   app/ui/theme.cpp
   app/ui/title_bar.cpp
 )
