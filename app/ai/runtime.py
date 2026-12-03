@@ -16,6 +16,38 @@ PARALLEL_VRAM_GB = 7.5
 log = logging.getLogger(__name__)
 
 
+def _schema(**properties):
+    return {'type': 'object', 'additionalProperties': False, 'required': list(properties), 'properties': properties}
+
+
+def _text(limit, minimum=0):
+    return {'type': 'string', 'maxLength': limit, **({'minLength': minimum} if minimum else {})}
+
+
+def _valid(value, schema):
+    """The engine enforces the schema; this rejects anything that still does not match it."""
+    if not isinstance(value, dict) or set(value) != set(schema['properties']):
+        return False
+    for name, rule in schema['properties'].items():
+        item = value[name]
+        if 'enum' in rule:
+            if item not in rule['enum']:
+                return False
+        elif rule['type'] == 'boolean':
+            if type(item) is not bool:
+                return False
+        elif rule['type'] == 'array':
+            if not isinstance(item, list) or len(item) > rule['maxItems'] or not all(_string(text, rule['items']) for text in item):
+                return False
+        elif not _string(item, rule):
+            return False
+    return True
+
+
+def _string(item, rule):
+    return isinstance(item, str) and rule.get('minLength', 0) <= len(item.strip()) <= rule['maxLength']
+
+
 def _split_existing(rows, existing):
     # Split the larger input, including catalogs that cannot fit beside two files.
     return len(existing) > 1 and (len(rows) <= 2 or
@@ -82,26 +114,21 @@ class AIRuntime(ModelRuntime):
         return json.dumps({'model': self.model_manager.model_info,
                            'settings': self.model_manager.runtime_settings}, sort_keys=True)
 
-    def describe_folder(self, evidence, status_cb=None, cancelled=None):
-        schema = {'type': 'object', 'additionalProperties': False,
-            'properties': {'observation': {'type': 'string', 'maxLength': 120},
-                'roles': {'type': 'array', 'minItems': 1, 'maxItems': 1,
-                          'items': {'enum': ['managed', 'filing', 'uncertain']}}},
-            'required': ['observation', 'roles']}
-        raw = self._generate(FOLDER_ROLE_PROMPT, json.dumps({'folders': [
-            {'id': 1, 'evidence': evidence}]}, ensure_ascii=False), status_cb, cancelled,
-            schema=schema, max_tokens=96, temperature=0)
+    def _answer(self, system, user, schema, max_tokens, status_cb, cancelled):
+        raw = self._generate(system, user, status_cb, cancelled, schema=schema, max_tokens=max_tokens, temperature=0)
         try:
             value = json.loads(raw)
-            if not isinstance(value, dict) or set(value) != {'observation', 'roles'} or len(value['roles']) != 1:
-                raise ValueError('Incomplete folder classification')
-            role, observation = value['roles'][0], value['observation']
-            if (role not in {'managed', 'filing', 'uncertain'} or not isinstance(observation, str)
-                    or not observation.strip() or len(observation) > 120):
-                raise ValueError('Invalid folder classification')
-            return {'role': role, 'observation': observation}
-        except (ValueError, TypeError, KeyError, IndexError) as error:
-            raise LLMServerError('The local model returned an invalid folder classification') from error
+        except ValueError as error:
+            raise LLMServerError('The local model returned invalid JSON') from error
+        if not _valid(value, schema):
+            raise LLMServerError('The local model returned an answer outside the requested form')
+        return value
+
+    def describe_folder(self, evidence, status_cb=None, cancelled=None):
+        """{'what', 'role'} for one folder: unit, collection or uncertain."""
+        schema = _schema(what=_text(100, 1), role={'enum': ['unit', 'collection', 'uncertain']})
+        value = self._answer(FOLDER_ROLE_PROMPT, evidence, schema, 80, status_cb, cancelled)
+        return {'what': value['what'].strip(), 'role': value['role']}
 
     def describe_search_folders(self, evidence, status_cb=None, cancelled=None):
         if not evidence:

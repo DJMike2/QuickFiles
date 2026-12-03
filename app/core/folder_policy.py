@@ -1,19 +1,22 @@
+"""Which folders the organizer may enter, and proof at apply time that they have not changed."""
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from itertools import islice
 import fnmatch
 import logging
 import os
 from pathlib import Path
 import stat
+import sys
 
 from app.ai.prompts import FOLDER_ROLE_PROMPT
 from app.core.blocked_paths import checked_read_path, resolve_safe, validate_root_selection
-from app.core.file_kinds import kind_of
 from app.core.file_state import identity
-from app.core.inventory import FileEntry, ScanInventory
+from app.core.inventory import ScanInventory
+from app.core.location import describe_location, standard_folders
 from app.core.naming import is_valid_filename
 from app.core.cache import LocalCache, cache_key
+from app.core.file_kinds import size_text
 from app.core.scanner import Scanner
 from app.logging_setup import log_stage
 
@@ -82,106 +85,203 @@ class FolderAuthorization:
         self.check(destination)
 
 
-def folder_evidence(path, cancelled, include=None, *, entry_limit=None):
-    if path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction()):
-        raise ValueError('Folder became a link')
-    def entries(directory, limit):
-        with os.scandir(directory) as listing:
-            return sorted(Path(entry.path) for entry in islice(listing, limit))
+def _extension(name):
+    stem, dot, suffix = name.rpartition('.')
+    return '.' + suffix.lower() if dot and stem and len(suffix) <= 10 else '(no extension)'
 
-    names = entries(path, entry_limit + 1 if entry_limit is not None else None)
-    truncated = entry_limit is not None and len(names) > entry_limit
-    if truncated:
-        names = names[:entry_limit]
-    metadata = [('folder', *identity(path.stat()))] if entry_limit is not None else []
-    count = f'{len(names)} or more (sampled)' if truncated else str(len(names))
-    lines, layout = [f'Folder: {path.name}', f'Direct entries: {count}'], []
-    preview_count = 0
-    for index, entry in enumerate(names):
+
+class _Totals:
+    """Recursive counts within a bounded number of entries; truncated totals are shown with '+'."""
+    def __init__(self):
+        self.files = self.folders = self.size = self.depth = self.seen = 0
+        self.types = Counter()
+        self.truncated = False
+
+    def add(self, other):
+        self.files += other.files
+        self.folders += other.folders
+        self.size += other.size
+        self.depth = max(self.depth, other.depth)
+        self.types.update(other.types)
+        self.truncated |= other.truncated
+
+    def amount(self):
+        more = '+' if self.truncated else ''
+        text = f'{self.files:,}{more} file{"" if self.files == 1 else "s"}'
+        if self.folders:
+            text += f' in {self.folders:,}{more} folder{"" if self.folders == 1 else "s"}'
+        return text
+
+
+def _walk(path, budget, cancelled):
+    totals = _Totals()
+    stack = [(path, 1)]
+    while stack:
+        current, level = stack.pop()
+        try:
+            listing = os.scandir(current)
+        except OSError:
+            continue
+        with listing:
+            for entry in listing:
+                if totals.seen >= budget:
+                    totals.truncated = True
+                    return totals
+                totals.seen += 1
+                if totals.seen % 2048 == 0 and cancelled():
+                    raise InterruptedError('Folder inspection stopped')
+                try:
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        totals.folders += 1
+                        totals.depth = max(totals.depth, level)
+                        stack.append((entry.path, level + 1))
+                    elif entry.is_file(follow_symlinks=False):
+                        totals.files += 1
+                        totals.size += entry.stat(follow_symlinks=False).st_size
+                        totals.types[_extension(entry.name)] += 1
+                except OSError:
+                    continue
+    return totals
+
+
+def _listing(path, cancelled, include=None, limit=24, budget=40000):
+    """Direct entries (folders first, each with its recursive totals) and the folder's own totals."""
+    with os.scandir(path) as listing:
+        entries = sorted(listing, key=lambda entry: (not entry.is_dir(follow_symlinks=False), entry.name.casefold()))
+    entries = [entry for entry in entries if include is None or include(Path(entry.path))]
+    folders = [entry for entry in entries if entry.is_dir(follow_symlinks=False) and not entry.is_symlink()]
+    # Each subfolder gets a fair share of one overall budget; folders past it count as '+'.
+    share = max(2000, budget // max(1, len(folders)))
+    remaining = budget
+    totals, lines, metadata = _Totals(), [], []
+    for index, entry in enumerate(entries):
         if cancelled():
             raise InterruptedError('Folder inspection stopped')
-        info = entry.lstat()
+        info = entry.stat(follow_symlinks=False)
         metadata.append((entry.name, *identity(info), info.st_mode))
-        if index >= 32 or entry.is_symlink() or (include is not None and not include(entry)):
-            continue
-        try:
-            checked_read_path(path, entry.name)
-        except ValueError:
-            continue
-        if entry.is_dir():
-            children = [child for child in entries(entry, 9 if entry_limit is not None else None)
-                        if include is None or include(child)]
-            metadata.append((entry.name, [(child.name, *identity(child.lstat())) for child in children]))
-            sampled = ' or more (sampled)' if entry_limit is not None and len(children) >= 9 else ''
-            line = f'Directory {entry.name}/ ({len(children)}{sampled} children): ' + ', '.join(
-                child.name + ('/' if child.is_dir() else '') for child in children[:8])
-        elif entry.is_file():
-            kind = kind_of(FileEntry('', entry.name, entry.suffix.lower(), str(entry)))
-            line = f'File {entry.name} ({info.st_size} bytes); kind: {kind}'
+        if entry.is_symlink():
+            line = f'{entry.name} (link)'
+        elif entry in folders:
+            inner = _walk(entry.path, min(share, remaining), cancelled) if remaining > 0 else _Totals()
+            inner.truncated |= remaining <= 0
+            remaining -= inner.seen
+            totals.add(inner)
+            totals.folders += 1
+            totals.depth = max(totals.depth, inner.depth + 1)
+            if inner.files or inner.folders:
+                line = f'{entry.name}/ ({inner.amount()}, {size_text(inner.size)})'
+            else:
+                line = f'{entry.name}/ (not counted)' if inner.truncated else f'{entry.name}/ (empty)'
         else:
-            continue
-        lines.append(line)
-        layout.append(line)
-        if entry.is_file() and preview_count < 3 and 0 < info.st_size <= 4096:
-            descriptor = os.open(entry, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
-            with os.fdopen(descriptor, 'rb') as stream:
-                data = stream.read(512)
-            try:
-                text = data.decode('utf-8')
-            except UnicodeDecodeError:
-                text = ''
-            if text and all(char.isprintable() or char.isspace() for char in text):
-                lines.append('Preview: ' + text)
-                preview_count += 1
-    evidence = '\n'.join(lines)[:3500]
-    structure = '\n'.join([f'Folder: {path.name}', f'Direct entries: {len(names)}', *layout])[:3500]
-    return evidence, structure, cache_key(evidence, metadata)
+            totals.files += 1
+            totals.size += info.st_size
+            totals.types[_extension(entry.name)] += 1
+            executable = ' executable' if sys.platform != 'win32' and info.st_mode & 0o111 else ''
+            line = f'{entry.name} ({size_text(info.st_size)}{executable})'
+        if index < limit:
+            lines.append(line)
+    if len(entries) > limit:
+        lines.append(f'... and {len(entries) - limit} more')
+    return entries, folders, totals, lines, metadata
+
+
+def folder_evidence(path, cancelled, include=None, *, heading=None, location=''):
+    """Plain-text layout facts for one folder and a signature of its direct entries.
+
+    Recursive totals and file types show what a folder is as a whole (a dataset, an app, a
+    person's documents) without reading any file contents."""
+    if path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction()):
+        raise ValueError('Folder became a link')
+    entries, folders, totals, lines, metadata = _listing(path, cancelled, include)
+    text = [heading or f'Folder: {path.name}']
+    if location:
+        text.append(f'Located in: {location}')
+    if not entries:
+        text.append('Total: empty')
+    else:
+        text.append(f'Total: {totals.amount()}, {size_text(totals.size)}'
+                    + (f', up to {totals.depth} level{"" if totals.depth == 1 else "s"} deep' if totals.depth else ''))
+        count = sum(totals.types.values())
+        if count:
+            text.append('File types: ' + ', '.join(
+                f'{name} {number:,}' + (f' ({number * 100 // count}%)' if number * 10 >= count else '')
+                for name, number in totals.types.most_common(6)))
+        text.append(f'Contents ({len(entries)}):')
+        text += ['  ' + line for line in lines]
+        # A wrapper folder (one subfolder, little else) is judged by what it wraps.
+        if len(folders) == 1 and len(entries) <= 3:
+            inner_entries, _, _, inner_lines, inner_metadata = _listing(Path(folders[0].path), cancelled, include, limit=16)
+            text.append(f'Contents of {folders[0].name}/ ({len(inner_entries)}):')
+            text += ['  ' + line for line in inner_lines]
+            metadata.append((folders[0].name, inner_metadata))
+    evidence = '\n'.join(text)
+    return evidence, cache_key(evidence, [('folder', *identity(path.stat()))] + metadata)
+
+
+# One model judgment per folder, level by level from the top. A collection of thousands of
+# subfolders (a photo library by day) must not turn a scan into hours, and the grouping step cannot
+# show the model more destinations than this anyway; deeper folders past the limit stay unentered.
+SURVEY_FOLDERS = 200
 
 
 class FolderPolicy:
+    """Decides which folders the organizer may enter: only collections a person keeps.
+
+    Units (apps, projects, datasets, extracted downloads, backups, device folders) and
+    uncertain folders are recorded as protected and never entered or offered as destinations."""
     def __init__(self, runtime, progress_cb=None, cancelled=None, cache_path=None):
         self.runtime = runtime
         self.progress = progress_cb or (lambda message: None)
         self.cancelled = cancelled or (lambda: False)
         self.cache = LocalCache(cache_path)
-        self.version = cache_key('folder-structure-v2', FOLDER_ROLE_PROMPT, runtime.model_cache_key)
+        self.version = cache_key('folder-role-v3', FOLDER_ROLE_PROMPT, runtime.model_cache_key)
 
-    def classify(self, path, include=None):
+    def classify(self, path, include=None, *, heading=None, location=''):
+        """(role, directory snapshot, short description); role is unit, collection or uncertain."""
         if self.cancelled():
             raise InterruptedError('Folder classification stopped')
         try:
-            evidence, structure, signature = folder_evidence(path, self.cancelled, include)
+            evidence, signature = folder_evidence(path, self.cancelled, include, heading=heading, location=location)
             before = directory_state(path)
             key = cache_key(self.version, signature)
             value = self.cache.get(key)
-            if not (isinstance(value, dict) and value.get('role') in {'filing', 'managed'}
-                    and isinstance(value.get('observation'), str)):
+            if not (isinstance(value, dict) and value.get('role') in {'unit', 'collection'}
+                    and isinstance(value.get('what'), str)):
                 value = self.runtime.describe_folder(evidence, self.progress, self.cancelled)
-                if value['role'] == 'filing' and evidence != structure:
-                    review = self.runtime.describe_folder(structure, self.progress, self.cancelled)
-                    if review['role'] == 'managed':
-                        value = {'role': 'uncertain', 'observation': review['observation']}
-            if folder_evidence(path, self.cancelled, include)[2] != signature or directory_state(path) != before:
+            if folder_evidence(path, self.cancelled, include, heading=heading, location=location)[1] != signature \
+                    or directory_state(path) != before:
                 raise ValueError('Folder changed during classification')
             if value['role'] != 'uncertain':
                 self.cache.put(key, value)
-            return value['role'], before
+            log.info('Folder role: %s -> %s (%s)', path.name, value['role'], value['what'])
+            return value['role'], before, value['what']
         except InterruptedError:
             raise
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
             log.warning('Folder could not be classified: %s', path, exc_info=True)
-            return 'uncertain', None
+            return 'uncertain', None, ''
 
-    def scan(self, root, *, exclude_patterns=None, progress_cb=None, threads=0):
+    def scan(self, root, *, exclude_patterns=None, progress_cb=None):
         root = resolve_safe(Path(root))
         valid, reason = validate_root_selection(root)
         if not valid:
             raise ValueError(reason)
         patterns = exclude_patterns or []
-        records, protected, allowed = {}, [], []
+        records, protected, allowed, notes = {}, [], [], {}
+        standard = standard_folders()
+        where = describe_location(root, standard)
+        # The home folder and the standard folders are where a person keeps files by definition (an
+        # operating system fact), whatever they hold; the model judges every other folder.
+        personal = {Path.home().resolve(), *standard}
 
         def include(path):
             relative = path.relative_to(root).as_posix()
+            # Hidden entries of the selected folder are never organized (see children), so they
+            # are not evidence of what it holds: a home folder is not its .cache and .config.
+            if path.parent == root and path.name.startswith('.'):
+                return False
             if any(fnmatch.fnmatch(path.name, pattern) or fnmatch.fnmatch(relative, pattern) for pattern in patterns):
                 return False
             try:
@@ -195,21 +295,37 @@ class FolderPolicy:
                     and is_valid_filename(path.name) and include(path) and path.is_dir()]
 
         def classify(path):
-            return self.classify(path, include)
+            if path in personal:
+                return 'collection', directory_state(path), f"The user's {standard[path]} folder."
+            relative = path.relative_to(root).as_posix()
+            inside = where + ', which is being organized' if path.parent == root else \
+                f'{path.parent.relative_to(root).as_posix()}/ in {where}'
+            return self.classify(path, include, heading=f'Folder: {relative}', location=inside)
 
         self.progress('Checking folder structure…')
         with log_stage(log, 'Folder classification'):
-            role, state = classify(root)
-            if role != 'filing':
+            log.info('Location: %s', where)
+            if root in personal:
+                role, state = 'collection', directory_state(root)
+            else:
+                role, state, _ = self.classify(root, include, heading=f'Folder: {where}, selected for organizing')
+            if role != 'collection':
                 return ScanInventory(str(root), protected_directories=['.'])
             records['.'] = state
             pending = list(children(root))
+            budget = SURVEY_FOLDERS
             with ThreadPoolExecutor(max_workers=self.runtime.slots) as pool:
                 while pending:
+                    if len(pending) > budget:
+                        log.warning('Folder survey limit reached: %d folders left unentered', len(pending) - budget)
+                        protected.extend(path.relative_to(root).as_posix() for path in pending[budget:])
+                        pending = pending[:budget]
+                    budget -= len(pending)
                     following = []
-                    for path, (role, state) in zip(pending, pool.map(classify, pending)):
+                    for path, (role, state, what) in zip(pending, pool.map(classify, pending)):
                         relative = path.relative_to(root).as_posix()
-                        if role == 'filing':
+                        notes[relative] = what
+                        if role == 'collection':
                             records[os.path.normcase(relative).replace('\\', '/')] = state
                             allowed.append(relative)
                             following.extend(children(path))
@@ -218,8 +334,9 @@ class FolderPolicy:
                     pending = following
         with log_stage(log, 'Native inventory'):
             inventory = Scanner(root, exclude_patterns=patterns, progress_cb=progress_cb,
-                                cancelled=self.cancelled, threads=threads, filing_folders=allowed).scan()
+                                cancelled=self.cancelled, filing_folders=allowed).scan()
         inventory.authorization = records
+        inventory.folder_notes = notes
         inventory.protected_directories = sorted(set(inventory.protected_directories + protected))
         log.info('Inventory: files=%d folders=%d protected=%d skipped=%d errors=%d', inventory.total_files,
                  len(inventory.directories), len(inventory.protected_directories), inventory.skipped_count, inventory.error_count)
