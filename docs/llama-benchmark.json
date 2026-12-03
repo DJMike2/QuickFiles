@@ -1,0 +1,111 @@
+{
+ "date": "2026-12-01",
+ "gpu": "RTX 4070 Laptop 8 GiB",
+ "power_limit_watts": 20,
+ "model": "Qwen3.5-4B Q6_K",
+ "model_sha256": "5a5bc7a3f9375b395e9f81fb69109038cf160c84606b8192f13cbb8355ca59f2",
+ "context_tokens": 8192,
+ "server_slots": 4,
+ "draft_tokens": 3,
+ "prompt_cache": true,
+ "measure": "Completed output tokens / total request wall time, including prompt processing",
+ "limitations": "Synthetic workload: four alternating rounds per engine on eight file descriptions. Downloads preview: one run per engine, old engine first. Not a raw decode microbenchmark.",
+ "results": [
+  {
+   "engine": "b11869",
+   "concurrent_requests": 1,
+   "requests_per_round": 8,
+   "rounds": 4,
+   "output_tokens_per_wall_second_by_round": [
+    14.3,
+    14.8,
+    15.2,
+    14.9
+   ],
+   "median": 14.86,
+   "valid_outputs": "32/32",
+   "median_server_generation_tokens_per_second": 17.4
+  },
+  {
+   "engine": "b12911",
+   "concurrent_requests": 1,
+   "requests_per_round": 8,
+   "rounds": 4,
+   "output_tokens_per_wall_second_by_round": [
+    19.3,
+    18.8,
+    18.6,
+    17.6
+   ],
+   "median": 18.74,
+   "valid_outputs": "32/32",
+   "median_server_generation_tokens_per_second": 21.7
+  },
+  {
+   "engine": "b11869",
+   "concurrent_requests": 4,
+   "requests_per_round": 8,
+   "rounds": 4,
+   "output_tokens_per_wall_second_by_round": [
+    31.4,
+    55.9,
+    61.2,
+    51.2
+   ],
+   "median": 53.54,
+   "valid_outputs": "32/32",
+   "median_server_generation_tokens_per_second": 22.1
+  },
+  {
+   "engine": "b12911",
+   "concurrent_requests": 4,
+   "requests_per_round": 8,
+   "rounds": 4,
+   "output_tokens_per_wall_second_by_round": [
+    40.8,
+    60.8,
+    62.5,
+    66.7
+   ],
+   "median": 61.65,
+   "valid_outputs": "32/32",
+   "median_server_generation_tokens_per_second": 27.0
+  }
+ ],
+ "rounds": 4,
+ "organizer_downloads_preview": {
+  "files": 245,
+  "empty_caches": true,
+  "files_moved": false,
+  "b11869": {
+   "seconds": 610,
+   "folder_check": 16,
+   "reading": 23,
+   "descriptions": 218,
+   "grouping": 353,
+   "model_calls": 538,
+   "errors": 0,
+   "reasonable_percent": 94.7
+  },
+  "b12911": {
+   "seconds": 525,
+   "folder_check": 10,
+   "reading": 24,
+   "descriptions": 210,
+   "grouping": 281,
+   "model_calls": 537,
+   "errors": 0,
+   "reasonable_percent": 96.7
+  }
+ },
+ "no_gain": [
+  "flash attention on/off",
+  "ubatch 128/256/512",
+  "spec-draft-n-max 1/6/8/12",
+  "spec-draft-p-min 0.5",
+  "cache-type-k/v q8_0",
+  "backend-sampling",
+  "poll 100",
+  "json schema without maxLength/pattern"
+ ]
+}

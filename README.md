@@ -18,7 +18,8 @@ Windows 10/11 & Ubuntu 22.04+ · Local AI · Native C++ Scanner
 
 | | Feature |
 | --- | --- |
-| **Organize** | Group loose files by related subjects, using readable contents before filenames. |
+| **Organize** | Group loose files by what they are for, reading their text and looking at pictures and scanned PDFs before trusting a filename. |
+| **Clean up** | Offer exact duplicate files and folders for the Trash, and give files with meaningless names (`5038.jpg`, `scan0012.pdf`) a clear one. |
 | **Preview** | Compare Before/After trees, rename items, drag files, or move them into a new folder. |
 | **Search** | Describe what you need; browse matching files in an interactive graph. |
 | **Visual search** | Search images, video frames, and scanned PDFs using the same local AI model. |
@@ -81,16 +82,17 @@ Models load when you scan or search, stay ready for follow-up work, and unload a
 
 ## How it works
 
-1. **Choose a folder and scan.** QuickFiles reads supported file contents and proposes related groups.
+1. **Choose a folder and scan.** QuickFiles reads supported file contents, looks at pictures and proposes related groups, clearer names and duplicates to remove.
 2. **Review the preview.** Edit names, drag items, or right-click a file → **Move to new folder…**.
 3. **Apply when ready.** Files move only after you apply the preview. Use **Undo** to reverse the latest batch.
 
 ### Built-in safeguards
 
 - Organizes loose files; existing folder contents and protected project/application folders stay in place.
-- Uncertain matches stay put. Unreadable contents allow broad grouping without invented subjects.
+- Uncertain matches stay put. Unreadable contents allow broad grouping without invented subjects, and such files keep their names.
+- Settings decide whether programs and shortcuts may be moved. Downloads still in progress, libraries and live databases never are.
 - New groups need at least two assigned files. Paths, collisions, and file changes are checked before moving.
-- Moves are verified with SHA-256 and recorded for undo. The organizer never deletes files.
+- Moves are verified with SHA-256 and recorded for undo. Nothing is deleted outright: an exact duplicate goes to the system Trash only after its contents are compared again, and Undo brings it back.
 
 ### Find files with AI Search
 

@@ -13,9 +13,21 @@ dist/
 *.db-wal
 *.gguf
 *.part
+*.jsonl
+*.pkl
 .DS_Store
 Thumbs.db
 app/core/native/bin/
+
+# Local settings, secrets and tool folders.
+.env
+.env.*
+.vscode/
+.idea/
+.claude/
+.mypy_cache/
+.coverage
+htmlcov/
 
 # Keep local verification tools and reports out of the public source tree.
 /tests/
@@ -26,3 +38,5 @@ app/core/native/bin/
 /docs/organizer-optimization/
 /tools/*
 !/tools/build_scanner.py
+!/tools/trace_planner.py
+!/tools/benchmark_llama.py
