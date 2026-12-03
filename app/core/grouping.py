@@ -854,7 +854,11 @@ class Grouping:
             except LLMServerError:
                 self._failed('Folder arrangement failed: %s', path, exc_info=True)
                 return None
-            name = folder_name(name) or path
+            # The name in the siblings' style must still be this folder's own: one that shares no word
+            # with it (a sibling's name copied by mistake) is not used.
+            name = folder_name(name)
+            if not name or not self._words(name) & self._words(path):
+                name = path
             return f'{parent}/{name}' if sibling else None
         with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
             moves = dict(zip(top, pool.map(arrange, top)))
