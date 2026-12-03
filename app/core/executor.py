@@ -84,6 +84,11 @@ class Executor:
         self._order += 1
         return self.journal.record_op(operation)
 
+    def _mark(self, mark, op_id, *details):
+        """Record an operation's outcome, with the folders undo may rely on when they changed."""
+        mark(op_id, *details, self._folders.journal_state())
+        self._folders.journal_saved()
+
     def _ensure_parents(self, batch_id, destination):
         missing = []
         parent = destination.parent
@@ -97,7 +102,7 @@ class Executor:
             try:
                 directory.mkdir()
                 self._folders.created(directory)
-                self.journal.mark_op_success(op_id, self._folders.records)
+                self._mark(self.journal.mark_op_success, op_id)
             except Exception as exc:
                 self.journal.mark_op_failed(op_id, str(exc))
                 raise
@@ -143,7 +148,8 @@ class Executor:
             log.warning('Apply preflight failed for %s: %s', self.root, '; '.join(result.errors))
             return result
         actions = report.valid_actions
-        batch_id = self.journal.begin_batch(str(self.root), len(actions), self._folders.records)
+        batch_id = self.journal.begin_batch(str(self.root), len(actions), self._folders.journal_state())
+        self._folders.journal_saved()
         result.batch_id = batch_id
         for index, action in enumerate(actions):
             if self.cancelled():
@@ -163,7 +169,7 @@ class Executor:
                 action = report.valid_actions[0]
                 if action.type == 'trash':
                     op_id = self._trash(batch_id, action)
-                    self.journal.mark_op_success(op_id, self._folders.records)
+                    self._mark(self.journal.mark_op_success, op_id)
                     result.succeeded += 1
                     continue
                 destination = checked_path(self.root, action.dst_rel)
@@ -200,7 +206,7 @@ class Executor:
                     raise OSError('Destination verification failed; consult the journal before retrying')
                 if action.type != 'mkdir':
                     self._folders.moved(source, destination)
-                self.journal.mark_op_success(op_id, self._folders.records)
+                self._mark(self.journal.mark_op_success, op_id)
                 result.succeeded += 1
             except InterruptedError:
                 result.skipped += len(actions) - index
@@ -209,7 +215,7 @@ class Executor:
                 log.exception('Apply failed for %s -> %s', action.src_rel, action.dst_rel)
                 if op_id is not None:
                     if moved:
-                        self.journal.mark_op_verification_failed(op_id, str(exc), self._folders.records)
+                        self._mark(self.journal.mark_op_verification_failed, op_id, str(exc))
                     else:
                         self.journal.mark_op_failed(op_id, str(exc))
                 result.failed += 1

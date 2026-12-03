@@ -43,6 +43,18 @@ class FolderAuthorization:
     def __init__(self, root, records):
         self.root = resolve_safe(Path(root))
         self.records = deepcopy(records)
+        self._journal_current = False
+
+    def journal_state(self):
+        """What undo needs from the records: which folders exist and that each is still the same
+        directory. None while the journal already holds it (see journal_saved)."""
+        if self._journal_current:
+            return None
+        return {key: {'identity': record['identity']} for key, record in self.records.items()}
+
+    def journal_saved(self):
+        """The journal now holds journal_state(); it is saved again once a folder is created or removed."""
+        self._journal_current = True
 
     def key(self, path):
         return os.path.normcase(path.relative_to(self.root).as_posix()).replace('\\', '/')
@@ -76,6 +88,7 @@ class FolderAuthorization:
             raise ValueError('New folder changed while applying')
         self.records[self.key(path)] = record
         self.records[self.key(path.parent)]['entries'][path.name] = record['identity']
+        self._journal_current = False
         self.check(path / '__check__')
 
     def removed(self, source):
@@ -84,6 +97,7 @@ class FolderAuthorization:
         inside = self.key(source) + '/'
         self.records = {key: record for key, record in self.records.items()
                         if key != self.key(source) and not key.startswith(inside)}
+        self._journal_current = False
         self.check(source)
 
     def moved(self, source, destination):
