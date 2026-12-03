@@ -1,4 +1,5 @@
 # The QuickFiles window: Qt Widgets in C++, with the Python backend embedded through pybind11.
+# Build with `python tools/build_ui.py`.
 cmake_minimum_required(VERSION 3.21)
 project(QuickFiles LANGUAGES CXX)
 
@@ -12,6 +13,12 @@ endif()
 # Qt 6.12 is the last release series supporting Windows 10.
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
 find_package(pybind11 CONFIG REQUIRED)
+
+# Every program lands directly in the build folder, whichever generator builds it.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${config} ${CMAKE_BINARY_DIR})
+endforeach()
 
 add_library(quickfiles_ui STATIC
   app/ui/backend.cpp
@@ -31,3 +38,13 @@ target_include_directories(quickfiles_ui PUBLIC app/ui)
 # pybind11 keeps its types out of the symbol table; the code that holds them must do the same.
 set_target_properties(quickfiles_ui PROPERTIES CXX_VISIBILITY_PRESET hidden)
 target_link_libraries(quickfiles_ui PUBLIC Qt6::Widgets pybind11::embed)
+
+add_executable(quickfiles app/ui/main.cpp)
+target_link_libraries(quickfiles PRIVATE quickfiles_ui)
+# A packaged program finds Qt and Python in the folders shipped beside it (release/package.py).
+set_target_properties(quickfiles PROPERTIES WIN32_EXECUTABLE TRUE BUILD_RPATH "\$ORIGIN/lib;\$ORIGIN/python/lib")
+
+# Local verification is kept out of the public tree; it builds only where it exists.
+if(EXISTS ${CMAKE_SOURCE_DIR}/tests/ui/CMakeLists.txt)
+  add_subdirectory(tests/ui)
+endif()

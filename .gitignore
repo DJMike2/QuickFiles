@@ -38,5 +38,6 @@ htmlcov/
 /docs/organizer-optimization/
 /tools/*
 !/tools/build_scanner.py
+!/tools/build_ui.py
 !/tools/trace_planner.py
 !/tools/benchmark_llama.py
