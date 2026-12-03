@@ -1,6 +1,9 @@
 // QuickFiles: the window, with the Python backend loaded inside this process.
 #include <QApplication>
 #include <QEventLoop>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <cstdio>
@@ -8,6 +11,15 @@
 #include "backend.h"
 #include "main_window.h"
 #include "startup.h"
+
+// A check that could not reach release/check.py still leaves a report saying why.
+static int checkFailed(const QString &report, const QString &error) {
+    fprintf(stderr, "Package check failed: %s\n", qPrintable(error));
+    QFile file(report);
+    if (file.open(QIODevice::WriteOnly))
+        file.write(QJsonDocument(QJsonObject{{"passed", false}, {"error", error}}).toJson());
+    return 1;
+}
 
 // QuickFiles --check REPORT [ENGINE]: verifies a packaged program with disposable files and no model
 // downloads (release/check.py), then opens and closes the window. The exit code is 0 when all passed.
@@ -27,16 +39,12 @@ static int checkPackage(BackendOptions options, const QString &report, const QSt
     });
     backend.start();
     loading.exec();
-    if (!failure.isEmpty()) {
-        fprintf(stderr, "%s\n", qPrintable(failure));
-        return 1;
-    }
+    if (!failure.isEmpty())
+        return checkFailed(report, failure);
     const QString result = backend.text("__import__('release.check', fromlist=['check_package']).check_package("
                                         "__import__('os').environ['QUICKFILES_CHECK_REPORT'], __import__('os').environ['QUICKFILES_CHECK_ENGINE'] or None)");
-    if (result != "0") {
-        fprintf(stderr, "Package check failed: %s\n", qPrintable(result));
-        return 1;
-    }
+    if (result != "0")  // "1": the check wrote its own report
+        return result == "1" ? 1 : checkFailed(report, result);
     MainWindow window(&backend, earlySettings(options.appDataDir, options.codebase));
     window.backendReady();
     window.show();

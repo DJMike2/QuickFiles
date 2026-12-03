@@ -269,6 +269,7 @@ jobs:
           process = subprocess.run([str(executable.resolve()), "--check", "packaged-check.json",
                                     os.environ["QUICKFILES_CPU_ENGINE"]],
                                    env=environment, timeout=120)
+          print("exit code", process.returncode)
           report = json.loads(Path("packaged-check.json").read_text(encoding="utf-8"))
           print(json.dumps(report, indent=2))
           assert process.returncode == 0 and report["passed"], report
