@@ -1,4 +1,4 @@
-# The QuickFiles window: Qt Widgets in C++.
+# The QuickFiles window: Qt Widgets in C++, with the Python backend embedded through pybind11.
 cmake_minimum_required(VERSION 3.21)
 project(QuickFiles LANGUAGES CXX)
 
@@ -11,8 +11,11 @@ endif()
 
 # Qt 6.12 is the last release series supporting Windows 10.
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(pybind11 CONFIG REQUIRED)
 
 add_library(quickfiles_ui STATIC
+  app/ui/backend.cpp
+  app/ui/host_services.cpp
   app/ui/preview_panel.cpp
   app/ui/preview_tree.cpp
   app/ui/search_graph.cpp
@@ -21,4 +24,6 @@ add_library(quickfiles_ui STATIC
   app/ui/title_bar.cpp
 )
 target_include_directories(quickfiles_ui PUBLIC app/ui)
-target_link_libraries(quickfiles_ui PUBLIC Qt6::Widgets)
+# pybind11 keeps its types out of the symbol table; the code that holds them must do the same.
+set_target_properties(quickfiles_ui PROPERTIES CXX_VISIBILITY_PRESET hidden)
+target_link_libraries(quickfiles_ui PUBLIC Qt6::Widgets pybind11::embed)
