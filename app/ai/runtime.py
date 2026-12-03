@@ -5,7 +5,7 @@ from app.ai.llm_server import ContextTooLargeError, IncompleteResponseError, LLM
 from app.ai.model_runtime import ModelRuntime
 from app.ai.prompts import (BELONGS_PROMPT, CATEGORY_PROMPT, DISCOVER_PROMPT, FILE_PROMPT, FOLDER_NAME_PROMPT,
                             FITS_PROMPT, FOLDER_ROLE_PROMPT, JOIN_PROMPT, MERGE_PROMPT, NAMED_PROMPT,
-                            ORGANIZER_PROMPTS, PLACE_PROMPT, SAME_PROMPT,
+                            ORGANIZER_PROMPTS, PLACE_PROMPT, SAME_PROMPT, SERIES_PROMPT,
                             SEARCH_NAME_REVIEW_PROMPT, SEARCH_REVIEW_PROMPT, SEARCH_SCOPE_PROMPT, SEARCH_SCOPE_ROLES,
                             SEARCH_TERMS_PROMPT)
 from app.ai.search_query import rewrite_search
@@ -188,6 +188,11 @@ class AIRuntime(ModelRuntime):
         """A folder name that fits all of a planned folder's files (possibly its current one)."""
         schema = _schema(purpose=_text(80), name={**FOLDER_NAME, 'minLength': 1})
         return ' '.join(self._answer(FOLDER_NAME_PROMPT, folder_text, schema, 50, status_cb, cancelled)['name'].split())
+
+    def name_series(self, series_text, status_cb=None, cancelled=None):
+        """A folder name for a numbered series of files as a whole."""
+        schema = _schema(kind=_text(60), name={**FOLDER_NAME, 'minLength': 1})
+        return ' '.join(self._answer(SERIES_PROMPT, series_text, schema, 50, status_cb, cancelled)['name'].split())
 
     def place_file(self, listing, file_text, status_cb=None, cancelled=None):
         """The listed folder a model proposes for one file, as written ("" for none); unverified."""
