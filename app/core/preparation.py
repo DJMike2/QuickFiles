@@ -41,8 +41,9 @@ class Preparation:
             raise ValueError('File changed since inventory; scan again')
         key = cache_key('content-evidence-v4', str(root), entry.rel_path, before, self.readers)
         stored = self.cache.get(key)
-        if isinstance(stored, dict) and stored.get('status') in CACHED and set(stored) == {'status', 'text'} and all(
-                isinstance(value, str) for value in stored.values()):
+        cached = isinstance(stored, dict) and stored.get('status') in CACHED and set(stored) == {'status', 'text'} and all(
+            isinstance(value, str) for value in stored.values())
+        if cached:
             evidence = ContentEvidence(**stored)
             self.cache_hits += 1
         else:
@@ -51,7 +52,7 @@ class Preparation:
         checked_path(root, entry.rel_path)
         if identity(path.stat()) != before:
             raise ValueError('File changed during reading; scan again')
-        if evidence.status in CACHED:
+        if not cached and evidence.status in CACHED:
             self.cache.put(key, asdict(evidence))
         return evidence, before
 

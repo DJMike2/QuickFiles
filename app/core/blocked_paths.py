@@ -93,12 +93,29 @@ def _windows_profile_roots() -> list[Path]:
     return roots
 
 
+# The resolved protected roots, rebuilt at most every _RESOLVE_SECONDS: a scan checks thousands
+# of paths against the same list.
+_PROTECTED: tuple[float, tuple[Path, ...]] = (0., ())
+
+
+def _protected_roots() -> tuple[Path, ...]:
+    global _PROTECTED
+    now = time.monotonic()
+    if not _PROTECTED[1] or now - _PROTECTED[0] > _RESOLVE_SECONDS:
+        _PROTECTED = (now, tuple(resolve_safe(root) for root in blocked_roots()))
+    return _PROTECTED[1]
+
+
+def _blocked_canonical(canonical: Path) -> bool:
+    """is_blocked for a path that is already resolved."""
+    if sys.platform == "win32" and len(canonical.parts) > 1 and canonical.parts[1].casefold() in _WIN_EVERY_DRIVE:
+        return True
+    return any(_within(canonical, root) for root in _protected_roots())
+
+
 def is_blocked(path: Path) -> bool:
     try:
-        canonical = resolve_safe(path)
-        if sys.platform == "win32" and len(canonical.parts) > 1 and canonical.parts[1].casefold() in _WIN_EVERY_DRIVE:
-            return True
-        return any(_within(canonical, _resolved(root)) for root in blocked_roots())
+        return _blocked_canonical(resolve_safe(path))
     except (OSError, RuntimeError, ValueError):
         return True
 
@@ -167,7 +184,7 @@ def walk_read_check(root: Path):
     fold = str.casefold if sys.platform == "win32" else str
     # Protected locations inside the root, as relative folder prefixes.
     prefixes = [fold("/".join(path.parts[len(root.parts):])) + "/"
-                for path in map(_resolved, blocked_roots()) if _within(path, root)]
+                for path in _protected_roots() if _within(path, root)]
     if sys.platform == "win32" and len(root.parts) == 1:
         prefixes += [name + "/" for name in _WIN_EVERY_DRIVE]
 
@@ -182,12 +199,15 @@ def walk_read_check(root: Path):
 
 def _checked_local_path(root: Path, path: Path) -> Path:
     try:
-        inside = _within(resolve_safe(path), _resolved(root))
+        canonical = resolve_safe(path)
+        inside = _within(canonical, _resolved(root))
+        blocked = inside and _blocked_canonical(canonical)
     except (OSError, RuntimeError, ValueError):
-        inside = False
+        inside, blocked = False, True
     if not inside:
         raise ValueError(f"Path is outside the selected folder: {path}")
-    enforce_not_blocked(path)
+    if blocked:
+        raise ValueError(f"Protected system location: {path}")
     if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
         raise ValueError(f"Links are not movable: {path}")
     if _inside_link(path, _resolved(root)):

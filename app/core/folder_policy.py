@@ -89,8 +89,9 @@ class FolderAuthorization:
     def moved(self, source, destination):
         del self.records[self.key(source.parent)]['entries'][source.name]
         self.records[self.key(destination.parent)]['entries'][destination.name] = entry_state(destination.stat())
-        self.check(source)
-        self.check(destination)
+        checked = set()
+        self.check(source, checked=checked)
+        self.check(destination, checked=checked)
 
 
 def _extension(name):
@@ -260,13 +261,15 @@ class FolderPolicy:
             before = directory_state(path)
             key = cache_key(self.version, signature)
             value = self.cache.get(key)
-            if not (isinstance(value, dict) and value.get('role') in {'unit', 'collection'}
-                    and isinstance(value.get('what'), str)):
+            cached = (isinstance(value, dict) and value.get('role') in {'unit', 'collection'}
+                      and isinstance(value.get('what'), str))
+            if not cached:
                 value = self.runtime.describe_folder(evidence, self.progress, self.cancelled)
-            if folder_evidence(path, self.cancelled, include, heading=heading, location=location)[1] != signature \
-                    or directory_state(path) != before:
+                if folder_evidence(path, self.cancelled, include, heading=heading, location=location)[1] != signature:
+                    raise ValueError('Folder changed during classification')
+            if directory_state(path) != before:
                 raise ValueError('Folder changed during classification')
-            if value['role'] != 'uncertain':
+            if not cached and value['role'] != 'uncertain':
                 self.cache.put(key, value)
             log.info('Folder role: %s -> %s (%s)', path.name, value['role'], value['what'])
             return value['role'], before, value['what']

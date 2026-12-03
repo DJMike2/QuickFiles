@@ -45,7 +45,7 @@ class Validator:
         if sys.platform != 'win32' and source.stat().st_mode & 0o111 and not self.executables_movable:
             raise ValueError('Moving executable files requires explicit opt-in')
 
-    def _check_trash(self, action, authorization, checked_folders, trashed):
+    def _check_trash(self, action, authorization, checked_folders, trashed, fresh):
         """A duplicate bound for the Trash: an item directly inside the selected folder, beside the
         equal item that stays (dst_rel). Their contents are compared again when the plan is applied."""
         action.src_rel, action.dst_rel = ("/".join(relative_parts(path)) for path in (action.src_rel, action.dst_rel))
@@ -59,13 +59,14 @@ class Validator:
             raise ValueError("More than one operation uses this item")
         if source.is_file():
             self._reject_immovable(source)
-        authorization.check(source, checked=checked_folders)
+        authorization.check(source, fresh=fresh, checked=checked_folders)
         snapshot = identity(source.stat())
         if action.source_identity is not None and action.source_identity != snapshot:
             raise ValueError('Source changed since preview; scan again')
         action.source_identity = snapshot
 
-    def validate_plan(self, plan, folder_state=None):
+    def validate_plan(self, plan, folder_state=None, *, fresh=True):
+        """fresh=False trusts the folder snapshots and only confirms each folder is the same directory."""
         valid, reason = validate_root_selection(self.root)
         if not valid:
             raise ValueError(reason)
@@ -91,7 +92,7 @@ class Validator:
             action = copy.copy(original)
             try:
                 if action.type == "trash":
-                    self._check_trash(action, authorization, checked_folders, trashed)
+                    self._check_trash(action, authorization, checked_folders, trashed, fresh)
                     report.valid_actions.append(action)
                     trashed.add(key(action.src_rel))
                     continue
@@ -101,7 +102,7 @@ class Validator:
                     raise ValueError("The operation uses a duplicate that goes to the Trash")
                 action.dst_rel = "/".join(relative_parts(action.dst_rel))
                 destination = checked_path(self.root, action.dst_rel)
-                authorization.check(destination, checked=checked_folders)
+                authorization.check(destination, fresh=fresh, checked=checked_folders)
                 if action.type != "mkdir":
                     action.src_rel = "/".join(relative_parts(action.src_rel))
                     source = checked_path(self.root, action.src_rel)
@@ -110,7 +111,7 @@ class Validator:
                     if key(action.src_rel) in sources:
                         raise ValueError("More than one operation uses this source")
                     self._reject_immovable(source)
-                    authorization.check(source, checked=checked_folders)
+                    authorization.check(source, fresh=fresh, checked=checked_folders)
                     snapshot = identity(source.stat())
                     if action.source_identity is not None and action.source_identity != snapshot:
                         raise ValueError('Source changed since preview; scan again')
