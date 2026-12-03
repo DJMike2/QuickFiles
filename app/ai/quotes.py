@@ -1,5 +1,5 @@
 """Short model outputs reference exact passages from that same file."""
-from app.ai.evidence import compact
+from app.core.file_reading import compact
 
 
 def choices(source):

@@ -7,7 +7,7 @@ from contextlib import closing
 import io
 import logging
 
-from app.ai.content import pdf_document
+from app.core.file_reading import pdf_document
 
 log = logging.getLogger(__name__)
 # Long side in pixels: enough for readable screenshots and scans, small enough to stay fast.

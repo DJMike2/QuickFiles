@@ -18,7 +18,7 @@ def _run_checks(engine):
     from PySide6.QtCore import qVersion
     from PySide6.QtWidgets import QApplication
 
-    from app.ai.content import _pdfium_text, read_content
+    from app.core.file_reading import _pdfium_text, read_content
     from app.ai.llm_server import engine_environment
     from app.ai.media import image_frame, scanned_page
     from app.bootstrap import AppContext

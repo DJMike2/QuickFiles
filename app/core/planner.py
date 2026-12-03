@@ -6,12 +6,12 @@ from pathlib import Path, PurePosixPath
 
 from app.ai.llm_server import LLMServerError
 from app.ai.prompts import CATALOG_PROMPT
-from app.ai.schema import OrganizationPlan, PlanAction
+from app.core.plan import OrganizationPlan, PlanAction
 from app.core.blocked_paths import checked_path
 from app.core.file_kinds import kind_of
 from app.core.folder_policy import FolderAuthorization, FolderPolicy
 from app.core.naming import relative_parts
-from app.core.organization import EvidenceCache, cache_key, validate_profile
+from app.core.cache import LocalCache, cache_key, validate_profile
 from app.core.preparation import Preparation
 from app.core.validator import Validator
 from app.logging_setup import log_stage
@@ -45,7 +45,7 @@ class Planner:
         return inventory, self.plan(inventory, only_files=only_files, existing_only=existing_only)
 
     def _profile(self, evidence):
-        cache = EvidenceCache(self.cache_path)
+        cache = LocalCache(self.cache_path)
         key = cache_key('folder-profile-v1', CATALOG_PROMPT, self.runtime.model_cache_key, evidence)
         stored = cache.get(key)
         if isinstance(stored, dict):
