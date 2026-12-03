@@ -24,8 +24,8 @@ def _run_checks(engine):
     from app.bootstrap import AppContext
     from app.config import AppConfig
     from app.core.scanner import Scanner
-    from app.logging_setup import qt_logging, setup_logging
-    from app.ui.host_services import install_host_services
+    from app.logging_setup import setup_logging
+    from app.ui.host_services import install_host_services, qt_logging
     from app.platforms import external_environment, glibc_version, require_supported_platform
     from app.ui.main_window import MainWindow
     from app.ui.theme import THEMES_DIR, apply_theme
