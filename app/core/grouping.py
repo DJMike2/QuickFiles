@@ -611,7 +611,9 @@ class Grouping:
     def _check(self, path, members, row, *, strict=True):
         # A fact, not a judgment: a folder of videos is not where a picture or a document goes,
         # whatever they are about (a game's screenshot does not join that game's clips).
-        if path in self.existing and self._only_media(path) and media_kind(row['name']) != self._only_media(path):
+        # A new folder planned inside an existing one follows what that one holds.
+        home = path if path in self.existing else (path or '').rpartition('/')[0]
+        if home in self.existing and self._only_media(home) and media_kind(row['name']) != self._only_media(home):
             return False
         try:
             return self.runtime.check_fit(self._folder_text(path, members), file_text(row), self.progress,
