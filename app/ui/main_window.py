@@ -19,7 +19,6 @@ from app.core.blocked_paths import validate_root_selection
 from app.core.executor import Executor
 from app.core.planner import Planner
 from app.core.undo import UndoEngine
-from app.core.validator import Validator
 from app.ui.first_run_dialog import FirstRunDialog
 from app.ui.preview_panel import PreviewPanel
 from app.ui.search_panel import SearchPanel
@@ -404,8 +403,7 @@ class MainWindow(QMainWindow):
         self._show_banner("")
 
         def operation(status, progress, cancelled):
-            log.info("Scan location: %s", root)
-            status("Checking folder structure…")
+            # The planner validates its own preview; Apply validates again against the disk.
             with log_stage(log, "Organizer scan"):
                 inventory, plan = Planner(self.ctx.runtime, status, cancelled,
                     shortcuts_movable=shortcuts, executables_movable=executables,
@@ -414,15 +412,6 @@ class MainWindow(QMainWindow):
                         progress_cb=lambda n, total, name: status(f"Scanning… {n:,} files"))
             if cancelled():
                 raise InterruptedError("Planning stopped")
-            status("Validating proposed changes…")
-            with log_stage(log, "Plan validation"):
-                report = Validator(root, shortcuts_movable=shortcuts,
-                                   executables_movable=executables).validate_plan(plan)
-            plan.actions = report.valid_actions
-            plan.warnings = report.warnings
-            plan.excluded_count = inventory.total_files - len({a.src_rel for a in report.valid_actions})
-            log.info("Preview ready: moves=%d held=%d warnings=%d",
-                     len(plan.actions), plan.excluded_count, len(plan.warnings))
             return inventory, plan
 
         self._start("scan", operation)

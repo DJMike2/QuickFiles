@@ -1,24 +1,19 @@
 """One local model server for organization, search and image descriptions."""
 import json
-import logging
 
 from app.ai.llm_server import ContextTooLargeError, IncompleteResponseError, LLMServer, LLMServerError
 from app.ai.model_runtime import ModelRuntime
-from app.ai.decision_cache import DecisionCache, reuse_decision
-from app.core.file_reading import compact, literal_passages
-from app.ai.quotes import choices as quote_choices, numbered as numbered_quotes, restore as restore_quote
-from app.ai.prompts import (FOLDER_ROLE_PROMPT, SEARCH_REVIEW_PROMPT, SEARCH_NAME_REVIEW_PROMPT, SEARCH_TERMS_PROMPT, SEARCH_SCOPE_PROMPT, SEARCH_SCOPE_ROLES,
-                            CATALOG_PROMPT, CATALOG_LITERAL_PROMPT, GROUPS_PROMPT,
-                            MATCH_PROMPT, REVIEW_PROMPT)
 from app.ai.prompts import (BELONGS_PROMPT, CATEGORY_PROMPT, DISCOVER_PROMPT, FILE_PROMPT, FOLDER_NAME_PROMPT,
-                            FITS_PROMPT, JOIN_PROMPT, MERGE_PROMPT, NAMED_PROMPT, ORGANIZER_PROMPTS, PLACE_PROMPT,
-                            SAME_PROMPT)
+                            FITS_PROMPT, FOLDER_ROLE_PROMPT, JOIN_PROMPT, MERGE_PROMPT, NAMED_PROMPT,
+                            ORGANIZER_PROMPTS, PLACE_PROMPT, SAME_PROMPT,
+                            SEARCH_NAME_REVIEW_PROMPT, SEARCH_REVIEW_PROMPT, SEARCH_SCOPE_PROMPT, SEARCH_SCOPE_ROLES,
+                            SEARCH_TERMS_PROMPT)
 from app.ai.search_query import rewrite_search
 
+# Below this much GPU memory the model runs one request at a time.
 PARALLEL_VRAM_GB = 7.5
 # One path component: separators and characters that are invalid in file names cannot occur.
 FOLDER_NAME = {'type': 'string', 'maxLength': 60, 'pattern': '^[^/\\\\:*?"<>|]*$'}
-log = logging.getLogger(__name__)
 
 
 def _schema(**properties):
@@ -59,22 +54,13 @@ FILE_SCHEMA = _schema(what=_text(200, 1), things={'type': 'array', 'maxItems': 4
 FILE_TOKENS = 180
 
 
-def _split_existing(rows, existing):
-    # Split the larger input, including catalogs that cannot fit beside two files.
-    return len(existing) > 1 and (len(rows) <= 2 or
-        len(json.dumps(existing, ensure_ascii=False).encode('utf-8')) >
-        len(json.dumps(rows, ensure_ascii=False).encode('utf-8')))
-
-
 class AIRuntime(ModelRuntime):
     def __init__(self, binary_manager, model_manager):
         super().__init__()
         self.binary_manager = binary_manager
         self.model_manager = model_manager
-        self._organizer_decisions = DecisionCache()
 
     def _new_server(self):
-        self._organizer_decisions.clear()
         return LLMServer(self.binary_manager, self.model_manager.model_path,
                          {**self.model_manager.runtime_settings, 'parallel': self.slots},
                          mmproj=self.model_manager.mmproj_path)
@@ -84,12 +70,6 @@ class AIRuntime(ModelRuntime):
         if not getattr(self.binary_manager, 'hardware', None) or self.binary_manager.hardware.vram_gb < PARALLEL_VRAM_GB:
             return 1
         return self.model_manager.runtime_settings['parallel']
-
-    def shutdown(self):
-        try:
-            super().shutdown()
-        finally:
-            self._organizer_decisions.clear()
 
     def prestart(self, cancelled=None):
         if self.available:
@@ -112,11 +92,12 @@ class AIRuntime(ModelRuntime):
             raise InterruptedError("Planning stopped")
         settings = self.model_manager.runtime_settings
         server = self._ensure_started(status_cb, cancelled)
+        # Organizer requests run concurrently on slots that share one context pool, so each
+        # reserves its share before it starts.
         raw = server.chat(system, user, max_tokens or settings["max_tokens"],
-                                settings["temperature"] if temperature is None else temperature,
-                                schema=schema, grammar=grammar,
-                                check_context=system in ORGANIZER_PROMPTS
-                                or system in (GROUPS_PROMPT, MATCH_PROMPT, REVIEW_PROMPT, SEARCH_SCOPE_PROMPT))
+                          settings["temperature"] if temperature is None else temperature,
+                          schema=schema, grammar=grammar,
+                          check_context=system in ORGANIZER_PROMPTS or system == SEARCH_SCOPE_PROMPT)
         if cancelled and cancelled():
             raise InterruptedError("Planning stopped")
         return raw
@@ -242,239 +223,6 @@ class AIRuntime(ModelRuntime):
         except (ValueError, TypeError, KeyError) as error:
             raise LLMServerError('The local model returned an invalid search folder classification') from error
 
-    def profile_items(self, rows, status_cb=None, cancelled=None):
-        """Small batches retain every file; context overflow splits instead of sampling away files."""
-        if not rows:
-            return []
-        scopes = ('course', 'client', 'project', 'topic', 'kind', 'unknown', 'mixed')
-        properties = {'description': {'type': 'string', 'maxLength': 200},
-            'scope_kind': {'enum': list(scopes)},
-            'scope': {'type': 'array', 'maxItems': 4, 'items': {'type': 'string', 'maxLength': 80}},
-            'topic': {'type': 'string', 'maxLength': 96},
-            'quote': {'type': 'string', 'maxLength': 140}}
-        passages = [['', *literal_passages(row['evidence'])] for row in rows]
-        local_rows = [{**row, 'id': i, 'support': numbered_quotes(options)}
-                      for i, (row, options) in enumerate(zip(rows, passages), 1)]
-        user = json.dumps({'items': local_rows}, ensure_ascii=False)
-        max_tokens = 320 * len(rows) + 64
-        # UTF-8 bytes conservatively bound tokens; reserve room for output and chat framing.
-        indexed = (len(user.encode('utf-8')) + len(CATALOG_PROMPT.encode('utf-8')) + max_tokens + 256
-                   <= self.model_manager.runtime_settings.get('context_tokens', 8192))
-        if not indexed:
-            local_rows = [{**row, 'id': i} for i, row in enumerate(rows, 1)]
-            user = json.dumps({'items': local_rows}, ensure_ascii=False)
-        keys = [str(i) for i in range(1, len(rows)+1)]
-        schema = {'type': 'object', 'additionalProperties': False, 'properties': {'profiles': {
-            'type': 'object', 'additionalProperties': False,
-            'properties': {key: {'type':'object', 'additionalProperties':False,
-                'properties': {**properties, 'quote': {'enum':list(range(len(options))) if indexed else options}},
-                'required':list(properties)} for key,options in zip(keys, passages)}, 'required': keys}},
-            'required': ['profiles']}
-        try:
-            raw = self._generate(CATALOG_PROMPT if indexed else CATALOG_LITERAL_PROMPT, user,
-                status_cb, cancelled, schema=schema, max_tokens=max_tokens, temperature=0)
-        except (ContextTooLargeError, IncompleteResponseError):
-            if len(rows) <= 1:
-                raise LLMServerError('The local model could not describe this item completely')
-            middle = len(rows) // 2
-            return (self.profile_items(rows[:middle], status_cb, cancelled)
-                    + self.profile_items(rows[middle:], status_cb, cancelled))
-        try:
-            values = json.loads(raw)['profiles']
-            if (not isinstance(values, dict) or set(values) != set(keys)
-                    or any(not isinstance(v, dict) for v in values.values())):
-                raise ValueError('Missing or invalid profile keys')
-            return [{**values[key], 'quote': restore_quote(values[key]['quote'], options), 'id': row['id']}
-                    for key, row, options in zip(keys, rows, passages)]
-        except (ValueError, TypeError, KeyError) as exc:
-            raise LLMServerError('The local model returned an invalid evidence catalog') from exc
-
-    @reuse_decision(GROUPS_PROMPT, lambda groups: bool(groups))
-    def propose_groups(self, rows, existing, status_cb=None, cancelled=None):
-        local_rows = [{**row, 'id': i} for i, row in enumerate(rows, 1)]
-        max_groups = max(1, min(18, len(rows)//2))
-        schema = {'type': 'object', 'additionalProperties': False, 'properties': {'groups': {
-            'type': 'array', 'maxItems': max_groups, 'items': {'type': 'object', 'additionalProperties': False,
-                'properties': {'path': {'type': 'string', 'maxLength': 80},
-                    'purpose': {'type': 'string', 'maxLength': 160}, 'members': {'type': 'array',
-                        'minItems': 2, 'items': {'enum': list(range(1, len(rows)+1))}}},
-                'required': ['path', 'purpose', 'members']}}}, 'required': ['groups']}
-        try:
-            raw = self._generate(GROUPS_PROMPT, json.dumps({'files': local_rows, 'existing': existing},
-                ensure_ascii=False), status_cb, cancelled, schema=schema,
-                max_tokens=max(512, 192*max_groups+128), temperature=0)
-        except (ContextTooLargeError, IncompleteResponseError):
-            if _split_existing(rows, existing):
-                middle = len(existing) // 2
-                log.info('Splitting shared-subject catalog: files=%d folders=%d', len(rows), len(existing))
-                groups = (self.propose_groups(rows, existing[:middle], status_cb, cancelled)
-                          + self.propose_groups(rows, existing[middle:], status_cb, cancelled))
-                unique = {(g['path'], tuple(sorted(set(g['members'])))): g for g in groups}
-                return list(unique.values())
-            if len(rows) <= 2:
-                log.warning('Shared-subject comparison could not complete: files=%d folders=%d; leaving files ungrouped',
-                            len(rows), len(existing))
-                return []
-            middle = len(rows) // 2
-            log.info('Splitting shared-subject files: files=%d folders=%d', len(rows), len(existing))
-            # Deterministic overlapping boundary retains the possibility of a two-file group.
-            return (self.propose_groups(rows[:middle + 1], existing, status_cb, cancelled)
-                    + self.propose_groups(rows[middle:], existing, status_cb, cancelled))
-        try:
-            values = json.loads(raw)['groups']
-            if not isinstance(values, list) or any(not isinstance(v.get('path'), str)
-                    or not isinstance(v.get('purpose'), str) or not isinstance(v.get('members'), list)
-                    or any(type(i) is not int for i in v['members']) for v in values):
-                raise ValueError('Invalid group membership')
-            for value in values:
-                if any(not 1 <= i <= len(rows) for i in value['members']):
-                    raise ValueError('Unknown supporting member')
-                value['members'] = [rows[i-1]['id'] for i in value['members']]
-            return values
-        except (ValueError, TypeError, KeyError) as exc:
-            raise LLMServerError('The local model returned invalid shared groups') from exc
-
-    @reuse_decision(MATCH_PROMPT, lambda decision: bool(decision['folder']))
-    def choose_destination(self, file, destinations, status_cb=None, cancelled=None):
-        passages = quote_choices(file['evidence'])
-        paths = [row['path'] for row in destinations]
-        schema = {'type': 'object', 'additionalProperties': False, 'properties': {
-            'folder': {'enum': ['', *paths]}, 'match': {'enum': ['clear', 'uncertain']},
-            'reason': {'type': 'string', 'maxLength': 80},
-            'evidence': {'enum': list(range(len(passages)))}},
-            'required': ['folder', 'match', 'reason', 'evidence']}
-        try:
-            raw = self._generate(MATCH_PROMPT, json.dumps({'file': {**{k: v for k, v in file.items() if k != 'evidence'},
-                'evidence': numbered_quotes(passages)}, 'destinations': destinations},
-                ensure_ascii=False, separators=(',', ':')), status_cb, cancelled,
-                schema=schema, max_tokens=512, temperature=0)
-        except (ContextTooLargeError, IncompleteResponseError):
-            if len(destinations) <= 1:
-                return {'folder': '', 'match': 'uncertain', 'reason': 'Evidence comparison did not complete', 'evidence': ''}
-            middle = len(destinations) // 2
-            values = [self.choose_destination(file, part, status_cb, cancelled)
-                      for part in (destinations[:middle], destinations[middle:])]
-            matches = [v for v in values if v['folder']]
-            if len(matches) == 1:
-                return matches[0]
-            return {'folder': '', 'match': 'uncertain', 'reason': 'Multiple plausible destinations', 'evidence': ''}
-        try:
-            value = json.loads(raw)
-            if not isinstance(value, dict):
-                raise ValueError('Invalid destination decision')
-            value['evidence'] = restore_quote(value.get('evidence'), passages)
-            if (value.get('folder') not in ['', *paths] or value.get('match') not in ['clear', 'uncertain']
-                    or any(not isinstance(value.get(k), str) for k in ['reason', 'evidence'])):
-                raise ValueError('Invalid destination decision')
-            if value['folder'] and (value['match'] != 'clear' or not value['reason'].strip()
-                    or not compact(value['evidence']) or compact(value['evidence']) not in compact(file['evidence'])):
-                return {'folder': '', 'match': 'uncertain', 'reason': 'Match lacked supporting evidence', 'evidence': ''}
-            return value
-        except (ValueError, TypeError, KeyError) as exc:
-            raise LLMServerError('The local model returned an invalid destination decision') from exc
-
-    @staticmethod
-    def _grounded_quote(quote, evidence):
-        candidates = [compact(quote)]
-        # Decode extra JSON quoting, then require an exact source passage.
-        try:
-            decoded = json.loads(quote)
-            if isinstance(decoded, str):
-                candidates.extend([compact(decoded), compact(decoded.replace('\\n', '\n'))])
-        except (ValueError, TypeError):
-            pass
-        return next((quote for quote in candidates if quote and quote in compact(evidence)), '')
-
-    @reuse_decision(REVIEW_PROMPT, lambda decisions: bool(decisions) and all(
-        decision['verdict'] == 'keep' for decision in decisions.values()))
-    def review_destination(self, files, destination, existing, status_cb=None, cancelled=None, *, _retry=True):
-        # Review evidence independently of the assignment rationale.
-        if not files:
-            return {}
-        keys = [str(i) for i in range(1, len(files) + 1)]
-        passages = [quote_choices(file['evidence']) for file in files]
-        paths = [row['path'] for row in existing]
-        item = {'type': 'object', 'additionalProperties': False, 'properties': {
-            'verdict': {'enum': ['keep', 'hold']}, 'reason': {'type': 'string', 'maxLength': 80},
-            'evidence': {'type': 'string', 'maxLength': 140}},
-            'required': ['verdict', 'reason', 'evidence']}
-        schema = {'type': 'object', 'additionalProperties': False, 'properties': {
-            'coherent': {'type': 'boolean'}, 'reuse_existing': {'enum': ['', *paths]},
-            'decisions': {'type': 'object', 'additionalProperties': False,
-                          'properties': {key: {**item, 'properties':{**item['properties'],
-                              'evidence':{'enum':list(range(len(options)))}}}
-                              for key,options in zip(keys, passages)}, 'required': keys}},
-            'required': ['coherent', 'reuse_existing', 'decisions']}
-        def held(reason):
-            return {file['id']: {'verdict': 'hold', 'reason': reason, 'evidence': ''} for file in files}
-        try:
-            raw = self._generate(REVIEW_PROMPT, json.dumps({'destination': destination,
-                'existing_destinations': existing,
-                'files': [{**{k: v for k, v in row.items() if k != 'evidence'},
-                           'id': i, 'evidence': numbered_quotes(options)}
-                          for i, (row, options) in enumerate(zip(files, passages), 1)],
-                **({'feedback': 'A previous keep lacked a valid supporting passage. '
-                    'For each keep, select one positive integer from THAT file numbered evidence. '
-                    'Use 0 for holds; never invent an index.'} if not _retry else {})},
-                ensure_ascii=False, separators=(',', ':')),
-                status_cb, cancelled, schema=schema, max_tokens=230 * len(files) + 128, temperature=0)
-        except (ContextTooLargeError, IncompleteResponseError):
-            if _split_existing(files, existing):
-                middle = len(existing) // 2
-                log.info('Splitting independent-review catalog: files=%d folders=%d', len(files), len(existing))
-                left = self.review_destination(files, destination, existing[:middle], status_cb, cancelled, _retry=_retry)
-                right = self.review_destination(files, destination, existing[middle:], status_cb, cancelled, _retry=_retry)
-            else:
-                if len(files) <= 2:
-                    log.warning('Independent review could not complete: files=%d folders=%d; holding files',
-                                len(files), len(existing))
-                    return held('Independent review did not complete')
-                middle = len(files) // 2
-                log.info('Splitting independent-review files: files=%d folders=%d', len(files), len(existing))
-                # An overlapping member avoids manufacturing a one-file group at a split.
-                left = self.review_destination(files[:middle+1], destination, existing, status_cb, cancelled, _retry=_retry)
-                right = self.review_destination(files[middle:], destination, existing, status_cb, cancelled, _retry=_retry)
-            result = {**left, **right}
-            for identifier in left.keys() & right.keys():
-                if left[identifier]['verdict'] != 'keep':
-                    result[identifier] = left[identifier]
-            return result
-        try:
-            value = json.loads(raw)
-            decisions = value['decisions']
-            if (type(value['coherent']) is not bool or value['reuse_existing'] not in ['', *paths]
-                    or not isinstance(decisions, dict) or set(decisions) != set(keys)):
-                raise ValueError('Incomplete independent review')
-            result = {}
-            unsupported = []
-            for key, file in zip(keys, files):
-                decision = decisions[key]
-                if isinstance(decision, dict):
-                    decision = {**decision, 'evidence': restore_quote(
-                        decision.get('evidence'), passages[int(key)-1])}
-                if (not isinstance(decision, dict) or decision.get('verdict') not in {'keep', 'hold'}
-                        or any(not isinstance(decision.get(k), str) for k in ('reason', 'evidence'))):
-                    raise ValueError('Invalid review decision')
-                if not value['coherent'] or value['reuse_existing']:
-                    decision = {'verdict': 'hold', 'reason': ('Prefer the existing destination: ' + value['reuse_existing']
-                        if value['reuse_existing'] else 'Proposed destination lacks a coherent shared purpose'), 'evidence': ''}
-                elif decision['verdict'] == 'keep':
-                    grounded = self._grounded_quote(decision['evidence'], file['evidence'])
-                    if decision['reason'].strip() and grounded:
-                        decision = {**decision, 'evidence': grounded}
-                    else:
-                        decision = {'verdict': 'hold', 'reason': 'Independent review lacked grounded support', 'evidence': ''}
-                        unsupported.append(file['id'])
-                result[file['id']] = decision
-            if unsupported and _retry:
-                log.debug('Retrying independent review for unsupported file IDs: %s', unsupported)
-                corrected = self.review_destination(files, destination, existing, status_cb, cancelled, _retry=False)
-                for identifier in unsupported:
-                    result[identifier] = corrected[identifier]
-            return result
-        except (ValueError, TypeError, KeyError, AttributeError):
-            return held('Independent review returned an incomplete or invalid judgment')
-
     def rewrite_query(self, query, status_cb=None, cancelled=None, today=None):
         settings = self.model_manager.search_settings
 
@@ -538,7 +286,7 @@ class AIRuntime(ModelRuntime):
             'required': ['criterion', 'matches'], 'properties': {
                 'criterion': {'type': 'string', 'minLength': 1, 'maxLength': 160},
                 'matches': {'type': 'array', 'items': match_schema}}}
-        rows = [{'id': index, **{k: v for k, v in file.items() if k != 'key'}}
+        rows = [{'id': index, **{name: value for name, value in file.items() if name != 'key'}}
                 for index, file in enumerate(files, 1)]
         user = json.dumps({'request': query[:2000], 'candidates': rows}, ensure_ascii=False, separators=(',', ':'))
         try:

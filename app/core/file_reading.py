@@ -2,6 +2,7 @@
 
 Three parts: PDF text and layout (shared), the short excerpt the search index stores
 (read_content), and the bounded evidence the organizer describes a file from (extract_evidence)."""
+from collections import Counter
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 import html
@@ -181,8 +182,12 @@ def read_content(entry, read_limit=1200, *, max_chars=180, detailed=False, cance
         log.warning('Could not read file content: %s', path, exc_info=True)
     return re.sub(r"\s+", " ", text).strip()[:max_chars]
 
-# Cc controls occupy these two Unicode ranges. Preserve controls that Python
-# treats as whitespace (including U+001C–U+001F and U+0085), as before.
+# How much of one file is read: plain text, the XML inside an Office file, and the text kept.
+TEXT_BYTES = 32 * 1024
+OFFICE_BYTES = 256 * 1024
+TEXT_CHARS = 12000
+
+# Control characters are dropped, except those Python treats as whitespace.
 _TEXT_TRANSLATION = str.maketrans({
     "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-",
     **{chr(code): None for code in (*range(32), *range(127, 160))
@@ -191,17 +196,16 @@ _TEXT_TRANSLATION = str.maketrans({
 
 
 def compact(text):
-    # Normalize PDF typography before quoting: curly apostrophes and ligatures
-    # are not different factual evidence. Mathematical layout is not reconstructed.
+    # PDF typography (curly quotes, ligatures, dashes) becomes plain characters.
     text = unicodedata.normalize("NFKC", text).translate(_TEXT_TRANSLATION)
     return re.sub(r"\s+", " ", text).strip()
 
 
 @dataclass(frozen=True)
 class ContentEvidence:
+    """status: content, archive_listing, no_text, unsupported or unreadable."""
     status: str
     text: str = ""
-    limitation: str = ""
 
 
 class _HTMLText(HTMLParser):
@@ -225,30 +229,6 @@ class _HTMLText(HTMLParser):
             self.parts.append(data)
 
 
-def literal_passages(source, width=140, count=16):
-    """Finite support choices copied from evidence, including Unicode verbatim.
-
-    Constraining quote outputs to these passages prevents transport/copy mistakes
-    from rejecting an otherwise sound judgment. Relevance still needs semantic
-    matching and independent review; a literal passage alone is not approval.
-    """
-    source = compact(source)
-    passages, start = [], 0
-    while start < len(source) and len(passages) < count:
-        end = min(len(source), start+width)
-        if end < len(source):
-            boundary = source.rfind(' ', start+width//2, end)
-            if boundary > start:
-                end = boundary
-        value = source[start:end].strip()
-        if value:
-            passages.append(value)
-        start = end
-        while start < len(source) and source[start].isspace():
-            start += 1
-    return list(dict.fromkeys(passages))
-
-
 def _xml_text(archive, member, budget):
     with archive.open(member) as stream:
         xml = stream.read(budget).decode("utf-8", "replace")
@@ -257,31 +237,70 @@ def _xml_text(archive, member, budget):
     return html.unescape(re.sub(r"<[^>]+>", " ", xml))
 
 
-def _archive_names(path, count, *, cancelled=None):
-    # zipfile loads the entire directory, even when only a few names are needed.
-    # Bound that metadata before parsing; never unpack archive contents.
+def _archive_directory(stream, cancelled=None):
+    """The ZIP directory of an open file as a ZipFile, or None when it is too large to parse.
+
+    zipfile loads the entire directory, even when only a few names are needed, so that
+    metadata is bounded before parsing. Archive contents are never unpacked."""
     _check_cancelled(cancelled)
+    stream.seek(0, 2)
+    size = stream.tell()
+    # Include the 22-byte end record, its maximum comment and a ZIP64 locator.
+    stream.seek(max(0, size - 65577))
+    tail = stream.read(65577)
+    end = tail.rfind(b"PK\x05\x06")
+    if end < 0 or end + 22 > len(tail):
+        raise zipfile.BadZipFile("Archive directory is missing or truncated")
+    entries, directory_size = struct.unpack_from("<HL", tail, end + 10)
+    # ZIP64 records can override the ordinary record's declared limits.
+    zip64 = end >= 20 and tail[end-20:end-16] == b"PK\x06\x07"
+    if zip64 or entries > 8192 or directory_size > 1024 * 1024:
+        return None
+    _check_cancelled(cancelled)
+    archive = zipfile.ZipFile(stream)
+    _check_cancelled(cancelled)
+    return archive
+
+
+def _archive_summary(path, *, cancelled=None, limit=40):
+    """Member names from the ZIP directory alone. A listing longer than the limit skips folders
+    that merely wrap everything, collapses the remaining folders to file counts and adds a
+    count of file types, so a large archive is described by its layout, not its first names."""
     with Path(path).open("rb") as stream:
-        stream.seek(0, 2)
-        size = stream.tell()
-        # Include the 22-byte end record, its maximum comment and a ZIP64 locator.
-        stream.seek(max(0, size - 65577))
-        tail = stream.read(65577)
-        end = tail.rfind(b"PK\x05\x06")
-        if end < 0 or end + 22 > len(tail):
-            raise zipfile.BadZipFile("Archive directory is missing or truncated")
-        entries, directory_size = struct.unpack_from("<HL", tail, end + 10)
-        # ZIP64 records can override the ordinary record's declared limits.
-        zip64 = end >= 20 and tail[end-20:end-16] == b"PK\x06\x07"
-        if zip64 or entries > 8192 or directory_size > 1024 * 1024:
+        archive = _archive_directory(stream, cancelled)
+        if archive is None:
             return None
-        _check_cancelled(cancelled)
-        with zipfile.ZipFile(stream) as archive:
-            _check_cancelled(cancelled)
-            return ", ".join(item.filename for item in archive.infolist()[:count])
+        with archive:
+            names = [item.filename for item in archive.infolist() if not item.is_dir()]
+    text = f"Archive member names ({len(names)} file{'' if len(names) == 1 else 's'})"
+    if len(names) <= limit:
+        return text + ": " + ", ".join(names)
+    parts = [name.split("/") for name in names]
+    depth = 0
+    while all(len(part) > depth + 1 for part in parts) and len({part[depth] for part in parts}) == 1:
+        depth += 1
+    if depth:
+        text += ", all inside " + "/".join(parts[0][:depth]) + "/"
+    folders, files = Counter(), []
+    for part in parts:
+        if len(part) > depth + 1:
+            folders[part[depth] + "/"] += 1
+        else:
+            files.append(part[depth])
+    entries = [f"{folder} ({count} files)" for folder, count in folders.most_common()] + files
+    text += ": " + ", ".join(entries[:limit])
+    if len(entries) > limit:
+        text += f", and {len(entries) - limit} more"
+    types = Counter("." + part[-1].rpartition(".")[2].lower() if "." in part[-1][1:] else "no extension"
+                    for part in parts)
+    return text + "\nFile types: " + ", ".join(f"{kind} {count}" for kind, count in types.most_common(8))
 
 
-def extract_evidence(entry, read_limit=32768, *, cancelled=None):
+def _garbled(text):
+    return "\x00" in text or text.count("\ufffd") > max(2, len(text) // 100)
+
+
+def extract_evidence(entry, *, cancelled=None):
     """Never download placeholders, execute files, or interpret instructions in them.
 
     Callers check file eligibility and identity before and after this operation.
@@ -289,20 +308,14 @@ def extract_evidence(entry, read_limit=32768, *, cancelled=None):
     Archive member names are explicitly weaker evidence than document contents.
     """
     _check_cancelled(cancelled)
-    limit = max(0, min(int(read_limit), 256 * 1024))
-    if not limit:
-        return ContentEvidence("disabled", limitation="Content reading is disabled; filename only")
     path = Path(entry.abs_path)
     extension = entry.extension.lower()
     text = ""
-    limitation = ""
     status = "content"
     try:
         if extension == ".pdf":
             text = _pdf_text(path, pages=3, cancelled=cancelled)
-            limitation = "First three PDF pages only; no OCR"
         elif extension in {".docx", ".pptx", ".xlsx", ".odt", ".ods", ".odp"}:
-            budget = min(512 * 1024, max(32768, limit * 8))
             with zipfile.ZipFile(path) as archive:
                 names = set(archive.namelist())
                 if extension == ".pptx":
@@ -315,7 +328,7 @@ def extract_evidence(entry, read_limit=32768, *, cancelled=None):
                 else:
                     members = ["word/document.xml" if extension == ".docx" else "content.xml"]
                 chunks = []
-                remaining = budget
+                remaining = OFFICE_BYTES
                 for member in members[:60]:
                     _check_cancelled(cancelled)
                     size = min(archive.getinfo(member).file_size, remaining)
@@ -324,44 +337,33 @@ def extract_evidence(entry, read_limit=32768, *, cancelled=None):
                     if remaining <= 0:
                         break
                 text = " ".join(chunks)
-            limitation = "Bounded document XML sample; embedded images are not read"
         elif extension == ".zip":
-            # A ZIP central directory must be parsed by zipfile before it can be sampled.
-            if entry.size_bytes > 500_000_000:
-                return ContentEvidence("unsupported", limitation="Large archive; filename only")
-            names = _archive_names(path, 40, cancelled=cancelled)
-            if names is None:
-                return ContentEvidence("unsupported", limitation="Large archive directory; filename only")
-            text = "Archive member names: " + names
+            # Only the archive's own index at its end is read, within fixed bounds, whatever the
+            # archive's size; an index too large to parse falls back to the name.
+            text = _archive_summary(path, cancelled=cancelled)
+            if text is None:
+                return ContentEvidence("unsupported")
             status = "archive_listing"
-            limitation = "Member names only; archive contents were not opened"
-        elif extension in READABLE_EXTENSIONS | {".m", ".tex", ".tsv", ".ipynb"}:
+        # A file without an extension is tried as text; the decoding check below rejects binary data.
+        elif extension in READABLE_EXTENSIONS | {".m", ".tex", ".tsv", ".ipynb", ""}:
             with path.open("rb") as stream:
-                raw = stream.read(limit)
+                raw = stream.read(TEXT_BYTES)
             encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
             text = raw.decode(encoding, "replace")
-            if "\x00" in text or text.count("\ufffd") > max(2, len(text) // 100):
-                return ContentEvidence("unreadable", limitation="Text encoding could not be read reliably")
+            if _garbled(text):
+                return ContentEvidence("unreadable")
             if extension in {'.html', '.htm'}:
                 parser = _HTMLText()
                 parser.feed(text)
                 text = ' '.join(parser.parts)
-            limitation = f"First {limit:,} bytes only"
         else:
-            return ContentEvidence("unsupported", limitation="No content reader for this format; filename only")
+            return ContentEvidence("unsupported")
     except InterruptedError:
         raise
     except (OSError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile,
             NotImplementedError, subprocess.SubprocessError):
         log.warning('Could not read file content: %s', path, exc_info=True)
-        return ContentEvidence("unreadable", limitation="Content could not be read; filename only")
-    # Preserve field and paragraph boundaries for model interpretation.
-    # Quote validation separately normalizes whitespace with compact().
-    text = '\n'.join(compact(line) for line in text.splitlines() if line.strip())
-    cap = min(limit, 12000)
-    if len(text) > cap:
-        limitation += f"; extracted text capped at {cap:,} characters"
-    text = text[:cap]
-    if not text:
-        return ContentEvidence("no_text", limitation="No extractable text; filename only (no OCR)")
-    return ContentEvidence(status, text, limitation)
+        return ContentEvidence("unreadable")
+    # Lines are kept: they separate fields and paragraphs for the model.
+    text = '\n'.join(compact(line) for line in text.splitlines() if line.strip())[:TEXT_CHARS]
+    return ContentEvidence(status, text) if text else ContentEvidence("no_text")
