@@ -5,7 +5,7 @@ from app.ai.llm_server import ContextTooLargeError, IncompleteResponseError, LLM
 from app.ai.model_runtime import ModelRuntime
 from app.ai.prompts import (BELONGS_PROMPT, CATEGORY_PROMPT, DISCOVER_PROMPT, FILE_PROMPT, FOLDER_NAME_PROMPT,
                             FITS_PROMPT, FOLDER_ROLE_PROMPT, JOIN_PROMPT, MERGE_PROMPT, NAMED_PROMPT,
-                            ORGANIZER_PROMPTS, PARENT_PROMPT, PARENTS_PROMPT, PLACE_PROMPT, SAME_PROMPT, SERIES_PROMPT,
+                            ORGANIZER_PROMPTS, PARENT_PROMPT, PARENTS_PROMPT, PEERS_PROMPT, PLACE_PROMPT, SAME_PROMPT, SERIES_PROMPT,
                             SIBLING_PROMPT, SUBFOLDER_PROMPT,
                             SEARCH_NAME_REVIEW_PROMPT, SEARCH_REVIEW_PROMPT, SEARCH_SCOPE_PROMPT, SEARCH_SCOPE_ROLES,
                             SEARCH_TERMS_PROMPT)
@@ -202,9 +202,15 @@ class AIRuntime(ModelRuntime):
 
     def check_sibling(self, parent_text, folder_text, status_cb=None, cancelled=None):
         """(is the new folder one more of the parent's subfolders?, its name in their style); isolated."""
-        schema = _schema(kind=_text(80), sibling={'type': 'boolean'}, name=FOLDER_NAME)
+        schema = _schema(what=_text(80), sibling={'type': 'boolean'}, name=FOLDER_NAME)
         value = self._answer(SIBLING_PROMPT, f'{parent_text}\n\nNew folder: {folder_text}', schema, 70, status_cb, cancelled)
         return value['sibling'], ' '.join(value['name'].split())
+
+    def subfolder_kind(self, parent_text, status_cb=None, cancelled=None):
+        """(are a folder's subfolders each one of the same kind?, that kind in a few words)."""
+        schema = _schema(kind=_text(40), alike={'type': 'boolean'})
+        value = self._answer(PEERS_PROMPT, parent_text, schema, 40, status_cb, cancelled)
+        return value['alike'], ' '.join(value['kind'].split())
 
     def name_subfolder(self, parent_text, files_text, status_cb=None, cancelled=None):
         """A name for a new subfolder that would hold these files inside the parent ("" for none); unverified."""

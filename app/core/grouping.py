@@ -527,20 +527,25 @@ class Grouping:
         """Keeps each numbered series together. A camera's pictures or a recorder's clips are one
         batch whatever each of them shows, so they are not spread over folders by subject: the
         members without a folder join the one most of the series has, or get one for the series."""
-        for members in series_of(rows):
-            # A new folder made of this series alone, holding less than most of it, splits the batch
-            # by what single pictures show (the guitars, the dogs): those members count as not filed.
-            ids = {row['id'] for row in members}
-            holds = Counter(folder for identifier, (folder, _) in self.placed.items())
-            inside = Counter(self.placed[row['id']][0] for row in members if row['id'] in self.placed)
-            for folder, count in inside.items():
-                if folder not in self.existing and count == holds[folder] and count * 2 <= len(members):
-                    for row in members:
-                        if self.placed.get(row['id'], ('',))[0] == folder:
-                            del self.placed[row['id']]
-                    self.new = {key: name for key, name in self.new.items() if name != folder}
-                    self.things = {key: name for key, name in self.things.items() if name != folder}
-                    log.info('Series kept whole: %s (%d files) is not split off into %s', members[0]['name'], count, folder)
+        batches = series_of(rows)
+        # A new folder made only of series members, with less than most of every series it draws
+        # from, splits batches by what single pictures show (the sunflowers of two cameras): its
+        # files count as not filed, and each returns to its own batch below.
+        batch_of = {row['id']: index for index, members in enumerate(batches) for row in members}
+        holds = defaultdict(list)
+        for identifier, (folder, _) in self.placed.items():
+            holds[folder].append(identifier)
+        for folder, identifiers in holds.items():
+            if folder in self.existing or not all(identifier in batch_of for identifier in identifiers):
+                continue
+            share = Counter(batch_of[identifier] for identifier in identifiers)
+            if all(count * 2 <= len(batches[index]) for index, count in share.items()):
+                for identifier in identifiers:
+                    del self.placed[identifier]
+                self.new = {key: name for key, name in self.new.items() if name != folder}
+                self.things = {key: name for key, name in self.things.items() if name != folder}
+                log.info('Series kept whole: %d files are not split off into %s', len(identifiers), folder)
+        for members in batches:
             rest = [row for row in members if row['id'] not in self.placed]
             if not rest:
                 continue
@@ -719,6 +724,8 @@ class Grouping:
             source, target = pair
             if target in self.existing:
                 return True  # its files are confirmed one by one below
+            if source in self.series_folders or target in self.series_folders:
+                return False  # one device's batch stays its own folder (see _batch_parents)
             categories = (source in self.categories, target in self.categories)
             if categories[0] != categories[1]:
                 return False
@@ -832,6 +839,7 @@ class Grouping:
     def _arrange(self, rows):
         self._into_subfolders(rows)
         self._beside_siblings(rows)
+        self._batch_parents(rows)
         self._shared_parents(rows)
 
     def _into_subfolders(self, rows):
@@ -873,7 +881,26 @@ class Grouping:
         top = sorted((path for path in planned if '/' not in path), key=str.casefold)
         if not kept or not top:
             return
-        listing = 'Folders that keep subfolders:\n' + '\n'.join(f'- {parent}: {self._subfolder_line(parent, names, 8)}' for parent, names in sorted(kept.items()))
+
+        def peers(parent):
+            # One folder may keep the parts of one thing (a shop's orders and its product photos);
+            # only a folder whose subfolders are each one of a kind can take one more of that kind.
+            if len(kept[parent]) < 2:
+                return None
+            try:
+                alike, kind = self.runtime.subfolder_kind(self._parent_text(parent, kept[parent]), self.progress, self.cancelled)
+            except LLMServerError:
+                self._failed('Subfolder kind judgment failed: %s', parent, exc_info=True)
+                return None
+            return kind if alike and kind else None
+        with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+            kinds = {parent: kind for parent, kind in zip(sorted(kept), pool.map(peers, sorted(kept))) if kind}
+        if not kinds:
+            return
+        log.info('Folders that keep one kind of subfolder: %s', '; '.join(f'{parent} ({kind})' for parent, kind in kinds.items()))
+        kept = {parent: kept[parent] for parent in kinds}
+        listing = 'Folders that keep subfolders:\n' + '\n'.join(
+            f'- {parent} (each subfolder is a {kinds[parent]}): {self._subfolder_line(parent, names, 8)}' for parent, names in sorted(kept.items()))
 
         def arrange(path):
             text = self._folder_text(path, planned[path])
@@ -881,7 +908,8 @@ class Grouping:
                 parent = self._resolve(self.runtime.propose_parent(listing, text, self.progress, self.cancelled), new=False)
                 if parent not in kept:
                     return None
-                sibling, name = self.runtime.check_sibling(self._parent_text(parent, kept[parent]), text, self.progress, self.cancelled)
+                sibling, name = self.runtime.check_sibling(f'{self._parent_text(parent, kept[parent])}\nEach subfolder is a: {kinds[parent]}',
+                                                           text, self.progress, self.cancelled)
             except LLMServerError:
                 self._failed('Folder arrangement failed: %s', path, exc_info=True)
                 return None
@@ -914,13 +942,43 @@ class Grouping:
         if left:
             self._place_leftovers(rows)
 
+    def _batch_parents(self, rows):
+        """Two or more series folders of one kind of media standing at the top (the pictures of two
+        cameras or years) go inside one parent, each keeping its name. The parent is named with the
+        word their names share, or by the model from them all."""
+        planned = self._planned(rows)
+        by_kind = defaultdict(list)
+        for path in sorted(self.series_folders & set(planned)):
+            kinds = Counter(media_kind(row['name']) for row in planned[path])
+            kind, count = kinds.most_common(1)[0]
+            if '/' not in path and kind and count == len(planned[path]):
+                by_kind[kind].append(path)
+        for kind, folders in by_kind.items():
+            if len(folders) < 2:
+                continue
+            shared = set.intersection(*(self._kind_words(path) for path in folders))
+            name = max(shared, key=len).capitalize() + 's' if shared else ''
+            if not name:
+                try:
+                    name = self.runtime.name_folder('Folders to keep inside one new folder:\n' + '\n'.join(
+                        f'- {path} ({len(planned[path])} files)' for path in folders), self.progress, self.cancelled)
+                except LLMServerError:
+                    self._failed('Batch parent naming failed', exc_info=True)
+                    continue
+            parent = self._resolve(name.replace('_', ' '))
+            if not parent or parent in folders or '/' in parent:
+                continue
+            log.info('Batches under one parent: %s for %s', parent, ', '.join(folders))
+            for path in folders:
+                self._rename_folder(path, f'{parent}/{path}', rows)
+
     def _shared_parents(self, rows):
         """New top-level folders of one kind get one parent, so the top of the location does not
         fill with them. The sets are proposed with every new folder in view; each member is then
-        confirmed on its own as one more of the others."""
+        confirmed on its own as one more of the others, and a set needs three confirmed folders."""
         planned = self._planned(rows)
         top = sorted((path for path in planned if '/' not in path), key=str.casefold)
-        if len(top) < 2:
+        if len(top) < 3:
             return
         listing = 'New folders:\n' + '\n'.join(
             f"{n}. {path} ({len(planned[path])} files): " + '; '.join(f"{row['name']} ({row['what'][:60]})" for row in planned[path][:2])
@@ -934,7 +992,8 @@ class Grouping:
         for proposed in sets:
             members = [top[number - 1] for number in proposed['members'] if top[number - 1] not in used]
             parent = self._resolve(proposed['parent'].replace('_', ' '))
-            if len(members) < 2 or not parent or parent in members or '/' in parent:
+            # Three folders of one kind show a kind; two could be any pair that shares a word.
+            if len(members) < 3 or not parent or parent in members or '/' in parent:
                 continue
 
             def confirmed(path):
@@ -947,7 +1006,7 @@ class Grouping:
                     return False
             with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
                 chosen = [path for path, ok in zip(members, pool.map(confirmed, members)) if ok]
-            if len(chosen) < 2:
+            if len(chosen) < 3:
                 continue
             log.info('Shared parent: %s for %s', parent, ', '.join(chosen))
             for path in chosen:
