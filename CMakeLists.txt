@@ -17,6 +17,7 @@ add_library(quickfiles_ui STATIC
   app/ui/backend.cpp
   app/ui/first_run_dialog.cpp
   app/ui/host_services.cpp
+  app/ui/main_window.cpp
   app/ui/preview_panel.cpp
   app/ui/preview_tree.cpp
   app/ui/search_graph.cpp
