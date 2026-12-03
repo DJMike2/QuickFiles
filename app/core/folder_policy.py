@@ -220,10 +220,15 @@ def folder_evidence(path, cancelled, include=None, *, heading=None, location='')
         text += ['  ' + line for line in lines]
         # A wrapper folder (one subfolder, little else) is judged by what it wraps.
         if len(folders) == 1 and len(entries) <= 3:
-            inner_entries, _, _, inner_lines, inner_metadata = _listing(Path(folders[0].path), cancelled, include, limit=16)
-            text.append(f'Contents of {folders[0].name}/ ({len(inner_entries)}):')
-            text += ['  ' + line for line in inner_lines]
-            metadata.append((folders[0].name, inner_metadata))
+            try:
+                inner_entries, _, _, inner_lines, inner_metadata = _listing(Path(folders[0].path), cancelled, include, limit=16)
+            except OSError:
+                # A subfolder that cannot be opened says nothing more; the folder is still judged.
+                text.append(f'Contents of {folders[0].name}/: cannot be read')
+            else:
+                text.append(f'Contents of {folders[0].name}/ ({len(inner_entries)}):')
+                text += ['  ' + line for line in inner_lines]
+                metadata.append((folders[0].name, inner_metadata))
     evidence = '\n'.join(text)
     return evidence, cache_key(evidence, [('folder', *identity(path.stat()))] + metadata)
 
