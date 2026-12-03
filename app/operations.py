@@ -1,13 +1,47 @@
-"""The operations a window runs in the background."""
+"""The operations a window runs in the background, and the plan check it asks for after each preview edit."""
+from contextlib import nullcontext
 import logging
 from pathlib import Path
 
 from app.core.executor import Executor
+from app.core.plan import OrganizationPlan
 from app.core.planner import Planner
 from app.core.undo import UndoEngine
-from app.logging_setup import log_stage
+from app.core.validator import Validator
+from app.logging_setup import log_run, log_stage
 
 log = logging.getLogger(__name__)
+# Operations that keep the local model loaded until they end.
+AI_OPERATIONS = {"scan", "watch", "search"}
+
+
+def public_error(exc):
+    """Keep raw diagnostics in logs; show only messages users can act on."""
+    if isinstance(exc, PermissionError):
+        return "Couldn't access this location. Check its permissions and try again."
+    if isinstance(exc, FileNotFoundError):
+        return "A required file or folder is unavailable. Check the location and try again."
+    return "Couldn't complete this request. Please try again."
+
+
+def run(context, kind, operation, status, progress, cancelled):
+    """Runs one operation the way every window must: in its own log run, with the model kept loaded
+    where it is needed and the journal closed afterwards. Returns (result, error for the user, stopped)."""
+    result, error, stopped = None, "", False
+    with log_run():
+        try:
+            with log_stage(log, kind):
+                try:
+                    with context.ai_operation(kind, cancelled) if kind in AI_OPERATIONS else nullcontext():
+                        result = operation(context, status, progress, cancelled)
+                finally:
+                    context.journal.close()
+        except InterruptedError:
+            stopped = True
+        except Exception as exc:
+            log.exception("Background operation failed")
+            error = public_error(exc)
+    return result, error, stopped
 
 
 def _planner(context, status, cancelled):
@@ -64,3 +98,30 @@ def file_arrivals(context, root, names, status, progress, cancelled):
     batch = context.journal.get_batch_by_id(result.batch_id)
     return [(Path(op.src_abs).name, Path(op.dst_abs).parent.relative_to(root).as_posix())
             for op in batch.ops if op.succeeded and not op.error_msg and op.op_type == 'move']
+
+
+def search(context, root, query, status, progress, cancelled):
+    return context.search.search(root, query, status, progress, cancelled)
+
+
+def install(context, status, progress, cancelled):
+    """Downloads the AI engine, then the model with image support."""
+    context.runtime.shutdown()
+    if not context.binary_manager.is_available:
+        status("Step 1/2: Installing the AI engine…")
+        context.binary_manager.download(progress, cancelled, status)
+    if cancelled():
+        raise InterruptedError("Installation cancelled")
+    status("Step 2/2: Installing the AI model with image support…")
+    context.model_manager.download(progress, cancelled)
+
+
+def check_edit(context, plan, actions):
+    """An edited preview as (plan, ''), or (None, why the edit cannot be made)."""
+    candidate = OrganizationPlan(plan.root, actions, list(plan.warnings), authorization=plan.authorization)
+    report = Validator(Path(plan.root), shortcuts_movable=context.config.get("shortcuts_movable"),
+                       executables_movable=context.config.get("executables_movable")).validate_plan(candidate)
+    if report.rejected_actions:
+        return None, report.rejected_actions[0][1]
+    candidate.actions = report.valid_actions
+    return candidate, ''
