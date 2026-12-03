@@ -79,13 +79,20 @@ Backend::Backend(const BackendOptions &options, QObject *parent) : QObject(paren
 void Backend::start() {
     // The interpreter starts and loads the backend off the window's thread, so the window can show first.
     std::thread([this] {
-        if (options.pythonHome.isEmpty()) {
-            py::initialize_interpreter();
-        } else {
-            PyConfig config;
-            PyConfig_InitPythonConfig(&config);
-            PyConfig_SetString(&config, &config.home, options.pythonHome.toStdWString().c_str());
-            py::initialize_interpreter(&config, 0, nullptr, false);
+        try {
+            if (options.pythonHome.isEmpty()) {
+                py::initialize_interpreter();
+            } else {
+                PyConfig config;
+                PyConfig_InitPythonConfig(&config);
+                PyConfig_SetString(&config, &config.home, options.pythonHome.toStdWString().c_str());
+                py::initialize_interpreter(&config, 0, nullptr, false);
+            }
+        } catch (const std::exception &error) {
+            // Python itself could not start, for example when its standard library is missing.
+            const QString message = QString("Python could not start: %1").arg(error.what());
+            QMetaObject::invokeMethod(this, [this, message] { emit startFailed(message); }, Qt::QueuedConnection);
+            return;
         }
         QString failure;
         try {
@@ -123,6 +130,8 @@ void Backend::start() {
                 py::module_::import("logging").attr("getLogger")("app.ui.backend").attr("error")("Application failed to start or run\n%s", traceback(error));
             } catch (py::error_already_set &) {
             }
+        } catch (const std::exception &error) {
+            failure = error.what();
         }
         PyEval_SaveThread();
         QMetaObject::invokeMethod(this, [this, failure] {
