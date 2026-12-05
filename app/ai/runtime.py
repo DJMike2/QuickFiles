@@ -119,10 +119,16 @@ class AIRuntime(ModelRuntime):
         return value
 
     def describe_folder(self, evidence, status_cb=None, cancelled=None):
-        """{'what', 'role'} for one folder: unit, collection or uncertain."""
-        schema = _schema(what=_text(100, 1), role={'enum': ['unit', 'collection', 'uncertain']})
-        value = self._answer(FOLDER_ROLE_PROMPT, evidence, schema, 80, status_cb, cancelled)
-        return {'what': value['what'].strip(), 'role': value['role']}
+        """{'what', 'role', 'kept'} for one folder: unit, collection or uncertain; a collection is
+        kept sorted, or is a dump of unrelated files."""
+        # What the name says comes first, so the verdict about how the folder is kept follows from it.
+        schema = _schema(what=_text(100, 1), role={'enum': ['unit', 'collection', 'uncertain']}, name_says=_text(60, 1),
+                         kept={'enum': ['dump', 'sorted']})
+        value = self._answer(FOLDER_ROLE_PROMPT, evidence, schema, 110, status_cb, cancelled)
+        # A folder is a dump only when the model's own reading of its name was "nothing": the two
+        # answers must agree, so a named folder (Photos) is never emptied for what it happens to hold.
+        nameless = value['name_says'].strip().casefold().rstrip('.') == 'nothing'
+        return {'what': value['what'].strip(), 'role': value['role'], 'kept': 'dump' if value['kept'] == 'dump' and nameless else 'sorted'}
 
     def describe_file(self, text, status_cb=None, cancelled=None, *, picture=None):
         """{'what', 'things', 'category', 'name'}: what one file is, the named things it is about, its

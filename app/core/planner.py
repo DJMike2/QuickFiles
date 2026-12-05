@@ -90,7 +90,7 @@ class Planner:
         return [{'path': path, 'names': sorted(names[path], key=str.casefold),
                  'about': inventory.folder_notes.get(path, '')}
                 for path in inventory.directories
-                if os.path.normcase(path).replace('\\', '/') in inventory.authorization]
+                if os.path.normcase(path).replace('\\', '/') in inventory.authorization and path not in inventory.dumps]
 
     def _content_hash(self, path, cancelled):
         """duplicates.content_hash, remembered for an unchanged file: two large equal files are
@@ -106,8 +106,9 @@ class Planner:
         return stored
 
     def _copies(self, root, files):
-        """{file id: id of the identical file kept in its place}."""
-        by_path = {checked_path(root, row['rel_path']): row['id'] for row in files}
+        """{file id: id of the identical file kept in its place}, among the files directly inside
+        the selected folder: only those can be offered for the Trash."""
+        by_path = {checked_path(root, row['rel_path']): row['id'] for row in files if '/' not in row['rel_path']}
         return {by_path[copy]: by_path[kept]
                 for copy, kept in duplicates.find(by_path, self.cancelled, self._content_hash).items()}
 
@@ -188,7 +189,8 @@ class Planner:
     def _names(root, files, placed):
         """{file id: the name it will have}: its own, or the clearer one proposed for it. Where that
         name is already used in the folder the file ends up in, it is numbered ("Receipt 2.jpg")."""
-        folder = {row['id']: placed.get(row['id'], ('',))[0] for row in files}
+        # A file that is not moved stays in its own folder (a dump's file is renamed there).
+        folder = {row['id']: placed.get(row['id'], (row['rel_path'].rpartition('/')[0],))[0] for row in files}
         names = {row['id']: row['name'] for row in files if not row['name_new']}
         used = {(folder[identifier], name.casefold()) for identifier, name in names.items()}
         for row in files:
@@ -205,15 +207,20 @@ class Planner:
 
     def _describe(self, root, files, copies):
         """Adds what, things and category to every file row (empty when the model gave no usable answer)."""
-        order = sorted((row['name'] for row in files), key=str.casefold)
-        position = {name: index for index, name in enumerate(order)}
+        # Names next to a file in its own folder, in name order.
+        beside = defaultdict(list)
+        for row in files:
+            beside[row['rel_path'].rpartition('/')[0]].append(row['name'])
+        for names in beside.values():
+            names.sort(key=str.casefold)
         cache = LocalCache(self.cache_path)
         pending = []
         for row in files:
             row.update(what='', things=[], category='', name_new='')
             if row['id'] in copies:
                 continue
-            index = position[row['name']]
+            order = beside[row['rel_path'].rpartition('/')[0]]
+            index = order.index(row['name'])
             nearby = order[max(0, index - NEIGHBOURS):index] + order[index + 1:index + 1 + NEIGHBOURS]
             request = self._request(row, nearby)
             # A picture is not in the request text; the file's identity stands for it in the key.
@@ -262,10 +269,10 @@ class Planner:
         file's description, the existing folders, the prompts, the model and the grouping code
         version) gives the same answer the model would give again."""
         cache = LocalCache(self.cache_path)
-        facts = sorted([row['name'], row['basis'], row['what'], row['things'], row['category']] for row in files)
+        facts = sorted([row['rel_path'], row['basis'], row['what'], row['things'], row['category']] for row in files)
         key = cache_key(grouping.VERSION, ORGANIZER_PROMPTS, self.runtime.model_cache_key, str(root), facts,
                         existing, existing_only)
-        ids = {row['name']: row['id'] for row in files}
+        ids = {row['rel_path']: row['id'] for row in files}
         stored = cache.get(key)
         if isinstance(stored, dict) and all(name in ids and isinstance(value, list) and len(value) == 2
                                             and all(isinstance(text, str) for text in value)
@@ -275,7 +282,7 @@ class Planner:
         group = Grouping(self.runtime, root, existing, allow_new=not existing_only,
                          progress_cb=self.progress, cancelled=self.cancelled)
         placed = group.place(files)
-        names = {row['id']: row['name'] for row in files}
+        names = {row['id']: row['rel_path'] for row in files}
         # A run in which model calls failed (the engine was busy or still starting) is shown but
         # not remembered: the next scan asks again instead of repeating a thinner result.
         if not group.failures:
@@ -327,7 +334,8 @@ class Planner:
                                                    source_identity=row['source_identity'],
                                                    reason=f"{row['what']}\nWhy here: {why}{renamed}"))
                 elif renamed:
-                    plan.actions.append(PlanAction('rename', row['rel_path'], name, category='',
+                    plan.actions.append(PlanAction('rename', row['rel_path'], row['rel_path'].rpartition('/')[0] + '/' + name
+                                                   if '/' in row['rel_path'] else name, category='',
                                                    source_identity=row['source_identity'],
                                                    reason=row['what'] + renamed))
         self.check()
