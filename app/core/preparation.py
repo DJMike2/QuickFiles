@@ -8,6 +8,7 @@ from app.core.file_reading import ContentEvidence, extract_evidence
 from app.constants import EXECUTABLE_EXTENSIONS, SEARCH_KINDS, SHORTCUT_EXTENSIONS
 from app.core.blocked_paths import checked_path
 from app.core.file_state import identity
+from app.core.media_facts import media_facts
 from app.core.cache import LocalCache, cache_key
 
 log = logging.getLogger(__name__)
@@ -85,10 +86,13 @@ class Preparation:
                 # A file without text that can be looked at is shown to the model as a picture.
                 if basis == 'filename' and entry.extension in SEARCH_KINDS['image']:
                     basis = 'image'
+                elif basis == 'filename' and entry.extension in SEARCH_KINDS['video']:
+                    basis = 'video'
                 elif entry.extension == '.pdf' and evidence.status == 'no_text':
                     basis = 'scan'
                 rows.append({'id': len(rows) + 1, 'name': entry.filename, 'rel_path': entry.rel_path,
                              'size': state.st_size, 'modified': state.st_mtime, 'basis': basis,
+                             'facts': media_facts(path, entry.extension),
                              'evidence': evidence.text if basis in {'content', 'archive_listing'} else '', 'source_identity': snapshot})
             except InterruptedError:
                 raise
