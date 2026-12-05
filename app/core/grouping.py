@@ -2,9 +2,10 @@
 
 Each file arrives with three short model facts (see Planner): what it is, the named things it is
 about (most specific first) and its general category. Grouping turns them into folders:
-0. An existing folder that holds one kind of media and is named for the kind a loose file is
-   (Screenshots, Wallpapers, Music) is offered that file first: where a person already keeps a
-   kind of file together, a new one of that kind belongs there whatever it shows.
+0. Where folders are already kept, each loose file is first offered to them with all of them in
+   view, and an isolated check confirms the pick: the location's own arrangement comes before any
+   new folder. An existing folder that holds one kind of media and is named for the kind a loose
+   file is (Screenshots, Wallpapers, Music) is then offered that file too.
 1. Each file's first named thing is its label. A label is judged on its own against the whole
    label list, so spellings, codes and titles of one thing get one folder, while owners, dates and
    bare file names get none. Labels that share a word are then compared in pairs (another
@@ -64,7 +65,7 @@ EXAMPLE_WHAT = 70
 COMMON_WORD_LABELS = 8
 # Part of the cache key of a finished grouping (Planner): change it whenever this module's decisions
 # change, so an unchanged folder never reuses a result the current code would not produce.
-VERSION = 'grouping-v12'
+VERSION = 'grouping-v13'
 # Files that one device or program numbered: this many names that differ only in their digits.
 SERIES_MIN = 4
 SERIES_SHOWN = 6
@@ -192,7 +193,8 @@ class Grouping:
         if not rows or not (self.allow_new or self.existing):
             return {}
         self.progress('Grouping related files…')
-        self._claim_kinds(rows)
+        self._existing_first(rows)
+        self._claim_kinds([row for row in rows if row['id'] not in self.placed])
         rows_named = [row for row in rows if row['id'] not in self.placed]
         named = self._labels(lambda row: row['things'][0] if row['things'] else '', rows_named)
         verdicts = self._judge(self.runtime.judge_named, 'Labels (id. label - files; examples):', named)
@@ -232,7 +234,10 @@ class Grouping:
         folder = self.existing[path]
         about = f": {folder['about']}" if folder['about'] else ''
         if not folder['names']:
-            return f'- {path} (no files of its own){about}'
+            # The survey's note on a folder that only keeps subfolders describes what is in them
+            # (Photos: "photos of a trip to Japan"); its subfolders say what it is for.
+            inner = self._inner(path)
+            return f"- {path} (no files of its own; subfolders: {', '.join(inner[:6])})" if inner else f'- {path} (no files of its own){about}'
         return f"- {path} ({len(folder['names'])} files; e.g. {', '.join(folder['names'][:3])}){about}"
 
     def _chunks(self, heading, labels, describe):
@@ -499,6 +504,32 @@ class Grouping:
                 if ok:
                     self.placed[row['id']] = (self._narrow(path, row), f'It belongs to {thing}')
 
+    def _existing_first(self, rows):
+        """Where folders are already kept, each loose file is first offered to them with all of
+        them in view, and an isolated check confirms the pick. A file's own subject can otherwise
+        pull it past the folder a person keeps for exactly that kind of file (a class's grade
+        export goes to the class, not to the folder of grade exports)."""
+        if not self.existing:
+            return
+        folders = sorted(self.existing, key=str.casefold)
+        listing = '\n'.join(['Folders:', *(self._existing_line(path) for path in folders)])
+        if len(listing) > LISTING_CHARS:
+            listing = '\n'.join(['Folders:', *(f'- {path}' for path in folders)])
+
+        def place(row):
+            try:
+                path = self._resolve(self.runtime.place_file(listing, file_text(row), self.progress, self.cancelled), new=False)
+            except LLMServerError:
+                self._failed('Placement proposal failed: %s', row['rel_path'], exc_info=True)
+                return None
+            return self._narrow(path, row) if path in self.existing and self._check(path, [], row) else None
+        with ThreadPoolExecutor(max_workers=max(1, self.runtime.slots)) as pool:
+            homes = list(pool.map(place, rows))
+        for row, path in zip(rows, homes):
+            if path:
+                self.placed[row['id']] = (path, f'Fits the folder {path}')
+        log.info('Existing folders first: %d of %d files joined one', sum(bool(path) for path in homes), len(rows))
+
     @staticmethod
     def _kind_words(text):
         """The words of a kind of file, singular or plural alike: 'Game screenshots' -> {game, screenshot}."""
@@ -582,12 +613,19 @@ class Grouping:
                 self.placed.update({row['id']: (self.new[key], why) for row in rest})
             log.info('Series folder: %s (%d of %d files) -> %s', members[0]['name'], len(rest), len(members), path)
 
+    def _inner(self, path):
+        """The names of the existing folders directly inside an existing folder."""
+        return sorted((folder.rpartition('/')[2] for folder in self.existing if folder.rpartition('/')[0] == path), key=str.casefold)
+
     def _folder_text(self, path, members, kinds=False):
         """A folder as a judgment sees it. kinds: also say which kinds of file a planned folder
         holds, for the judgments about where the folder itself goes; a check of one file against
         a planned folder is not told, so a resume is not kept from two cover letters by its type."""
         if path in self.existing:
             folder = self.existing[path]
+            inner = self._inner(path)
+            if not folder['names'] and inner:
+                return f'Existing folder "{path}" (no files of its own; it keeps the subfolders: {", ".join(inner[:8])})'
             about = f"\nAbout: {folder['about']}" if folder['about'] else ''
             examples = f"\nFor example: {', '.join(folder['names'][:3])}" if folder['names'] else ''
             # What kinds of file it holds: three names cannot show that a folder is all videos.
@@ -597,7 +635,9 @@ class Grouping:
         title = f'Folder "{path}"' if path else 'A folder not named yet'
         count = f'{len(members)} file{"" if len(members) == 1 else "s"}'
         lines = [f'{title} ({count}: {file_kinds(row["name"] for row in members)})' if kinds else f'{title} ({count})']
-        known = self._known_by(members)
+        # A set proposed for a shared purpose has no name yet and shares no named thing: a name two
+        # of its files happen to share (one employer among several applications) would mislead.
+        known = self._known_by(members) if path else ''
         if known:
             lines.append(f'Names in its files: {known}')
         # What most of its files are, in their own category words: three examples cannot show it.
