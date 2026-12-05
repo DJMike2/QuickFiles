@@ -28,6 +28,9 @@ class ScanInventory:
     authorization: dict = field(default_factory=dict)
     # The survey's short description of each judged folder, by relative path.
     folder_notes: dict = field(default_factory=dict)
+    # Collections the survey found to be dumps of unrelated files: their own files are filed like
+    # the loose ones, and nothing is filed into them.
+    dumps: list[str] = field(default_factory=list)
 
     @property
     def total_files(self):

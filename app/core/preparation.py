@@ -60,9 +60,12 @@ class Preparation:
     def prepare(self, inventory, only_files=None):
         root = Path(inventory.root)
         rows = []
+        dumps = set(inventory.dumps)
         for entry in sorted(inventory.entries, key=lambda entry: entry.rel_path):
             self.check()
-            if entry.depth or (only_files is not None and entry.rel_path not in only_files):
+            # The loose files, and the files put aside in a dump; a kept folder's files stay.
+            if ((entry.depth and entry.rel_path.rpartition('/')[0] not in dumps)
+                    or (only_files is not None and entry.rel_path not in only_files)):
                 continue
             try:
                 path = checked_path(root, entry.rel_path)

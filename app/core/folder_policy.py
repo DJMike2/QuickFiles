@@ -302,16 +302,19 @@ class FolderPolicy:
     """Decides which folders the organizer may enter: only collections a person keeps.
 
     Units (apps, projects, datasets, extracted downloads, backups, device folders) and
-    uncertain folders are recorded as protected and never entered or offered as destinations."""
+    uncertain folders are recorded as protected and never entered or offered as destinations.
+    A collection is also judged for how it is kept: one that is a dump of unrelated files is
+    recorded, so its files can be filed with the loose ones instead of staying put aside."""
     def __init__(self, runtime, progress_cb=None, cancelled=None, cache_path=None):
         self.runtime = runtime
         self.progress = progress_cb or (lambda message: None)
         self.cancelled = cancelled or (lambda: False)
         self.cache = LocalCache(cache_path)
-        self.version = cache_key('folder-role-v3', FOLDER_ROLE_PROMPT, runtime.model_cache_key)
+        self.version = cache_key('folder-role-v4', FOLDER_ROLE_PROMPT, runtime.model_cache_key)
 
     def classify(self, path, include=None, *, heading=None, location=''):
-        """(role, directory snapshot, short description); role is unit, collection or uncertain."""
+        """(role, directory snapshot, short description, dump); role is unit, collection or
+        uncertain, and dump says a collection holds unrelated files that were only put aside."""
         if self.cancelled():
             raise InterruptedError('Folder classification stopped')
         try:
@@ -320,7 +323,7 @@ class FolderPolicy:
             key = cache_key(self.version, signature)
             value = self.cache.get(key)
             cached = (isinstance(value, dict) and value.get('role') in {'unit', 'collection'}
-                      and isinstance(value.get('what'), str))
+                      and isinstance(value.get('what'), str) and value.get('kept') in {'sorted', 'dump'})
             if not cached:
                 value = self.runtime.describe_folder(evidence, self.progress, self.cancelled)
                 if folder_evidence(path, self.cancelled, include, heading=heading, location=location)[1] != signature:
@@ -329,13 +332,14 @@ class FolderPolicy:
                 raise ValueError('Folder changed during classification')
             if not cached and value['role'] != 'uncertain':
                 self.cache.put(key, value)
-            log.info('Folder role: %s -> %s (%s)', path.name, value['role'], value['what'])
-            return value['role'], before, value['what']
+            dump = value['role'] == 'collection' and value['kept'] == 'dump'
+            log.info('Folder role: %s -> %s%s (%s)', path.name, value['role'], ', a dump' if dump else '', value['what'])
+            return value['role'], before, value['what'], dump
         except InterruptedError:
             raise
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
             log.warning('Folder could not be classified: %s', path, exc_info=True)
-            return 'uncertain', None, ''
+            return 'uncertain', None, '', False
 
     def scan(self, root, *, exclude_patterns=None, progress_cb=None):
         root = resolve_safe(Path(root))
@@ -343,7 +347,7 @@ class FolderPolicy:
         if not valid:
             raise ValueError(reason)
         patterns = exclude_patterns or []
-        records, protected, allowed, notes = {}, [], [], {}
+        records, protected, allowed, notes, dumps = {}, [], [], {}, []
         standard = standard_folders()
         where = describe_location(root, standard)
         # The home folder and the standard folders are where a person keeps files by definition (an
@@ -370,7 +374,7 @@ class FolderPolicy:
 
         def classify(path):
             if path in personal:
-                return 'collection', directory_state(path), f"The user's {standard[path]} folder."
+                return 'collection', directory_state(path), f"The user's {standard[path]} folder.", False
             relative = path.relative_to(root).as_posix()
             inside = where + ', which is being organized' if path.parent == root else \
                 f'{path.parent.relative_to(root).as_posix()}/ in {where}'
@@ -382,7 +386,7 @@ class FolderPolicy:
             if root in personal:
                 role, state = 'collection', directory_state(root)
             else:
-                role, state, _ = self.classify(root, include, heading=f'Folder: {where}, selected for organizing')
+                role, state, _, _ = self.classify(root, include, heading=f'Folder: {where}, selected for organizing')
             if role != 'collection':
                 return ScanInventory(str(root), protected_directories=['.'])
             records['.'] = state
@@ -396,12 +400,14 @@ class FolderPolicy:
                         pending = pending[:budget]
                     budget -= len(pending)
                     following = []
-                    for path, (role, state, what) in zip(pending, pool.map(classify, pending)):
+                    for path, (role, state, what, dump) in zip(pending, pool.map(classify, pending)):
                         relative = path.relative_to(root).as_posix()
                         notes[relative] = what
                         if role == 'collection':
                             records[os.path.normcase(relative).replace('\\', '/')] = state
                             allowed.append(relative)
+                            if dump:
+                                dumps.append(relative)
                             following.extend(children(path))
                         else:
                             protected.append(relative)
@@ -411,6 +417,7 @@ class FolderPolicy:
                                 cancelled=self.cancelled, filing_folders=allowed).scan()
         inventory.authorization = records
         inventory.folder_notes = notes
+        inventory.dumps = dumps
         inventory.protected_directories = sorted(set(inventory.protected_directories + protected))
         log.info('Inventory: files=%d folders=%d protected=%d skipped=%d errors=%d', inventory.total_files,
                  len(inventory.directories), len(inventory.protected_directories), inventory.skipped_count, inventory.error_count)
