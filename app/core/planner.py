@@ -28,7 +28,7 @@ from app.core import duplicates
 from app.core.file_state import identity
 from app.core.folder_policy import FolderPolicy
 from app.core import grouping
-from app.core.grouping import Grouping, folder_name, label_key
+from app.core.grouping import Grouping, folder_name, label_key, series_of
 from app.core.naming import is_valid_filename
 from app.core.cache import LocalCache, cache_key
 from app.core.preparation import Preparation
@@ -128,7 +128,7 @@ class Planner:
         return actions
 
     @staticmethod
-    def _request(row, nearby):
+    def _request(row, nearby, series=''):
         modified = datetime.fromtimestamp(row['modified']).strftime('%Y-%m-%d')
         lines = [f"File: {row['name']}", f"Type: {type_label(row['name'])}, {size_text(row['size'])}, modified {modified}"]
         if row.get('facts'):
@@ -146,7 +146,9 @@ class Planner:
             lines.append('Contents: the attached picture shows four moments of this video.')
         else:
             lines.append('Contents: not readable; only the name and type are known.')
-        if nearby:
+        if series:
+            lines.append(series)
+        elif nearby:
             lines.append('Nearby files: ' + ' | '.join(nearby))
         return '\n'.join(lines)
 
@@ -158,8 +160,12 @@ class Planner:
         picture was seen can be given a better name, and that name must say something the old one
         does not."""
         things, seen = [], set()
+        # The camera that took a picture is a fact about the file, not what the file is about.
+        camera = label_key(re.search(r'camera: ([^,]*)', row.get('facts', '') + ',').group(1)) if 'camera: ' in row.get('facts', '') else ''
         for thing in answer['things']:
             key = label_key(thing)
+            if camera and (key in camera or camera in key):
+                continue
             if key and key not in seen and (row['basis'] != 'filename' or key in label_key(row['name'] + row.get('facts', ''))):
                 seen.add(key)
                 things.append(thing)
@@ -213,6 +219,9 @@ class Planner:
             beside[row['rel_path'].rpartition('/')[0]].append(row['name'])
         for names in beside.values():
             names.sort(key=str.casefold)
+        # A numbered series says more about a file than the two names next to it.
+        series = {row['id']: f"One of a series of {len(members)} files named {members[0]['name']} to {members[-1]['name']}"
+                  for members in series_of(files) for row in members}
         cache = LocalCache(self.cache_path)
         pending = []
         for row in files:
@@ -222,7 +231,7 @@ class Planner:
             order = beside[row['rel_path'].rpartition('/')[0]]
             index = order.index(row['name'])
             nearby = order[max(0, index - NEIGHBOURS):index] + order[index + 1:index + 1 + NEIGHBOURS]
-            request = self._request(row, nearby)
+            request = self._request(row, nearby, series.get(row['id'], ''))
             # A picture is not in the request text; the file's identity stands for it in the key.
             shown = [row['source_identity'], PICTURE_SIDE[row['basis']]] if row['basis'] in PICTURE_SIDE else None
             key = cache_key('file-description-v3', FILE_PROMPT, self.runtime.model_cache_key, request, shown)
@@ -245,7 +254,7 @@ class Planner:
                 if picture is None:
                     # It cannot be decoded after all: described from its name, and not kept.
                     row['basis'] = 'filename'
-                    request, key = self._request(row, nearby), None
+                    request, key = self._request(row, nearby, series.get(row['id'], '')), None
             try:
                 value = self.runtime.describe_file(request, self.progress, self.cancelled, picture=picture)
             except LLMServerError:

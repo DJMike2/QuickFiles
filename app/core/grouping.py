@@ -10,6 +10,9 @@ about (most specific first) and its general category. Grouping turns them into f
    isolated same-thing check.
 2. A file whose first thing made no folder joins the folder of another thing it names, when it
    names the things of exactly one folder and an isolated check confirms it.
+   Then the numbered series (a camera's pictures, a recorder's clips, a scanner's pages) are kept
+   together: when most of a series already has one folder the rest joins it, and otherwise the
+   members without a folder get one for the series, named from its facts and a few of its files.
 3. Readable files still without a folder: the model proposes sets that serve one purpose (a trip,
    an apartment, a job), with all of them in view; each member is confirmed on its own.
 4. The categories of the files still without a folder are judged and paired like the named labels.
@@ -51,7 +54,10 @@ EXAMPLE_WHAT = 70
 COMMON_WORD_LABELS = 8
 # Part of the cache key of a finished grouping (Planner): change it whenever this module's decisions
 # change, so an unchanged folder never reuses a result the current code would not produce.
-VERSION = 'grouping-v11'
+VERSION = 'grouping-v12'
+# Files that one device or program numbered: this many names that differ only in their digits.
+SERIES_MIN = 4
+SERIES_SHOWN = 6
 
 
 def label_key(text):
@@ -63,6 +69,35 @@ def folder_name(text):
     """A model's folder answer as one valid folder name, or '' when it cannot be one."""
     name = ' '.join(text.split()).strip(' .')
     return name if name and is_valid_filename(name) else ''
+
+
+def series_key(row):
+    """What the files of one numbered series share: their folder, their type and their name with
+    every number left out (DSC_0412.JPG and DSC_0413.JPG; two clips named by date and time)."""
+    stem, extension = os.path.splitext(row['name'])
+    pattern = re.sub(r'\d+', '#', stem).casefold()
+    return (row['rel_path'].rpartition('/')[0], extension.casefold(), pattern) if '#' in pattern else None
+
+
+def series_of(rows):
+    """[member rows in name order] for every series among the rows."""
+    groups = defaultdict(list)
+    for row in rows:
+        if series_key(row):
+            groups[series_key(row)].append(row)
+    return [sorted(members, key=lambda row: row['name'].casefold()) for members in groups.values() if len(members) >= SERIES_MIN]
+
+
+def series_facts(members):
+    """One line of facts about a series: how many files, their names' range, when and with what."""
+    lines = [f"Series: {len(members)} files named {members[0]['name']} to {members[-1]['name']}"]
+    taken = sorted(match.group(1) for row in members for match in [re.search(r'taken (\d{4}-\d{2}-\d{2})', row.get('facts', ''))] if match)
+    cameras = Counter(match.group(1) for row in members for match in [re.search(r'camera: ([^,]+)', row.get('facts', ''))] if match)
+    if len(taken) * 2 > len(members):
+        lines.append(f'Taken {taken[0]} to {taken[-1]}' if taken[0] != taken[-1] else f'Taken {taken[0]}')
+    if cameras and cameras.most_common(1)[0][1] * 2 > len(members):
+        lines.append(f'Camera: {cameras.most_common(1)[0][0]}')
+    return '\n'.join(lines)
 
 
 def file_text(row):
@@ -135,6 +170,7 @@ class Grouping:
         verdicts = self._unify(named, self._confirm_cross(named, verdicts), 'thing', self.runtime.same_thing)
         self._assign(named, verdicts, 'thing', 'It belongs to {}')
         self._join_named(rows)
+        self._series(rows)
         self._discover([row for row in rows if row['id'] not in self.placed and row['basis'] != 'filename'])
         categories = self._labels(lambda row: row['category'], [row for row in rows if row['id'] not in self.placed])
         verdicts = self._judge(self.runtime.judge_category, 'Categories (id. category - files; examples):', categories,
@@ -428,6 +464,60 @@ class Grouping:
             for (row, thing, path), ok in zip(candidates, pool.map(confirmed, candidates)):
                 if ok:
                     self.placed[row['id']] = (self._narrow(path, row), f'It belongs to {thing}')
+
+    def _series(self, rows):
+        """Keeps each numbered series together. A camera's pictures or a recorder's clips are one
+        batch whatever each of them shows, so they are not spread over folders by subject: the
+        members without a folder join the one most of the series has, or get one for the series."""
+        for members in series_of(rows):
+            # A new folder made of this series alone, holding less than most of it, splits the batch
+            # by what single pictures show (the guitars, the dogs): those members count as not filed.
+            ids = {row['id'] for row in members}
+            holds = Counter(folder for identifier, (folder, _) in self.placed.items())
+            inside = Counter(self.placed[row['id']][0] for row in members if row['id'] in self.placed)
+            for folder, count in inside.items():
+                if folder not in self.existing and count == holds[folder] and count * 2 <= len(members):
+                    for row in members:
+                        if self.placed.get(row['id'], ('',))[0] == folder:
+                            del self.placed[row['id']]
+                    self.new = {key: name for key, name in self.new.items() if name != folder}
+                    self.things = {key: name for key, name in self.things.items() if name != folder}
+                    log.info('Series kept whole: %s (%d files) is not split off into %s', members[0]['name'], count, folder)
+            rest = [row for row in members if row['id'] not in self.placed]
+            if not rest:
+                continue
+            homes = Counter(self.placed[row['id']][0] for row in members if row['id'] in self.placed)
+            home, count = homes.most_common(1)[0] if homes else ('', 0)
+            if count * 2 > len(members):
+                why = f'Part of the same series as the {count} files in {home}'
+                if home in self.existing:
+                    self._confirm(home, [(row, why) for row in rest])
+                else:
+                    self.placed.update({row['id']: (home, why) for row in rest})
+                log.info('Series joined: %s (%d of %d files) -> %s', members[0]['name'], len(rest), len(members), home)
+                continue
+            if len(rest) < SERIES_MIN or not self.allow_new:
+                continue
+            step = max(1, len(rest) // SERIES_SHOWN)
+            shown = '\n'.join(f"- {row['name']}: {row['what']}" for row in rest[::step][:SERIES_SHOWN])
+            try:
+                name = self.runtime.name_series(f'{series_facts(members)}\nSome of them:\n{shown}', self.progress, self.cancelled)
+            except LLMServerError:
+                self._failed('Series naming failed: %s', members[0]['name'], exc_info=True)
+                continue
+            path = self._resolve(name.replace('_', ' '))
+            if not path:
+                continue
+            why = f'One series of {len(members)} files: {name}'
+            if path in self.existing:
+                self._confirm(path, [(row, why) for row in rest])
+            else:
+                key = label_key(path)
+                if key not in self.new:
+                    self.categories.add(path)
+                self.new.setdefault(key, path)
+                self.placed.update({row['id']: (self.new[key], why) for row in rest})
+            log.info('Series folder: %s (%d of %d files) -> %s', members[0]['name'], len(rest), len(members), path)
 
     def _folder_text(self, path, members):
         if path in self.existing:
