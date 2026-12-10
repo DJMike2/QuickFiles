@@ -312,7 +312,7 @@ def rewrite_search(generate, request, today=None, workers=1, max_tokens=384, tem
         requested_order = work[4].result()
     result = combine(plans)
     positive = next((plan['query'] for plan in (plans[2], plans[0], plans[1]) if plan['query'].strip()), '')
-    if (not has_subject and positive and plans[2]['query'].strip()
+    if (not has_subject and plans[2]['query'].strip()
         and sum(bool(plan['query'].strip()) for plan in plans) >= 2):
         has_subject = classify(SEARCH_PHRASE_PROMPT, 'positive_phrase', positive, ['content', 'attributes']) == 'content'
     if has_subject:
