@@ -120,4 +120,15 @@ PYBIND11_MODULE(checks, module) {
         .def("moved", [](FolderAuthorization &self, py::handle source, py::handle destination) {
             self.moved(fs(source), fs(destination));
         }, py::arg("source"), py::arg("destination"));
+
+    py::class_<ValidationReport>(module, "ValidationReport")
+        .def_readwrite("valid_actions", &ValidationReport::valid_actions)
+        .def_readwrite("rejected_actions", &ValidationReport::rejected_actions)
+        .def_readwrite("warnings", &ValidationReport::warnings);
+    py::class_<Validator>(module, "Validator")
+        .def(py::init<py::object, bool, bool>(), py::arg("root"), py::kw_only(), py::arg("shortcuts_movable") = false,
+             py::arg("executables_movable") = false)
+        .def("validate_plan", &Validator::validate_plan, py::arg("plan"), py::arg("folder_state") = py::none(), py::kw_only(),
+             py::arg("fresh") = true,
+             "fresh=False trusts the folder snapshots and only confirms each folder is the same directory.");
 }
