@@ -384,7 +384,7 @@ QString Backend::typeLabel(const QString &name, bool isDir, bool executable) con
 
 bool Backend::validFilename(const QString &name) const {
     py::gil_scoped_acquire gil;
-    return py::module_::import("app.core.naming").attr("is_valid_filename")(name.toStdString()).cast<bool>();
+    return py::module_::import("app.core.checks").attr("is_valid_filename")(name.toStdString()).cast<bool>();
 }
 
 // ---- the plan on screen

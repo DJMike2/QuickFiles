@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from app.config import app_data_path
-from app.core.naming import relative_parts
+from app.core.checks import relative_parts
 
 UNIX_BLOCKED_ROOTS = (
     "/bin", "/sbin", "/usr", "/lib", "/lib64", "/lib32", "/etc", "/var",
