@@ -27,10 +27,10 @@ def type_label(name, *, is_dir=False, executable=False):
     if not suffixes or not name.lower().endswith(suffixes[-1]):
         return 'Executable' if executable else 'File without extension'
     extension = suffixes[-1]
-    kind = next((kind for kind in KINDS if extension in SEARCH_KINDS[kind]), None)
+    kind = kind_of(extension)
     # Compressed tarballs are known by both parts: "TAR.GZ archive".
     shown = ''.join(suffixes[-2:]) if kind == 'archive' and suffixes[-2:-1] == ['.tar'] else extension
-    return f'{shown[1:].upper()} {KIND_NOUNS[kind] if kind else "file"}'
+    return f'{shown[1:].upper()} {KIND_NOUNS.get(kind, "file")}'
 
 
 def size_text(size):
