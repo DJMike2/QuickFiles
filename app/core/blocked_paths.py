@@ -135,11 +135,16 @@ def _protected_filename(name: str) -> bool:
     return False
 
 
+def is_link(path: Path) -> bool:
+    """A symbolic link or, on Windows, a junction (Path.is_junction arrived in Python 3.12)."""
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
 def _inside_link(path: Path, root: Path) -> bool:
     current = path.parent
     while current != root and current != current.parent:
         try:
-            if current.is_symlink() or (hasattr(current, "is_junction") and current.is_junction()):
+            if is_link(current):
                 return True
         except OSError:
             return True
@@ -208,7 +213,7 @@ def _checked_local_path(root: Path, path: Path) -> Path:
         raise ValueError(f"Path is outside the selected folder: {path}")
     if blocked:
         raise ValueError(f"Protected system location: {path}")
-    if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+    if is_link(path):
         raise ValueError(f"Links are not movable: {path}")
     if _inside_link(path, _resolved(root)):
         raise ValueError(f"Path is inside a link: {path}")

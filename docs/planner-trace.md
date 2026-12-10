@@ -62,7 +62,6 @@ place. Cancellation checks can interrupt any stage.
 | `Grouping.new` | `_assign`, `_discover` | Label key → planned new folder name, so later answers resolve to the same folder. |
 | `Grouping.things` | `_assign` | Label key → the folder its named thing got; `_join_named` adds the things two or more of a folder's files name. |
 | `Grouping.categories` | `_assign` | Planned folders that hold a general kind of file; they decide how merges are confirmed. |
-| `plan.review` | Finalization | `proposed` moves before validation and `retained` after. |
 
 ## What happens inside a model call
 

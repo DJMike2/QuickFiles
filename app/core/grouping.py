@@ -154,7 +154,6 @@ class Grouping:
         self.placed = {}  # file id -> (folder path, reason)
         self.new = {}  # label key -> planned new folder name
         self.categories = set()  # planned new folders that hold a general kind of file
-        self.purposes = set()  # planned new folders found by purpose, without the existing folders in view
         self.things = {}  # label key -> the folder its named thing got
         self.failures = 0  # model calls without a usable answer
         self.different = set()  # {folder key, folder key} of labels compared and found different
@@ -413,8 +412,6 @@ class Grouping:
                 kept = [row for row, ok in zip(members, fits) if ok]
                 key = label_key(path)
                 if len(kept) >= 2 or (kept and key in self.new):
-                    if key not in self.new:
-                        self.purposes.add(path)
                     self.new.setdefault(key, path)
                     log.info('Purpose folder: %s (%d of %d files)', path, len(kept), len(members))
                     self.placed.update({row['id']: (self.new[key], f'Same purpose: {group["folder"]}') for row in kept})
@@ -874,10 +871,9 @@ class Grouping:
                 self.placed[row['id']] = (new, self.placed[row['id']][1])
         self.new = {key: new if name == old else name for key, name in self.new.items()}
         self.new[label_key(new)] = new
-        for kinds in (self.categories, self.purposes):
-            if old in kinds:
-                kinds.discard(old)
-                kinds.add(new)
+        if old in self.categories:
+            self.categories.discard(old)
+            self.categories.add(new)
         self.things = {key: new if name == old else name for key, name in self.things.items()}
 
     def _arrange(self, rows):

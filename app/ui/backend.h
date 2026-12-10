@@ -37,8 +37,6 @@ public:
     explicit Backend(const BackendOptions &options, QObject *parent = nullptr);
     void start();
     bool isReady() const { return ready; }
-    // The operation in progress: "scan", "apply", "undo", "watch", "search" or "install"; empty when idle.
-    QString running() const { return kind; }
     void shutdown();
 
     // Background operations. Each returns false when another one is still running.
@@ -90,7 +88,6 @@ signals:
     void undone(const UndoResult &result);
     void arrivalsFiled(const QList<QPair<QString, QString>> &moved);
     void searched(const QJsonObject &payload);
-    void installed();
     // Every operation ends with this: error is a message for the user, stopped means it was cancelled.
     void finished(const QString &kind, const QString &error, bool stopped);
 
@@ -98,7 +95,7 @@ private:
     bool run(const QString &kind, std::function<void()> prepare, const char *operation, std::function<void()> deliver);
     BackendOptions options;
     std::atomic<bool> ready{false}, cancelRequested{false};
-    QString kind;
+    QString kind;  // the operation in progress: "scan", "apply", "undo", "watch", "search" or "install"; empty when idle
     struct Objects;
     Objects *objects = nullptr;  // Python objects; touched only with the interpreter lock held
     double openedAt = 0;

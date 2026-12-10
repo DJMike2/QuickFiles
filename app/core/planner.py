@@ -40,8 +40,7 @@ log = logging.getLogger(__name__)
 # Titles, headings and identifying codes come first in a document; the beginning is enough to
 # say what a file is and keeps each request small.
 DESCRIBE_CHARS = 1500
-# How a file without text is shown to the model, and the long side of that picture in pixels.
-PICTURE = {'image': media.image_frame, 'scan': media.scanned_page, 'video': media.video_frames}
+# The long side, in pixels, of the picture that shows a file without text to the model.
 PICTURE_SIDE = {'image': 1024, 'scan': 1280, 'video': 1024}
 # A file can be given a clearer name only when its contents were seen.
 NAMEABLE = {'content', 'image', 'scan', 'video'}
@@ -250,7 +249,7 @@ class Planner:
             row, request, key, nearby = item
             picture = None
             if row['basis'] in PICTURE_SIDE:
-                picture = PICTURE[row['basis']](checked_path(root, row['rel_path']), PICTURE_SIDE[row['basis']])
+                picture = media.FRAMES[row['basis']](checked_path(root, row['rel_path']), PICTURE_SIDE[row['basis']])
                 if picture is None:
                     # It cannot be decoded after all: described from its name, and not kept.
                     row['basis'] = 'filename'

@@ -275,7 +275,7 @@ bool Backend::search(const QString &root, const QString &query) {
 }
 
 bool Backend::install() {
-    return run("install", nullptr, "install", [this] { emit installed(); });
+    return run("install", nullptr, "install", nullptr);
 }
 
 void Backend::cancel() {

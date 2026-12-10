@@ -35,8 +35,7 @@ def main():
     output = args.output or SOURCE.parent / "bin" / ("fastscan.exe" if args.target == "windows" else "fastscan")
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
-    flags = ["-O2", "-std=c++17", "-s", "-pthread", "-flto", "-Wall", "-Wextra"]
-    flags.append("-static")
+    flags = ["-O2", "-std=c++17", "-s", "-pthread", "-flto", "-Wall", "-Wextra", "-static"]
     with tempfile.TemporaryDirectory(prefix="fastscan-build-", dir=output.parent) as temporary:
         binary = Path(temporary) / output.name
         command = [compiler, *flags, str(SOURCE), "-o", str(binary)]

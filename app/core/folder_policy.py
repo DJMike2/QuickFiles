@@ -11,7 +11,7 @@ import sys
 import time
 
 from app.ai.prompts import FOLDER_ROLE_PROMPT
-from app.core.blocked_paths import checked_read_path, resolve_safe, validate_root_selection
+from app.core.blocked_paths import checked_read_path, is_link, resolve_safe, validate_root_selection
 from app.core.file_state import identity
 from app.core.inventory import ScanInventory
 from app.core.location import describe_location, standard_folders
@@ -30,7 +30,7 @@ def entry_state(info):
 
 
 def directory_state(path):
-    if path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction()):
+    if is_link(path):
         raise ValueError('Folder became a link')
     info = path.stat()
     if not stat.S_ISDIR(info.st_mode):
@@ -43,7 +43,7 @@ def directory_state(path):
 def names_match(path, record):
     """directory_state(path) == record as far as it shows without reading every entry: the folder is
     the same directory and holds exactly the recorded names."""
-    if path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction()):
+    if is_link(path):
         raise ValueError('Folder became a link')
     info = path.stat()
     if not stat.S_ISDIR(info.st_mode) or entry_state(info) != record['identity']:
@@ -259,7 +259,7 @@ def folder_evidence(path, cancelled, include=None, *, heading=None, location='')
 
     Recursive totals and file types show what a folder is as a whole (a dataset, an app, a
     person's documents) without reading any file contents."""
-    if path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction()):
+    if is_link(path):
         raise ValueError('Folder became a link')
     entries, folders, totals, lines, metadata = _listing(path, cancelled, include)
     text = [heading or f'Folder: {path.name}']
