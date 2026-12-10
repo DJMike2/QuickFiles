@@ -88,7 +88,6 @@ signals:
     void undone(const UndoResult &result);
     void arrivalsFiled(const QList<QPair<QString, QString>> &moved);
     void searched(const QJsonObject &payload);
-    void installed();
     // Every operation ends with this: error is a message for the user, stopped means it was cancelled.
     void finished(const QString &kind, const QString &error, bool stopped);
 
