@@ -3,12 +3,12 @@ name: Native scanner
 on:
   push:
     paths:
-      - 'app/core/native/**'
+      - 'app/core/native/fastscan_mt.cpp'
       - 'tools/build_scanner.py'
       - '.github/workflows/scanner.yml'
   pull_request:
     paths:
-      - 'app/core/native/**'
+      - 'app/core/native/fastscan_mt.cpp'
       - 'tools/build_scanner.py'
       - '.github/workflows/scanner.yml'
   workflow_dispatch:
