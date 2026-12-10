@@ -1,0 +1,193 @@
+// The file system on Linux: system calls, answered the way Python's os and pathlib answer.
+#include "checks.h"
+
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <optional>
+#include <unordered_map>
+#include <vector>
+
+namespace {
+
+Info info_from(const struct stat &status) {
+    Info info;
+    info.mode = status.st_mode;
+    return info;
+}
+
+bool has_null(const Text &path) {
+    return path.find('\0') != NONE;
+}
+
+// ---- Path.resolve(), after posixpath.realpath
+
+Text posix_join(const Text &first, const Text &second) {
+    if (!second.empty() && second[0] == '/')
+        return second;
+    if (first.empty() || first.back() == '/')
+        return first + second;
+    return first + "/" + second;
+}
+
+std::pair<Text, Text> posix_split(const Text &path) {
+    const size_t cut = path.rfind('/') + 1;  // 0 when there is no slash
+    Text head = path.substr(0, cut), tail = path.substr(cut);
+    if (!head.empty() && head.find_first_not_of('/') != NONE)
+        head.erase(head.find_last_not_of('/') + 1);
+    return {head, tail};
+}
+
+Text normpath(const Text &path) {
+    if (path.empty())
+        return ".";
+    size_t slashes = 0;
+    while (slashes < path.size() && path[slashes] == '/')
+        ++slashes;
+    const Text initial = slashes == 0 ? "" : slashes == 2 ? "//" : "/";
+    std::vector<Text> parts;
+    size_t start = slashes;
+    while (start <= path.size()) {
+        size_t end = path.find('/', start);
+        if (end == NONE)
+            end = path.size();
+        const Text part = path.substr(start, end - start);
+        start = end + 1;
+        if (part.empty() || part == ".")
+            continue;
+        if (part != ".." || (initial.empty() && parts.empty()) || (!parts.empty() && parts.back() == ".."))
+            parts.push_back(part);
+        else if (!parts.empty())
+            parts.pop_back();
+    }
+    Text result = initial;
+    for (size_t index = 0; index < parts.size(); ++index)
+        result += (index ? "/" : "") + parts[index];
+    return result.empty() ? "." : result;
+}
+
+// Each link met so far and where it led; nothing yet for a link that is still being followed.
+using Seen = std::unordered_map<Text, std::optional<Text>>;
+
+// path with the names of rest added one by one, every link among them followed. The second value
+// is false when a link leads back to itself.
+std::pair<Text, bool> join_real(Text path, Text rest, Seen &seen) {
+    if (!rest.empty() && rest[0] == '/') {
+        rest.erase(0, 1);
+        path = "/";
+    }
+    while (!rest.empty()) {
+        const size_t slash = rest.find('/');
+        Text name = rest.substr(0, slash);
+        rest = slash == NONE ? "" : rest.substr(slash + 1);
+        if (name.empty() || name == ".")
+            continue;
+        if (name == "..") {
+            if (path.empty()) {
+                path = "..";
+            } else {
+                auto [head, tail] = posix_split(path);
+                path = tail == ".." ? posix_join(posix_join(head, ".."), "..") : head;
+            }
+            continue;
+        }
+        const Text next = posix_join(path, name);
+        struct stat status;
+        if (::lstat(next.c_str(), &status) != 0 || !S_ISLNK(status.st_mode)) {
+            path = next;
+            continue;
+        }
+        const auto known = seen.find(next);
+        if (known != seen.end()) {
+            if (known->second) {
+                path = *known->second;
+                continue;
+            }
+            return {posix_join(next, rest), false};
+        }
+        seen[next] = std::nullopt;
+        Text target(4096, '\0');
+        ssize_t length;
+        while ((length = ::readlink(next.c_str(), target.data(), target.size())) == static_cast<ssize_t>(target.size()))
+            target.resize(target.size() * 2);
+        if (length < 0)
+            throw Failure::os(errno, next);
+        target.resize(static_cast<size_t>(length));
+        auto [resolved, complete] = join_real(path, target, seen);
+        if (!complete)
+            return {posix_join(resolved, rest), false};
+        path = resolved;
+        seen[next] = path;
+    }
+    return {path, true};
+}
+
+}  // namespace
+
+Text fs(py::handle path) {
+    static const bool utf8 = py::module_::import("sys").attr("getfilesystemencoding")().cast<Text>() == "utf-8";
+    PyObject *object = path.ptr();
+    py::object held;
+    if (!PyUnicode_Check(object)) {
+        object = PyOS_FSPath(object);
+        if (!object)
+            throw py::error_already_set();
+        held = py::reinterpret_steal<py::object>(object);
+        if (PyBytes_Check(object))
+            return {PyBytes_AS_STRING(object), static_cast<size_t>(PyBytes_GET_SIZE(object))};
+    }
+    if (utf8) {
+        Py_ssize_t size = 0;
+        const char *data = PyUnicode_AsUTF8AndSize(object, &size);
+        if (data)
+            return {data, static_cast<size_t>(size)};
+        PyErr_Clear();  // a name that is not valid text, held as lone surrogates
+    }
+    const py::object bytes = py::reinterpret_steal<py::object>(PyUnicode_EncodeFSDefault(object));
+    if (!bytes)
+        throw py::error_already_set();
+    return {PyBytes_AS_STRING(bytes.ptr()), static_cast<size_t>(PyBytes_GET_SIZE(bytes.ptr()))};
+}
+
+py::str text(const Text &value) {
+    PyObject *decoded = PyUnicode_DecodeFSDefaultAndSize(value.data(), static_cast<Py_ssize_t>(value.size()));
+    if (!decoded)
+        throw py::error_already_set();
+    return py::reinterpret_steal<py::str>(decoded);
+}
+
+bool find(const Text &path, Info &info, bool follow) {
+    if (has_null(path))
+        return false;
+    struct stat status;
+    if ((follow ? ::stat(path.c_str(), &status) : ::lstat(path.c_str(), &status)) == 0) {
+        info = info_from(status);
+        return true;
+    }
+    // The errors pathlib takes to mean "not there".
+    if (errno == ENOENT || errno == ENOTDIR || errno == EBADF || errno == ELOOP)
+        return false;
+    throw Failure::os(errno, path);
+}
+
+Text resolve(const Text &path) {
+    if (has_null(path))
+        throw Failure::value("embedded null byte");
+    Seen seen;
+    Text real = join_real("", path, seen).first;
+    if (real.empty() || real[0] != '/') {
+        Text current(4096, '\0');
+        while (!::getcwd(current.data(), current.size())) {
+            if (errno != ERANGE)
+                throw Failure::os(errno, path);
+            current.resize(current.size() * 2);
+        }
+        real = posix_join(current.c_str(), real);
+    }
+    real = normpath(real);
+    struct stat status;
+    if (::stat(real.c_str(), &status) != 0 && errno == ELOOP)
+        throw Failure::runtime(fs(py::str("Symlink loop from {!r}").format(text(real))));
+    return real;
+}

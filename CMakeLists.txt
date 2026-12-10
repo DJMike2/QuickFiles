@@ -56,6 +56,12 @@ set_target_properties(checks PROPERTIES AUTOMOC OFF LIBRARY_OUTPUT_DIRECTORY ${C
 foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
   set_target_properties(checks PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${config} ${CMAKE_SOURCE_DIR}/app/core)
 endforeach()
+# The file system as the checks see it: system calls, and on Windows what Python's os module reports.
+if(WIN32)
+  target_sources(checks PRIVATE app/core/native/files_windows.cpp)
+else()
+  target_sources(checks PRIVATE app/core/native/files_posix.cpp)
+endif()
 
 # Local verification is kept out of the public tree; it builds only where it exists.
 if(EXISTS ${CMAKE_SOURCE_DIR}/tests/ui/CMakeLists.txt)
