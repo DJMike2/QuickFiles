@@ -1,6 +1,7 @@
 // One set of portable filename rules for validation and inline editing.
 #include "checks.h"
 
+#include <algorithm>
 #include <string>
 #include <unordered_set>
 
@@ -84,7 +85,7 @@ PyObject *checked_relative(py::handle value) {
     if (!PyUnicode_Check(object))
         throw py::type_error("A relative path must be a str");
     if (!each_part(object, [&](Py_ssize_t begin, Py_ssize_t end) { return valid(object, begin, end); }))
-        throw py::value_error(std::string(py::str("Invalid relative path: {!r}").format(value)));
+        throw Failure::value(fs(py::str("Invalid relative path: {!r}").format(value)));
     return object;
 }
 
@@ -107,4 +108,11 @@ py::tuple relative_parts(py::handle value) {
         return true;
     });
     return py::tuple(parts);
+}
+
+Text relative(py::handle value) {
+    checked_relative(value);
+    Text normalized = fs(value);
+    std::replace(normalized.begin(), normalized.end(), '\\', '/');
+    return normalized;
 }

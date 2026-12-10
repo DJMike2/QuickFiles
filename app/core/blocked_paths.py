@@ -98,7 +98,7 @@ def _windows_profile_roots() -> list[Path]:
 _PROTECTED: tuple[float, tuple[Path, ...]] = (0., ())
 
 
-def _protected_roots() -> tuple[Path, ...]:
+def protected_roots() -> tuple[Path, ...]:
     global _PROTECTED
     now = time.monotonic()
     if not _PROTECTED[1] or now - _PROTECTED[0] > _RESOLVE_SECONDS:
@@ -110,7 +110,7 @@ def _blocked_canonical(canonical: Path) -> bool:
     """is_blocked for a path that is already resolved."""
     if sys.platform == "win32" and len(canonical.parts) > 1 and canonical.parts[1].casefold() in _WIN_EVERY_DRIVE:
         return True
-    return any(_within(canonical, root) for root in _protected_roots())
+    return any(_within(canonical, root) for root in protected_roots())
 
 
 def is_blocked(path: Path) -> bool:
@@ -189,7 +189,7 @@ def walk_read_check(root: Path):
     fold = str.casefold if sys.platform == "win32" else str
     # Protected locations inside the root, as relative folder prefixes.
     prefixes = [fold("/".join(path.parts[len(root.parts):])) + "/"
-                for path in _protected_roots() if _within(path, root)]
+                for path in protected_roots() if _within(path, root)]
     if sys.platform == "win32" and len(root.parts) == 1:
         prefixes += [name + "/" for name in _WIN_EVERY_DRIVE]
 

@@ -5,6 +5,7 @@
 
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace py = pybind11;
 
@@ -37,10 +38,18 @@ struct Failure {
 py::object exception_of(const Failure &failure);
 [[noreturn]] void fail(py::error_already_set &error);
 
+// app.core.blocked_paths: the protected locations and resolve_safe.
+py::module_ blocked_paths();
+
+// Seconds on a clock that only moves forward.
+double monotonic();
+
 // ---- names (naming.cpp)
 
 bool is_valid_filename(py::handle name);
 py::tuple relative_parts(py::handle value);
+// "/".join(relative_parts(value))
+Text relative(py::handle value);
 
 // ---- the file system (files_posix.cpp, files_windows.cpp)
 
@@ -61,3 +70,31 @@ py::str text(const Text &value);
 bool find(const Text &path, Info &info, bool follow = true);
 // Path(path).resolve()
 Text resolve(const Text &path);
+
+// ---- paths (paths.cpp)
+
+Text lowered(Text value);
+bool ascii(const Text &value);
+Text name_of(const Text &path);
+Text parent_of(const Text &path);
+Text joined(const Text &folder, const Text &name);
+// The path of an item below the selected folder, from its relative path.
+Text item_path(const Text &root, const Text &relative);
+// Whether path is root or below it, for paths written the same way.
+bool within(const Text &path, const Text &root);
+bool is_link(const Text &path);
+
+bool is_blocked(py::handle path);
+// The item's path once it may be moved (checked_path) or read (checked_read_path).
+Text checked_path(const Text &root, const Text &relative);
+Text checked_read_path(const Text &root, const Text &given);
+
+// walk_read_check(root): allowed(relative, path) for the entries of a top-down walk.
+class WalkCheck {
+public:
+    explicit WalkCheck(const Text &root);
+    bool allowed(const Text &relative, const Text &path) const;
+
+private:
+    std::vector<Text> prefixes;  // the protected locations inside the root, as "folder/"
+};
