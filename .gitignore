@@ -18,6 +18,7 @@ dist/
 .DS_Store
 Thumbs.db
 app/core/native/bin/
+app/core/*.so
 
 # Local settings, secrets and tool folders.
 .env

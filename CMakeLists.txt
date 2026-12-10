@@ -1,4 +1,5 @@
 # The QuickFiles window: Qt Widgets in C++, with the Python backend embedded through pybind11.
+# The backend's own C++ module, app.core.checks, is built with it.
 # Build with `python tools/build_ui.py`.
 cmake_minimum_required(VERSION 3.21)
 project(QuickFiles LANGUAGES CXX)
@@ -44,6 +45,16 @@ add_executable(quickfiles app/ui/main.cpp app/ui/quickfiles.manifest)
 target_link_libraries(quickfiles PRIVATE quickfiles_ui)
 # A packaged program finds Qt and Python in the folders shipped beside it (release/package.py).
 set_target_properties(quickfiles PROPERTIES WIN32_EXECUTABLE TRUE BUILD_RPATH "\$ORIGIN/lib;\$ORIGIN/python/lib")
+
+# The backend's per-file checks: a Python module, built into app/core where the backend imports it.
+pybind11_add_module(checks MODULE
+  app/core/native/module.cpp
+)
+# It uses no Qt, so it needs no meta-object code.
+set_target_properties(checks PROPERTIES AUTOMOC OFF LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/app/core)
+foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+  set_target_properties(checks PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${config} ${CMAKE_SOURCE_DIR}/app/core)
+endforeach()
 
 # Local verification is kept out of the public tree; it builds only where it exists.
 if(EXISTS ${CMAKE_SOURCE_DIR}/tests/ui/CMakeLists.txt)
