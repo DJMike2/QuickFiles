@@ -3,7 +3,11 @@
 
 #include <pybind11/pybind11.h>
 
+#include <list>
+#include <optional>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -23,7 +27,7 @@ constexpr char SEPARATOR = '/';
 
 // An error for the Python caller, with the type and message the Python code gave.
 struct Failure {
-    enum Kind { Value, Os, Runtime } kind;
+    enum Kind { Value, Os, Runtime, Key } kind;
     Text message;       // Os: the path the system call was given
     int error = 0;      // Os: errno
     py::object raised;  // the exception itself, when Python code raised it
@@ -31,6 +35,7 @@ struct Failure {
     static Failure value(Text message) { return {Value, std::move(message), 0, {}}; }
     static Failure os(int error, Text path) { return {Os, std::move(path), error, {}}; }
     static Failure runtime(Text message) { return {Runtime, std::move(message), 0, {}}; }
+    static Failure key(Text name) { return {Key, std::move(name), 0, {}}; }
 };
 
 // The exception a Failure stands for, and the Failure for an OSError, RuntimeError or ValueError
@@ -92,6 +97,8 @@ Text joined(const Text &folder, const Text &name);
 Text item_path(const Text &root, const Text &relative);
 // Whether path is root or below it, for paths written the same way.
 bool within(const Text &path, const Text &root);
+// os.path.normcase(relative).replace("\\", "/"): the key of an item below the selected folder.
+Text item_key(const Text &relative);
 bool is_link(const Text &path);
 
 bool is_blocked(py::handle path);
@@ -107,4 +114,60 @@ public:
 
 private:
     std::vector<Text> prefixes;  // the protected locations inside the root, as "folder/"
+};
+
+// ---- folders (folders.cpp)
+
+// The integers of a recorded state, each as its low and high 64 bits.
+using State = std::vector<unsigned long long>;
+py::list identity_list(const Info &info);
+py::dict directory_state(const Text &path);
+
+// What is recorded of one folder.
+struct FolderRecord {
+    py::object identity;         // the list as recorded: what journal_state hands back
+    std::optional<State> state;  // its integers
+    std::unordered_map<Text, std::optional<State>> entries;
+    bool complete = false;       // holds exactly 'identity' and 'entries': only then can a fresh reading equal it
+};
+
+// The folders already confirmed in one pass: a set the caller keeps, or none.
+struct Checked {
+    std::unordered_set<Text> *own = nullptr;
+    py::object given;
+    bool has(const Text &key) const;
+    void add(const Text &key);
+};
+
+class FolderAuthorization {
+public:
+    // root is already resolved.
+    FolderAuthorization(Text root, py::handle records);
+    FolderAuthorization(const FolderAuthorization &) = delete;
+    FolderAuthorization &operator=(const FolderAuthorization &) = delete;
+
+    py::object journal_state() const;
+    void journal_saved() { journal_current = true; }
+    void begin_moves() { moving = true; }
+    void check(const Text &path, bool fresh, Checked &checked);
+    void created(const Text &path);
+    void removed(const Text &source);
+    void moved(const Text &source, const Text &destination);
+
+private:
+    using Records = std::list<std::pair<Text, FolderRecord>>;  // in the order given, as a dict keeps them
+
+    Text key(const Text &path) const;
+    void put(const Text &record_key, FolderRecord record);
+    FolderRecord &at(const Text &record_key);
+    void forget(const Text &path);
+    const std::vector<std::pair<Text, Text>> &folders_above(const Text &path);
+    bool unchanged(const Text &folder, const Text &folder_key, const FolderRecord &record);
+
+    Text root;
+    Records order;
+    std::unordered_map<Text, Records::iterator> index;
+    std::unordered_map<Text, std::vector<std::pair<Text, Text>>> chains;
+    std::unordered_map<Text, double> read_at;
+    bool journal_current = false, moving = false;
 };
