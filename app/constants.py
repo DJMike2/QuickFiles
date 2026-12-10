@@ -1,6 +1,5 @@
 """File categories and defaults shared by scanning and planning."""
 
-APP_NAME = "QuickFiles"
 APP_DATA_DIR_NAME = "DesktopOrganizerAI"
 
 # Broad kinds that search can filter by; a file may belong to more than one.
