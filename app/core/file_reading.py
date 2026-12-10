@@ -24,6 +24,8 @@ from app.constants import READABLE_EXTENSIONS
 
 log = logging.getLogger(__name__)
 _PDFIUM_LOCK = threading.Lock()
+# The most text kept from each PDF page read.
+PDF_PAGE_CHARS = 12000
 
 
 def _check_cancelled(cancelled):
@@ -48,7 +50,7 @@ def pdf_document(path, *, cancelled=None):
 
 def _pdfium_text(path, pages, *, cancelled=None):
     chunks = []
-    limit = 12000 * pages
+    limit = PDF_PAGE_CHARS * pages
     with pdf_document(path, cancelled=cancelled) as document:
         for index in range(min(pages, len(document))):
             _check_cancelled(cancelled)
@@ -108,7 +110,7 @@ def _pdf_text(path, pages=1, *, cancelled=None):
             log.warning('PDF reader failed for %s (exit %s): %s', path, process.returncode,
                         stderr[:2048].decode('utf-8', 'replace').strip())
         else:
-            text = stdout[:12000 * pages].decode("utf-8", "replace")
+            text = stdout[:PDF_PAGE_CHARS * pages].decode("utf-8", "replace")
             if text.strip():
                 return text
     # Keep normal extraction unchanged; PDFium recovers encrypted or unsupported PDFs.
@@ -122,7 +124,7 @@ def _pdf_text(path, pages=1, *, cancelled=None):
                     _check_cancelled(cancelled)
                     chunks.append(page.extract_text() or "")
             _check_cancelled(cancelled)
-            text = " ".join(chunks)[:12000 * pages]
+            text = " ".join(chunks)[:PDF_PAGE_CHARS * pages]
             if text.strip():
                 return text
         except InterruptedError:
