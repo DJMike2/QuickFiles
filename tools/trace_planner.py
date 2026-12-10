@@ -180,7 +180,7 @@ const f=c.function;
 if(!focus||(/^app\.core\.planner\.Planner\./.test(f)&&!f.includes('<locals>')&&!f.endsWith('.check'))
 ||/^app\.ai\.runtime\.AIRuntime\./.test(f)&&!['slots','available','model_cache_key','backend_label'].some(x=>f.endsWith('.'+x))
 ||/^app\.core\.grouping\.Grouping\./.test(f)&&!f.includes('<locals>')
-||/\.(FolderPolicy\.(scan|classify)|Preparation\.(prepare|read)|Scanner\.scan|Validator\.validate_plan)$/.test(f)
+||/\.(FolderPolicy\.(scan|classify)|Preparation\.(prepare|read)|Scanner\.scan)$/.test(f)
 ||/\.extract_evidence$/.test(f))visible.add(c.id)}
 for(const c of calls.values()){if(!visible.has(c.id))continue;let p=calls.get(c.parent);while(p&&!visible.has(p.id))p=calls.get(p.parent);
 (p?p.children:roots).push(c)}
