@@ -9,7 +9,7 @@ import threading
 
 from app.ai.llm_server import ContextTooLargeError
 from app.ai.prompts import SEARCH_SCOPE_PROMPT, SEARCH_SCOPE_ROLES
-from app.core.blocked_paths import checked_read_path
+from app.core.blocked_paths import checked_read_path, is_link
 from app.core.file_kinds import kind_of
 from app.core.file_state import identity
 from app.core.cache import LocalCache, cache_key
@@ -26,7 +26,7 @@ PREVIEWS = 3
 def folder_evidence(path, cancelled, include=None):
     """(evidence, signature): the bounded layout of one folder for the search-scope prompt, with
     the first bytes of a few small text files, and a signature that changes when the folder does."""
-    if path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction()):
+    if is_link(path):
         raise ValueError('Folder became a link')
 
     def entries(directory, limit):
