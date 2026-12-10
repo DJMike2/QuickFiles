@@ -37,6 +37,27 @@ double monotonic() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+bool halves(PyObject *integer, unsigned long long &low, unsigned long long &high) {
+    if (!PyLong_Check(integer))
+        return false;
+    int overflow = 0;
+    const long long value = PyLong_AsLongLongAndOverflow(integer, &overflow);
+    if (!overflow) {
+        low = static_cast<unsigned long long>(value);
+        high = value < 0 ? ~0ULL : 0;
+        return true;
+    }
+    if (overflow < 0)
+        return false;
+    low = PyLong_AsUnsignedLongLongMask(integer);
+    const py::object upper = py::reinterpret_steal<py::object>(PyNumber_Rshift(integer, py::int_(64).ptr()));
+    high = PyLong_AsUnsignedLongLong(upper.ptr());
+    if (!PyErr_Occurred())
+        return true;
+    PyErr_Clear();  // wider than 128 bits
+    return false;
+}
+
 PYBIND11_MODULE(checks, module) {
     module.doc() = "File-name, path, folder and plan checks of the QuickFiles backend.";
     py::register_exception_translator([](std::exception_ptr raised) {

@@ -19,6 +19,11 @@ py::module_ os() {
 Info info_from(py::handle status) {
     Info info;
     info.mode = status.attr("st_mode").cast<unsigned long long>();
+    info.device = status.attr("st_dev").cast<unsigned long long>();
+    halves(status.attr("st_ino").ptr(), info.inode, info.inode_high);
+    info.size = status.attr("st_size").cast<long long>();
+    info.modified = status.attr("st_mtime_ns").cast<long long>();
+    info.changed = status.attr("st_ctime_ns").cast<long long>();
     info.attributes = status.attr("st_file_attributes").cast<unsigned long>();
     info.junction = status.attr("st_reparse_tag").cast<unsigned long>() == JUNCTION;
     return info;
@@ -77,6 +82,14 @@ bool find(const Text &path, Info &info, bool follow) {
     }
 }
 
+Info info_of(const Text &path) {
+    try {
+        return info_from(os().attr("stat")(text(path)));
+    } catch (py::error_already_set &error) {
+        fail(error);
+    }
+}
+
 Text resolve(const Text &path) {
     py::object real;
     try {
@@ -96,4 +109,26 @@ Text resolve(const Text &path) {
             fail(error);
     }
     return fs(real);
+}
+
+std::vector<Text> list_names(const Text &path) {
+    try {
+        std::vector<Text> names;
+        for (const py::handle name : os().attr("listdir")(text(path)))
+            names.push_back(fs(name));
+        return names;
+    } catch (py::error_already_set &error) {
+        fail(error);
+    }
+}
+
+std::vector<std::pair<Text, Info>> list_entries(const Text &path) {
+    try {
+        std::vector<std::pair<Text, Info>> entries;
+        for (const py::handle entry : os().attr("scandir")(text(path)))
+            entries.emplace_back(fs(entry.attr("name")), info_from(entry.attr("stat")(py::arg("follow_symlinks") = false)));
+        return entries;
+    } catch (py::error_already_set &error) {
+        fail(error);
+    }
 }

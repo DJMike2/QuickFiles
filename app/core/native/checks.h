@@ -44,6 +44,9 @@ py::module_ blocked_paths();
 // Seconds on a clock that only moves forward.
 double monotonic();
 
+// A Python int of up to 128 bits as its low and high halves; false when it is no such number.
+bool halves(PyObject *integer, unsigned long long &low, unsigned long long &high);
+
 // ---- names (naming.cpp)
 
 bool is_valid_filename(py::handle name);
@@ -55,9 +58,11 @@ Text relative(py::handle value);
 
 // What os.stat tells about a file, as far as the checks use it.
 struct Info {
-    unsigned long long mode = 0;
-    unsigned long attributes = 0;  // Windows file attributes
-    bool junction = false;         // Windows: a junction
+    unsigned long long mode = 0, device = 0;
+    unsigned long long inode = 0, inode_high = 0;  // a Windows file identifier can take 128 bits
+    long long size = 0, modified = 0, changed = 0; // bytes; nanoseconds
+    unsigned long attributes = 0;                  // Windows file attributes
+    bool junction = false;                         // Windows: a junction
     bool directory() const { return (mode & 0170000) == 0040000; }
     bool symlink() const { return (mode & 0170000) == 0120000; }
 };
@@ -68,8 +73,13 @@ py::str text(const Text &value);
 // Whether the item is there, as pathlib's exists() and is_file() see it: false for a missing item
 // or an impossible name, a Failure for any other error. follow=false looks at a link itself.
 bool find(const Text &path, Info &info, bool follow = true);
+// os.stat(path)
+Info info_of(const Text &path);
 // Path(path).resolve()
 Text resolve(const Text &path);
+// os.listdir(path), and each entry with its own facts as os.scandir reports them.
+std::vector<Text> list_names(const Text &path);
+std::vector<std::pair<Text, Info>> list_entries(const Text &path);
 
 // ---- paths (paths.cpp)
 
