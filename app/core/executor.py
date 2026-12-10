@@ -11,7 +11,8 @@ from pathlib import Path
 
 from app.core.plan import OrganizationPlan
 from app.core import duplicates
-from app.core.blocked_paths import checked_path, resolve_safe
+from app.core.blocked_paths import resolve_safe
+from app.core.checks import checked_path
 from app.core.folder_policy import FolderAuthorization
 from app.core.validator import Validator
 from app.core.file_state import file_hash, identity
