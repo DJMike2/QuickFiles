@@ -19,6 +19,7 @@ dist/
 Thumbs.db
 app/core/native/bin/
 app/core/*.so
+app/core/*.pyd
 
 # Local settings, secrets and tool folders.
 .env
