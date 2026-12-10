@@ -12,9 +12,8 @@ from app.constants import (
     SHORTCUT_EXTENSIONS,
 )
 from app.core.blocked_paths import resolve_safe, validate_root_selection
-from app.core.checks import checked_path, relative_parts
+from app.core.checks import FolderAuthorization, checked_path, relative_parts
 from app.core.file_state import identity
-from app.core.folder_policy import FolderAuthorization
 
 
 @dataclass

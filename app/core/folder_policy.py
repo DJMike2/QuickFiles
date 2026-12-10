@@ -1,18 +1,15 @@
-"""Which folders the organizer may enter, and proof at apply time that they have not changed."""
+"""Which folders the organizer may enter. checks proves at apply time that they have not changed."""
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from copy import deepcopy
 import fnmatch
 import logging
 import os
 from pathlib import Path
-import stat
 import sys
-import time
 
 from app.ai.prompts import FOLDER_ROLE_PROMPT
 from app.core.blocked_paths import is_link, resolve_safe, validate_root_selection
-from app.core.checks import checked_read_path, is_valid_filename
+from app.core.checks import checked_read_path, directory_state, is_valid_filename
 from app.core.file_state import identity
 from app.core.inventory import ScanInventory
 from app.core.location import describe_location, standard_folders
@@ -22,134 +19,6 @@ from app.core.scanner import Scanner
 from app.logging_setup import log_stage
 
 log = logging.getLogger(__name__)
-
-
-def entry_state(info):
-    # Directory contents have their own snapshot; moves change directory timestamps.
-    return [info.st_mode, info.st_dev, info.st_ino] if stat.S_ISDIR(info.st_mode) else [info.st_mode, *identity(info)]
-
-
-def directory_state(path):
-    if is_link(path):
-        raise ValueError('Folder became a link')
-    info = path.stat()
-    if not stat.S_ISDIR(info.st_mode):
-        raise ValueError('Folder is no longer a directory')
-    with os.scandir(path) as entries:
-        contents = {entry.name: entry_state(entry.stat(follow_symlinks=False)) for entry in entries}
-    return {'identity': entry_state(info), 'entries': contents}
-
-
-def names_match(path, record):
-    """directory_state(path) == record as far as it shows without reading every entry: the folder is
-    the same directory and holds exactly the recorded names."""
-    if is_link(path):
-        raise ValueError('Folder became a link')
-    info = path.stat()
-    if not stat.S_ISDIR(info.st_mode) or entry_state(info) != record['identity']:
-        return False
-    names = os.listdir(path)
-    return len(names) == len(record['entries']) and record['entries'].keys() >= set(names)
-
-
-# While moves are applied, every entry of a folder is read again at least this often. In between,
-# a move confirms the folder's names: reading every entry around every move made applying slower
-# with each file the folder holds.
-COMPLETE_CHECK_SECONDS = 2.0
-
-
-class FolderAuthorization:
-    def __init__(self, root, records):
-        self.root = resolve_safe(Path(root))
-        self.records = deepcopy(records)
-        self._journal_current = False
-        self._chains = {}
-        self._moving = False
-        self._read_at = {}
-
-    def journal_state(self):
-        """What undo needs from the records: which folders exist and that each is still the same
-        directory. None while the journal already holds it (see journal_saved)."""
-        if self._journal_current:
-            return None
-        return {key: {'identity': record['identity']} for key, record in self.records.items()}
-
-    def journal_saved(self):
-        """The journal now holds journal_state(); it is saved again once a folder is created or removed."""
-        self._journal_current = True
-
-    def begin_moves(self):
-        """Apply has checked the whole plan against every folder and starts moving. Each file is
-        still checked by itself right before its move; see COMPLETE_CHECK_SECONDS for its folders."""
-        self._moving = True
-
-    def _unchanged(self, folder, key, record):
-        now = time.monotonic()
-        if self._moving and now - self._read_at.get(key, float('-inf')) < COMPLETE_CHECK_SECONDS:
-            unchanged = names_match(folder, record)
-        else:
-            unchanged = directory_state(folder) == record
-            self._read_at[key] = now
-        if not unchanged:
-            # Read completely from here on, so every later move reports the change as well.
-            self._moving = False
-        return unchanged
-
-    def key(self, path):
-        return os.path.normcase(path.relative_to(self.root).as_posix()).replace('\\', '/')
-
-    def _folders_above(self, path):
-        """[(folder, key)] from the item's folder up to the selected folder, remembered per folder."""
-        chain = self._chains.get(path.parent)
-        if chain is None:
-            if not path.is_relative_to(self.root):
-                raise ValueError('Path leaves the selected folder')
-            chain = self._chains[path.parent] = [(parent, self.key(parent)) for parent in path.parents
-                                                 if parent.is_relative_to(self.root)]
-        return chain
-
-    def check(self, path, *, fresh=True, checked=None):
-        for parent, key in self._folders_above(path):
-            if not parent.exists():
-                continue
-            if checked is not None and key in checked:
-                continue
-            record = self.records.get(key)
-            if record is None:
-                raise ValueError('Folder was not authorized; scan again')
-            if fresh:
-                valid = self._unchanged(parent, key, record)
-            else:
-                valid = entry_state(parent.stat()) == record['identity']
-            if not valid:
-                raise ValueError('Folder changed since preview; scan again')
-            if checked is not None:
-                checked.add(key)
-
-    def created(self, path):
-        record = directory_state(path)
-        if record['entries']:
-            raise ValueError('New folder changed while applying')
-        self.records[self.key(path)] = record
-        self.records[self.key(path.parent)]['entries'][path.name] = record['identity']
-        self._journal_current = False
-        self.check(path / '__check__')
-
-    def removed(self, source):
-        """An item left the selected folder (a duplicate sent to the Trash)."""
-        del self.records[self.key(source.parent)]['entries'][source.name]
-        inside = self.key(source) + '/'
-        self.records = {key: record for key, record in self.records.items()
-                        if key != self.key(source) and not key.startswith(inside)}
-        self._journal_current = False
-        self.check(source)
-
-    def moved(self, source, destination):
-        del self.records[self.key(source.parent)]['entries'][source.name]
-        self.records[self.key(destination.parent)]['entries'][destination.name] = entry_state(destination.stat())
-        checked = set()
-        self.check(source, checked=checked)
-        self.check(destination, checked=checked)
 
 
 def _extension(name):
