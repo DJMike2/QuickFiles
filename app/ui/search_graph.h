@@ -70,7 +70,7 @@ private:
 class SearchGraphWidget : public QWidget {
     Q_OBJECT
 public:
-    explicit SearchGraphWidget(QWidget *parent = nullptr, int maxResults = 10);
+    explicit SearchGraphWidget(QWidget *parent = nullptr);
     void setDark(bool dark);
     void showSearchResults(const QJsonObject &data);
     void showHistoryItem(int index);
@@ -95,7 +95,7 @@ private:
     void fitScene(bool keepResultsFrame = false);
     static QString typeColor(const QString &fileType);
 
-    int maxResults;
+    static constexpr int maxResults = 10;
     QVector<QJsonObject> history;
     int currentIndex = -1;
     bool showingHistory = false;

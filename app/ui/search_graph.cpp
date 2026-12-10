@@ -250,7 +250,7 @@ void GraphCanvas::mousePressEvent(QMouseEvent *event) {
     QGraphicsView::mousePressEvent(event);
 }
 
-SearchGraphWidget::SearchGraphWidget(QWidget *parent, int maxResults) : QWidget(parent), maxResults(qMax(1, maxResults)) {
+SearchGraphWidget::SearchGraphWidget(QWidget *parent) : QWidget(parent) {
     scene = new QGraphicsScene(this);
     canvas = new GraphCanvas(scene, this);
     auto *layout = new QVBoxLayout(this);
