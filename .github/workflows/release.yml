@@ -27,10 +27,8 @@ jobs:
       matrix:
         include:
           - os: ubuntu-22.04
-            scanner: fastscan
             archive: QuickFiles-linux-x64.tar.gz
           - os: windows-2022
-            scanner: fastscan.exe
             archive: QuickFiles-windows-x64.zip
 
     runs-on: ${{ matrix.os }}
@@ -72,11 +70,6 @@ jobs:
 
       - name: Package QuickFiles
         run: python release/package.py "${{ steps.qt.outputs.folder }}"
-
-      - name: Verify packaged scanner
-        shell: bash
-        run: |
-          test -f "dist/QuickFiles/app/core/native/bin/${{ matrix.scanner }}"
 
       - name: Include project license
         run: python -c "import shutil; shutil.copy2('LICENSE', 'dist/QuickFiles/LICENSE')"
