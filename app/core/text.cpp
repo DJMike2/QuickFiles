@@ -360,6 +360,10 @@ bool is_word(char32_t character) {
     return character == '_' || QChar::isLetterOrNumber(character);
 }
 
+bool is_digit(char32_t character) {
+    return QChar::category(character) == QChar::Number_DecimalDigit;
+}
+
 Text strip(const Text &text) {
     const Characters all = characters(text);
     size_t begin = 0, end = all.size();
@@ -368,6 +372,11 @@ Text strip(const Text &text) {
     while (end > begin && is_space(all[end - 1]))
         --end;
     return utf8(all.substr(begin, end - begin));
+}
+
+Text strip(const Text &text, std::string_view characters) {
+    const size_t begin = text.find_first_not_of(characters);
+    return begin == NONE ? "" : text.substr(begin, text.find_last_not_of(characters) + 1 - begin);
 }
 
 Text squeezed(const Text &text) {
@@ -384,6 +393,13 @@ Text squeezed(const Text &text) {
         result += character;
     }
     return utf8(result);
+}
+
+Text join(const std::vector<Text> &parts, std::string_view separator, size_t limit) {
+    Text joined;
+    for (size_t index = 0; index < std::min(limit, parts.size()); ++index)
+        joined.append(index ? separator : "").append(parts[index]);
+    return joined;
 }
 
 std::vector<Text> lines_of(const Text &text) {
@@ -419,6 +435,10 @@ Text grouped(Text number) {
     for (size_t at = std::min(number.find('.'), number.size()); at > 3; at -= 3)
         number.insert(at - 3, ",");
     return number;
+}
+
+const char *plural(long long count) {
+    return count == 1 ? "" : "s";
 }
 
 Text repr(const Text &text) {

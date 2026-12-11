@@ -1,4 +1,5 @@
-// A dict and a Counter as Python keeps them: in the order their keys were first given.
+// A dict and a Counter as Python keeps them, in the order their keys were first given, and a sort
+// by a key as Python does it.
 #pragma once
 
 #include "core.h"
@@ -6,6 +7,16 @@
 #include <algorithm>
 #include <list>
 #include <map>
+
+// sorted(items, key=key): each key is made once, and items with equal keys keep their order.
+template <typename Item, typename Key> void sort_by(std::vector<Item> &items, Key key) {
+    std::vector<std::pair<decltype(key(items.front())), Item>> keyed;
+    for (Item &item : items)
+        keyed.emplace_back(key(item), std::move(item));
+    std::stable_sort(keyed.begin(), keyed.end(), [](const auto &one, const auto &other) { return one.first < other.first; });
+    for (size_t index = 0; index < items.size(); ++index)
+        items[index] = std::move(keyed[index].second);
+}
 
 template <typename Key, typename Value> class Ordered {
 public:

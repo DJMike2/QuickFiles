@@ -92,6 +92,8 @@ private:
 Text clean(const Text &path);
 Text name_of(const Text &path);
 Text parent_of(const Text &path);
+// os.path.splitext(name) for a name: what is before its extension, and the extension with its dot.
+std::pair<Text, Text> split_extension(const Text &name);
 Text joined(const Text &folder, const Text &name);
 // Where the names of a path begin: after "/" on Linux, after "C:\" or "\\server\share\" on Windows.
 size_t names_begin(const Text &path);

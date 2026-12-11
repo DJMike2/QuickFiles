@@ -106,6 +106,7 @@ add_library(quickfiles_core STATIC
   app/core/file_reading.cpp
   app/core/folder_policy.cpp
   app/core/folders.cpp
+  app/core/grouping.cpp
   app/core/hash.cpp
   app/core/journal.cpp
   app/core/json.cpp

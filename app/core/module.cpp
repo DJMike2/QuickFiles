@@ -10,6 +10,7 @@
 #include "file_kinds.h"
 #include "file_reading.h"
 #include "folder_policy.h"
+#include "grouping.h"
 #include "location.h"
 #include "media_facts.h"
 #include "pdf.h"
@@ -335,6 +336,23 @@ template <typename Part> struct Asking {
     std::unique_ptr<Model> model;
     Part part;
 };
+
+// A file row with what the model said of it; a row without a description has no 'what'.
+DescribedFile described_of(const py::dict &row) {
+    const auto field = [&](const char *name) { return row.contains(name) ? said(row[name]) : ""; };
+    DescribedFile file;
+    file.id = row["id"].cast<int>();
+    file.name = fs(row["name"]);
+    file.rel_path = fs(row["rel_path"]);
+    file.basis = fs(row["basis"]);
+    file.facts = field("facts");
+    file.what = field("what");
+    file.category = field("category");
+    if (row.contains("things"))
+        for (const py::handle thing : row["things"])
+            file.things.push_back(said(thing));
+    return file;
+}
 
 // A path given or left out: "" for None and for nothing.
 Text optional_path(py::handle path) {
@@ -703,6 +721,36 @@ PYBIND11_MODULE(api, module) {
             return object_of(inventory);
         }, py::arg("root"), py::kw_only(), py::arg("exclude_patterns") = py::none(), py::arg("progress_cb") = py::none(),
              "The files of the selected folder and of every collection below it.");
+
+    module.def("label_key", [](const py::str &label) { return text(label_key(said(label))); }, py::arg("text"),
+               "Spelling-insensitive key: case, spacing and punctuation never distinguish two labels.");
+    py::class_<Asking<Grouping>>(module, "Grouping", "Folders from per-file facts, decided by short, focused model judgments.")
+        .def(py::init([](const py::object &runtime, py::handle root, const py::object &existing, bool allow_new, const py::object &progress_cb,
+                         const py::object &cancelled) {
+            std::vector<ExistingFolder> folders;
+            for (const py::handle folder : existing)
+                folders.push_back({fs(folder["path"]), texts_of(folder["names"]), said(folder["about"])});
+            return std::make_unique<Asking<Grouping>>(python_model(runtime, progress_cb, cancelled), fs(root), std::move(folders), allow_new,
+                                                      status_of(progress_cb));
+        }), py::arg("runtime"), py::arg("root"), py::arg("existing"), py::kw_only(), py::arg("allow_new") = true,
+             py::arg("progress_cb") = py::none(), py::arg("cancelled") = py::none(),
+             "existing: [{'path', 'names', 'about'}] for the collections that already hold files.")
+        .def_property_readonly("failures", [](const Asking<Grouping> &self) { return self.part.failures(); },
+                               "Model calls without a usable answer.")
+        .def("place", [](Asking<Grouping> &self, const py::object &rows) {
+            std::vector<DescribedFile> files;
+            for (const py::handle row : rows)
+                files.push_back(described_of(py::reinterpret_borrow<py::dict>(row)));
+            const Ordered<int, Placement> *placed;
+            {
+                const py::gil_scoped_release release;
+                placed = &self.part.place(files);
+            }
+            py::dict folders;
+            for (const auto &[id, placement] : *placed)
+                folders[py::int_(id)] = py::make_tuple(text(placement.folder), text(placement.reason));
+            return folders;
+        }, py::arg("rows"), "{file id: (folder path, reason)} for the files that have a supported folder.");
 
     py::class_<Preparation>(module, "Preparation", "The files of an inventory that may be organized, each with what was read from it.")
         .def(py::init([](const py::object &progress_cb, const py::object &cancelled, py::handle cache_path, bool shortcuts_movable,

@@ -16,10 +16,6 @@ const char *const LOG = "app.core.folder_policy";
 // The entries a folder is shown by, and those of the one folder a wrapper holds.
 constexpr size_t SHOWN = 24, SHOWN_INSIDE = 16;
 
-const char *plural(long long count) {
-    return count == 1 ? "" : "s";
-}
-
 // ".pdf" for a name with a short extension.
 Text extension_of(const Text &name) {
     const size_t dot = name.rfind('.');
@@ -219,9 +215,7 @@ FolderEvidence folder_evidence(const Text &path, const Cancelled &cancelled, con
             }
         }
     }
-    Text evidence;
-    for (const Text &line : lines)
-        evidence += (evidence.empty() ? "" : "\n") + line;
+    const Text evidence = join(lines, "\n");
     Json folder = Json::array({"folder"});
     const Json identified = identity(info_of(path));
     folder.items.insert(folder.items.end(), identified.items.begin(), identified.items.end());

@@ -158,6 +158,14 @@ Text parent_of(const Text &path) {
     return path.substr(0, cut);
 }
 
+std::pair<Text, Text> split_extension(const Text &name) {
+    // A name that only begins with dots has no extension: ".bashrc".
+    const size_t dot = name.rfind('.');
+    if (dot == NONE || name.find_first_not_of('.') > dot)
+        return {name, ""};
+    return {name.substr(0, dot), name.substr(dot)};
+}
+
 Text joined(const Text &folder, const Text &name) {
     return !folder.empty() && folder.back() == SEPARATOR ? folder + name : folder + SEPARATOR + name;
 }
