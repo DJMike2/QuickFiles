@@ -69,6 +69,7 @@ struct Info {
     unsigned long attributes = 0;                  // Windows file attributes
     bool junction = false;                         // Windows: a junction
     bool directory() const { return (mode & 0170000) == 0040000; }
+    bool regular() const { return (mode & 0170000) == 0100000; }
     bool symlink() const { return (mode & 0170000) == 0120000; }
 };
 
@@ -170,4 +171,19 @@ private:
     std::unordered_map<Text, std::vector<std::pair<Text, Text>>> chains;
     std::unordered_map<Text, double> read_at;
     bool journal_current = false, moving = false;
+};
+
+// ---- plans (validator.cpp)
+
+struct ValidationReport {
+    py::list valid_actions, rejected_actions, warnings;
+};
+
+class Validator {
+public:
+    Validator(py::object root, bool shortcuts_movable, bool executables_movable);
+    ValidationReport validate_plan(py::object plan, py::object folder_state, bool fresh) const;
+
+    py::object root;  // the selected folder, resolved
+    bool shortcuts_movable, executables_movable;
 };
