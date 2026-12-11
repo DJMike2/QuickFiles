@@ -1,4 +1,4 @@
-// Shared by the files of app.core.checks, the backend's per-file checks.
+// Shared by the files of app.core.api, the backend's per-file checks.
 #pragma once
 
 #include <pybind11/pybind11.h>

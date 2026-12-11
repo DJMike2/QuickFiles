@@ -125,7 +125,7 @@ bool names_match(const Text &path, const FolderRecord &record) {
 
 // How long a folder's names stand in for reading every entry again while moves are applied.
 double complete_check_seconds() {
-    return py::module_::import("app.core.checks").attr("COMPLETE_CHECK_SECONDS").cast<double>();
+    return py::module_::import("app.core.api").attr("COMPLETE_CHECK_SECONDS").cast<double>();
 }
 
 }  // namespace

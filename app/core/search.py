@@ -19,7 +19,7 @@ from app.core.file_reading import read_content
 from app.ai.llm_server import LLMServerError
 from app.constants import SEARCH_KINDS
 from app.core.blocked_paths import resolve_safe, validate_root_selection
-from app.core.checks import checked_read_path, walk_read_check
+from app.core.api import checked_read_path, walk_read_check
 from app.core.inventory import FileEntry
 from app.core.search_scope import SearchScope
 

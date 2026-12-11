@@ -1,6 +1,5 @@
-// app.core.checks: the checks the backend runs for every file and folder of a plan, in C++ so a
-// large folder is checked quickly. Python imports it like any other module of app/core;
-// tools/build_ui.py builds it.
+// app.core.api: the C++ of app/core as the Python code sees it. Python imports it like any other
+// module of app/core; tools/build_ui.py builds it.
 #include "checks.h"
 
 #include <chrono>
@@ -61,7 +60,7 @@ bool halves(PyObject *integer, unsigned long long &low, unsigned long long &high
     return false;
 }
 
-PYBIND11_MODULE(checks, module) {
+PYBIND11_MODULE(api, module) {
     module.doc() = "File-name, path, folder and plan checks of the QuickFiles backend.";
     py::register_exception_translator([](std::exception_ptr raised) {
         try {

@@ -9,7 +9,7 @@ import sys
 
 from app.ai.prompts import FOLDER_ROLE_PROMPT
 from app.core.blocked_paths import is_link, resolve_safe, validate_root_selection
-from app.core.checks import checked_read_path, directory_state, is_valid_filename
+from app.core.api import checked_read_path, directory_state, is_valid_filename
 from app.core.file_state import identity
 from app.core.inventory import ScanInventory
 from app.core.location import describe_location, standard_folders

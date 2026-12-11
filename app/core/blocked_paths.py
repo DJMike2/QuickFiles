@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 from app.config import app_data_path
-from app.core.checks import is_blocked
+from app.core.api import is_blocked
 
 UNIX_BLOCKED_ROOTS = (
     "/bin", "/sbin", "/usr", "/lib", "/lib64", "/lib32", "/etc", "/var",

@@ -1,5 +1,5 @@
 # The QuickFiles window: Qt Widgets in C++, with the Python backend embedded through pybind11.
-# The backend's own C++ module, app.core.checks, is built with it.
+# The backend's own C++ module, app.core.api, is built with it.
 # Build with `python tools/build_ui.py`.
 cmake_minimum_required(VERSION 3.21)
 project(QuickFiles LANGUAGES CXX)
@@ -46,8 +46,8 @@ target_link_libraries(quickfiles PRIVATE quickfiles_ui)
 # A packaged program finds Qt and Python in the folders shipped beside it (release/package.py).
 set_target_properties(quickfiles PROPERTIES WIN32_EXECUTABLE TRUE BUILD_RPATH "\$ORIGIN/lib;\$ORIGIN/python/lib")
 
-# The backend's per-file checks: a Python module, built into app/core where the backend imports it.
-pybind11_add_module(checks MODULE
+# The backend's C++: a Python module, built into app/core where the backend imports it.
+pybind11_add_module(api MODULE
   app/core/module.cpp
   app/core/naming.cpp
   app/core/paths.cpp
@@ -55,15 +55,15 @@ pybind11_add_module(checks MODULE
   app/core/validator.cpp
 )
 # It uses no Qt, so it needs no meta-object code.
-set_target_properties(checks PROPERTIES AUTOMOC OFF LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/app/core)
+set_target_properties(api PROPERTIES AUTOMOC OFF LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/app/core)
 foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
-  set_target_properties(checks PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${config} ${CMAKE_SOURCE_DIR}/app/core)
+  set_target_properties(api PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${config} ${CMAKE_SOURCE_DIR}/app/core)
 endforeach()
 # The file system as the checks see it: system calls, and on Windows what Python's os module reports.
 if(WIN32)
-  target_sources(checks PRIVATE app/core/files_windows.cpp)
+  target_sources(api PRIVATE app/core/files_windows.cpp)
 else()
-  target_sources(checks PRIVATE app/core/files_posix.cpp)
+  target_sources(api PRIVATE app/core/files_posix.cpp)
 endif()
 
 # Local verification is kept out of the public tree; it builds only where it exists.

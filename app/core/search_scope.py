@@ -10,7 +10,7 @@ import threading
 from app.ai.llm_server import ContextTooLargeError
 from app.ai.prompts import SEARCH_SCOPE_PROMPT, SEARCH_SCOPE_ROLES
 from app.core.blocked_paths import is_link
-from app.core.checks import checked_read_path
+from app.core.api import checked_read_path
 from app.core.file_kinds import kind_of
 from app.core.file_state import identity
 from app.core.cache import LocalCache, cache_key
