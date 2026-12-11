@@ -48,11 +48,11 @@ set_target_properties(quickfiles PROPERTIES WIN32_EXECUTABLE TRUE BUILD_RPATH "\
 
 # The backend's per-file checks: a Python module, built into app/core where the backend imports it.
 pybind11_add_module(checks MODULE
-  app/core/native/module.cpp
-  app/core/native/naming.cpp
-  app/core/native/paths.cpp
-  app/core/native/folders.cpp
-  app/core/native/validator.cpp
+  app/core/module.cpp
+  app/core/naming.cpp
+  app/core/paths.cpp
+  app/core/folders.cpp
+  app/core/validator.cpp
 )
 # It uses no Qt, so it needs no meta-object code.
 set_target_properties(checks PROPERTIES AUTOMOC OFF LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/app/core)
@@ -61,9 +61,9 @@ foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
 endforeach()
 # The file system as the checks see it: system calls, and on Windows what Python's os module reports.
 if(WIN32)
-  target_sources(checks PRIVATE app/core/native/files_windows.cpp)
+  target_sources(checks PRIVATE app/core/files_windows.cpp)
 else()
-  target_sources(checks PRIVATE app/core/native/files_posix.cpp)
+  target_sources(checks PRIVATE app/core/files_posix.cpp)
 endif()
 
 # Local verification is kept out of the public tree; it builds only where it exists.
