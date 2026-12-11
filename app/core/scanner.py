@@ -20,7 +20,7 @@ from app.core.blocked_paths import blocked_roots, resolve_safe, validate_root_se
 from app.core.inventory import FileEntry, ScanInventory
 from app.core.checks import relative_parts
 
-NATIVE_DIR = Path(__file__).resolve().parent / "native"
+SCANNER_DIR = Path(__file__).resolve().parent / "win32"
 log = logging.getLogger(__name__)
 
 
@@ -29,8 +29,8 @@ def _entry_order(entry):
 
 
 def scanner_binary() -> Path:
-    """Resolve independently of cwd; packaged apps must include core/native/bin."""
-    return NATIVE_DIR / "bin" / ("fastscan.exe" if sys.platform == "win32" else "fastscan")
+    """Resolve independently of cwd; packaged apps must include core/win32/bin."""
+    return SCANNER_DIR / "bin" / ("fastscan.exe" if sys.platform == "win32" else "fastscan")
 
 
 def _native_glob(pattern: str) -> str:

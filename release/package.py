@@ -28,7 +28,7 @@ def copy_backend():
     shutil.copytree(ROOT / "app" / "ui" / "themes", DIST / "app" / "ui" / "themes")
     checks = ROOT / "app" / "core" / ("checks" + sysconfig.get_config_var("EXT_SUFFIX"))
     shutil.copy2(checks, DIST / checks.relative_to(ROOT))
-    scanner = ROOT / "app" / "core" / "native" / "bin" / ("fastscan.exe" if WINDOWS else "fastscan")
+    scanner = ROOT / "app" / "core" / "win32" / "bin" / ("fastscan.exe" if WINDOWS else "fastscan")
     (DIST / scanner.relative_to(ROOT)).parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(scanner, DIST / scanner.relative_to(ROOT))
     (DIST / "models").mkdir()

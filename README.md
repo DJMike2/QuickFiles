@@ -123,8 +123,8 @@ python tools/build_scanner.py
 
 | Platform | Output |
 | --- | --- |
-| Windows | `app/core/native/bin/fastscan.exe` |
-| Linux | `app/core/native/bin/fastscan` — native ELF; no Wine required |
+| Windows | `app/core/win32/bin/fastscan.exe` |
+| Linux | `app/core/win32/bin/fastscan` — native ELF; no Wine required |
 
 Include the matching binary when distributing the app. Preserve Linux executable permissions.
 
