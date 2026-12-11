@@ -81,6 +81,8 @@ size_t names_begin(const Text &path);
 Text item_path(const Text &root, const Text &relative);
 // Whether path is root or below it, for paths written the same way.
 bool within(const Text &path, const Text &root);
+// Path(path).relative_to(root).as_posix()
+Text relative_to(const Text &path, const Text &root);
 // os.path.normcase(relative).replace("\\", "/"): the key of an item below the selected folder.
 Text item_key(const Text &relative);
 // The form in which resolved paths are compared: as written on Linux, without case on Windows.

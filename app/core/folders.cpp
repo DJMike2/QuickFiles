@@ -7,6 +7,9 @@
 
 namespace {
 
+// While moves are applied, a folder's names stand in for reading every entry again for this long.
+constexpr double COMPLETE_CHECK_SECONDS = 2.0;
+
 void push(State &state, unsigned long long low, unsigned long long high = 0) {
     state.push_back(low);
     state.push_back(high);
@@ -36,6 +39,44 @@ Json inode(const Info &info) {
         digits.insert(digits.begin(), static_cast<char>('0' + remainder));
     }
     return Json::integer(digits);
+}
+
+// A whole number of up to 128 bits from its digits, as two halves; false when it is no such number.
+bool halves(const Text &digits, unsigned long long &low, unsigned long long &high) {
+    const bool negative = !digits.empty() && digits[0] == '-';
+    low = high = 0;
+    for (size_t index = negative; index < digits.size(); ++index) {
+        // Times ten plus the digit, over the 32-bit quarters of the low half.
+        const unsigned long long first = (low & 0xFFFFFFFF) * 10 + static_cast<unsigned>(digits[index] - '0');
+        const unsigned long long second = (low >> 32) * 10 + (first >> 32);
+        const unsigned long long carry = second >> 32;
+        if (high > (~0ULL - carry) / 10)
+            return false;
+        high = high * 10 + carry;
+        low = second << 32 | (first & 0xFFFFFFFF);
+    }
+    if (!negative)
+        return true;
+    // Only what a signed 64-bit number holds is ever negative: a size or a time.
+    if (high || low > 1ULL << 63)
+        return false;
+    low = 0 - low;
+    high = low ? ~0ULL : 0;
+    return true;
+}
+
+// A recorded state: a list of integers, or nothing a fresh state can equal.
+std::optional<State> state_of(const Json *value) {
+    if (!value || value->type != Json::Array)
+        return std::nullopt;
+    State state;
+    for (const Json &item : value->items) {
+        unsigned long long low, high;
+        if (item.type != Json::Int || !halves(item.text, low, high))
+            return std::nullopt;
+        push(state, low, high);
+    }
+    return state;
 }
 
 // directory_state(path) == record
@@ -109,8 +150,26 @@ FolderRecord record_of(const Listing &listing) {
     return record;
 }
 
-FolderAuthorization::FolderAuthorization(Text resolved_root, const FolderRecords &records, double complete_check_seconds)
-    : root(std::move(resolved_root)), complete_check_seconds(complete_check_seconds) {
+FolderRecords folder_records(const Json &authorization) {
+    FolderRecords records;
+    for (const auto &[record_key, fields] : authorization.members) {
+        FolderRecord record;
+        const Json *identity = fields.get("identity"), *entries = fields.get("entries");
+        if (identity) {
+            record.identity = *identity;
+            record.state = state_of(identity);
+        }
+        const bool listed = entries && entries->type == Json::Object;
+        if (listed)
+            for (const auto &[name, state] : entries->members)
+                record.entries[name] = state_of(&state);
+        record.complete = listed && identity && fields.members.size() == 2;
+        records.emplace_back(record_key, std::move(record));
+    }
+    return records;
+}
+
+FolderAuthorization::FolderAuthorization(Text resolved_root, const FolderRecords &records) : root(std::move(resolved_root)) {
     for (const auto &[record_key, record] : records)
         put(record_key, record);
 }
@@ -127,11 +186,7 @@ Json FolderAuthorization::journal_state() const {
 
 // The paths checked are built from the selected folder's own path, so they begin with its text.
 Text FolderAuthorization::key(const Text &path) const {
-    if (path == root)
-        return ".";
-    if (!within(path, root))
-        throw Failure::value(repr(path) + " is not in the subpath of " + repr(root));
-    return item_key(path.substr(root.back() == SEPARATOR ? root.size() : root.size() + 1));
+    return item_key(relative_to(path, root));
 }
 
 void FolderAuthorization::check(const Text &path, bool fresh, std::unordered_set<Text> *checked) {
@@ -227,14 +282,14 @@ const std::vector<std::pair<Text, Text>> &FolderAuthorization::folders_above(con
 }
 
 // While moves are applied, every entry of a folder is read again at least every
-// complete_check_seconds. In between, a move confirms the folder's names: reading every entry
+// COMPLETE_CHECK_SECONDS. In between, a move confirms the folder's names: reading every entry
 // around every move made applying slower with each file the folder holds.
 bool FolderAuthorization::unchanged(const Text &folder, const Text &folder_key, const FolderRecord &record) {
     const double now = monotonic();
     const auto read = read_at.find(folder_key);
     const double last = read == read_at.end() ? -std::numeric_limits<double>::infinity() : read->second;
     bool same;
-    if (moving && now - last < complete_check_seconds) {
+    if (moving && now - last < COMPLETE_CHECK_SECONDS) {
         same = names_match(folder, record);
     } else {
         same = same_listing(read_directory(folder), record);

@@ -13,6 +13,11 @@ Text Failure::text() const {
     return kind == Key ? repr(message) : message;
 }
 
+Text describe(const std::exception &error) {
+    const Failure *failure = dynamic_cast<const Failure *>(&error);
+    return failure ? failure->text() : error.what();
+}
+
 namespace {
 std::function<void(Level, const char *, const Text &)> log_writer;
 }

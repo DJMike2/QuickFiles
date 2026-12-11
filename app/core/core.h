@@ -42,6 +42,9 @@ struct Failure : std::exception {
     const char *what() const noexcept override { return message.c_str(); }
 };
 
+// str(exception): what went wrong, as a person reads it.
+Text describe(const std::exception &error);
+
 // The user stopped the operation. Not a Failure, so no error handling swallows it.
 struct Interrupted : std::exception {
     Text message;

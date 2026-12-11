@@ -6,8 +6,9 @@
 #include "constants.h"
 #include "database.h"
 #include "duplicates.h"
-#include "hash.h"
+#include "executor.h"
 #include "location.h"
+#include "undo.h"
 
 #include <cstring>
 #include <unordered_map>
@@ -110,6 +111,29 @@ Cancelled cancelled_of(const py::object &callable) {
     };
 }
 
+// How far the operation is, told to the Python callable given.
+Progress progress_of(const py::object &callable) {
+    if (callable.is_none())
+        return nullptr;
+    return [callable](size_t current, size_t total, const Text &name) {
+        const py::gil_scoped_acquire python;
+        callable(current, total, text(name));
+    };
+}
+
+py::list texts(const std::vector<Text> &values) {
+    py::list items;
+    for (const Text &value : values)
+        items.append(text(value));
+    return items;
+}
+
+// A result with named fields.
+template <typename... Fields>
+py::object named(Fields &&...fields) {
+    return py::module_::import("types").attr("SimpleNamespace")(std::forward<Fields>(fields)...);
+}
+
 // ---- plans
 
 // A recorded state: a list of integers, or nothing a fresh state can equal.
@@ -187,15 +211,32 @@ OrganizationPlan plan_of(py::handle plan) {
 }
 
 py::object object_of(const ValidationReport &report) {
-    py::list valid, rejected, warnings;
+    py::list valid, rejected;
     for (const PlanAction &action : report.valid_actions)
         valid.append(object_of(action));
     for (const auto &[action, reason] : report.rejected_actions)
         rejected.append(py::make_tuple(object_of(action), text(reason)));
-    for (const Text &warning : report.warnings)
-        warnings.append(text(warning));
-    return py::module_::import("types").attr("SimpleNamespace")(
-        py::arg("valid_actions") = valid, py::arg("rejected_actions") = rejected, py::arg("warnings") = warnings);
+    return named(py::arg("valid_actions") = valid, py::arg("rejected_actions") = rejected,
+                 py::arg("warnings") = texts(report.warnings));
+}
+
+// ---- the journal, apply and undo
+
+py::object object_of(const std::optional<JournalBatch> &found) {
+    if (!found)
+        return py::none();
+    py::list ops;
+    for (const JournalOp &op : found->ops)
+        ops.append(named(
+            py::arg("id") = op.id, py::arg("batch_id") = op.batch_id, py::arg("op_order") = op.op_order,
+            py::arg("op_type") = text(op.op_type), py::arg("src_abs") = text(op.src_abs), py::arg("dst_abs") = text(op.dst_abs),
+            py::arg("src_existed") = op.src_existed, py::arg("dst_existed_pre") = op.dst_existed_pre,
+            py::arg("succeeded") = op.succeeded, py::arg("error_msg") = text(op.error_msg), py::arg("undone") = op.undone,
+            py::arg("sha256") = text(op.sha256)));
+    return named(py::arg("id") = found->id, py::arg("batch_uuid") = text(found->batch_uuid), py::arg("root") = text(found->root),
+                 py::arg("applied_at") = found->applied_at, py::arg("action_count") = found->action_count,
+                 py::arg("undone") = found->undone, py::arg("ops") = ops,
+                 py::arg("authorization") = object_of(found->authorization));
 }
 
 }  // namespace
@@ -371,57 +412,12 @@ PYBIND11_MODULE(api, module) {
         state["entries"] = entries;
         return state;
     }, py::arg("path"), "The folder's identity and the state of every entry directly inside it.");
-    // How long a folder's names stand in for reading every entry again while moves are applied.
-    module.attr("COMPLETE_CHECK_SECONDS") = 2.0;
-    py::class_<FolderAuthorization>(module, "FolderAuthorization")
-        .def(py::init([module](py::handle root, py::handle records) {
-            return std::make_unique<FolderAuthorization>(resolve_safe(fs(root)), records_of(records),
-                                                         module.attr("COMPLETE_CHECK_SECONDS").cast<double>());
-        }), py::arg("root"), py::arg("records"))
-        .def("journal_state", [](const FolderAuthorization &self) { return object_of(self.journal_state()); },
-             "What undo needs from the records; None while the journal already holds it.")
-        .def("journal_saved", &FolderAuthorization::journal_saved,
-             "The journal now holds journal_state(); it is saved again once a folder is created or removed.")
-        .def("begin_moves", &FolderAuthorization::begin_moves,
-             "Apply has checked the whole plan against every folder and starts moving.")
-        .def("check", [](FolderAuthorization &self, py::handle item, bool fresh, py::object checked) {
-            if (checked.is_none())
-                return self.check(fs(item), fresh);
-            // The caller's set of confirmed folders, kept up to date even when a check fails.
-            std::unordered_set<Text> confirmed;
-            for (const py::handle key : checked)
-                confirmed.insert(fs(key));
-            const auto give_back = [&] {
-                for (const Text &key : confirmed)
-                    checked.attr("add")(text(key));
-            };
-            try {
-                self.check(fs(item), fresh, &confirmed);
-            } catch (...) {
-                give_back();
-                throw;
-            }
-            give_back();
-        }, py::arg("path"), py::kw_only(), py::arg("fresh") = true, py::arg("checked") = py::none())
-        .def("created", [](FolderAuthorization &self, py::handle folder) { self.created(fs(folder)); }, py::arg("path"))
-        .def("removed", [](FolderAuthorization &self, py::handle source) { self.removed(fs(source)); }, py::arg("source"))
-        .def("moved", [](FolderAuthorization &self, py::handle source, py::handle destination) {
-            self.moved(fs(source), fs(destination));
-        }, py::arg("source"), py::arg("destination"));
-
     module.def("identity", [](py::handle info) {
         py::list values;
         for (const char *field : {"st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns"})
             values.append(info.attr(field));
         return values;
     }, py::arg("info"), "What a plan remembers of a source, from its os.stat result.");
-    module.def("file_hash", [](py::handle path, py::object cancelled) {
-        const Text file = fs(path);
-        const Cancelled stopped = cancelled_of(cancelled);
-        const py::gil_scoped_release release;
-        return file_hash(file, stopped);
-    }, py::arg("path"), py::arg("cancelled") = py::none(), "SHA-256 of a file's bytes.");
-
     module.def("content_hash", [](py::handle path, py::object cancelled) {
         const Text item = fs(path);
         const Cancelled stopped = cancelled_of(cancelled);
@@ -460,17 +456,6 @@ PYBIND11_MODULE(api, module) {
                "{duplicate path: the path kept in its place} among the given files and folders. Of equal\n"
                "items the one with the shortest name is kept (\"report.pdf\" over \"report (1).pdf\").\n"
                "hashed: content_hash, or a caller's version of it that remembers unchanged files.");
-    module.def("move_to_trash", [](py::handle path) {
-        const Text item = fs(path);
-        // Moving a large folder can take a while; other threads keep running meanwhile.
-        const py::gil_scoped_release release;
-        move_to_trash(item);
-    }, py::arg("path"), "Send a file or folder to the system Trash / Recycle Bin.");
-    module.def("restore_copy", [](py::handle kept, py::handle original) {
-        const Text source = fs(kept), destination = fs(original);
-        const py::gil_scoped_release release;
-        restore_copy(source, destination);
-    }, py::arg("kept"), py::arg("original"), "Copy a trashed duplicate back from the item kept in its place.");
 
     py::class_<LocalCache>(module, "LocalCache")
         .def(py::init([](py::handle path) { return LocalCache(PyObject_IsTrue(path.ptr()) == 1 ? fs(path) : ""); }),
@@ -501,9 +486,71 @@ PYBIND11_MODULE(api, module) {
         .def(py::init([](py::handle root, bool shortcuts_movable, bool executables_movable) {
             return Validator(fs(root), shortcuts_movable, executables_movable);
         }), py::arg("root"), py::kw_only(), py::arg("shortcuts_movable") = false, py::arg("executables_movable") = false)
-        .def("validate_plan", [](const Validator &self, py::handle plan, py::object folder_state, bool fresh) {
-            FolderAuthorization *folders = folder_state.is_none() ? nullptr : &folder_state.cast<FolderAuthorization &>();
-            return object_of(self.validate_plan(plan_of(plan), folders, fresh));
-        }, py::arg("plan"), py::arg("folder_state") = py::none(), py::kw_only(), py::arg("fresh") = true,
-             "fresh=False trusts the folder snapshots and only confirms each folder is the same directory.");
+        .def("validate_plan", [](const Validator &self, py::handle plan) { return object_of(self.validate_plan(plan_of(plan))); },
+             py::arg("plan"));
+
+    py::class_<Journal>(module, "Journal", "The operation journal: every change apply makes, written before it is made.")
+        .def(py::init([](py::handle path) {
+            const Text file = fs(path);
+            const py::gil_scoped_release release;
+            return std::make_unique<Journal>(file);
+        }), py::arg("path"))
+        .def("close", [](Journal &self) {
+            const py::gil_scoped_release release;
+            self.close();
+        }, "Nothing stays open between operations; the next call opens the file again.")
+        .def("get_latest_batch", [](Journal &self) {
+            std::optional<JournalBatch> batch;
+            {
+                const py::gil_scoped_release release;
+                batch = self.get_latest_batch();
+            }
+            return object_of(batch);
+        }, "The newest batch that is not undone, or None.")
+        .def("get_batch_by_id", [](Journal &self, long long batch_id) {
+            std::optional<JournalBatch> batch;
+            {
+                const py::gil_scoped_release release;
+                batch = self.get_batch_by_id(batch_id);
+            }
+            return object_of(batch);
+        }, py::arg("batch_id"));
+
+    module.def("safe_move", [](py::handle source, py::handle destination) {
+        const Text from = fs(source), to = fs(destination);
+        const py::gil_scoped_release release;
+        safe_move(from, to);
+    }, py::arg("source"), py::arg("destination"), "Move without replacing an existing file, including across volumes.");
+    py::class_<Executor>(module, "Executor", "Apply the approved map with source snapshots, checksums and the undo journal.")
+        .def(py::init([](py::handle root, Journal &journal, const py::object &progress_cb, const py::object &cancelled,
+                         bool shortcuts_movable, bool executables_movable) {
+            return std::make_unique<Executor>(fs(root), journal, progress_of(progress_cb), cancelled_of(cancelled),
+                                              shortcuts_movable, executables_movable);
+        }), py::arg("root"), py::arg("journal"), py::arg("progress_cb") = py::none(), py::arg("cancelled") = py::none(),
+             py::arg("shortcuts_movable") = false, py::arg("executables_movable") = false, py::keep_alive<1, 3>())
+        .def("apply", [](Executor &self, py::handle plan) {
+            const OrganizationPlan approved = plan_of(plan);
+            ExecutionResult result;
+            {
+                const py::gil_scoped_release release;
+                result = self.apply(approved);
+            }
+            const py::object batch_id = result.batch_id ? py::object(py::int_(*result.batch_id)) : py::object(py::none());
+            return named(py::arg("succeeded") = result.succeeded, py::arg("failed") = result.failed,
+                         py::arg("skipped") = result.skipped, py::arg("errors") = texts(result.errors),
+                         py::arg("batch_id") = batch_id);
+        }, py::arg("plan"));
+    py::class_<UndoEngine>(module, "UndoEngine", "Reverse successful journal entries, retaining conflicts for a later retry.")
+        .def(py::init([](py::handle root, Journal &journal, const py::object &progress_cb) {
+            return std::make_unique<UndoEngine>(fs(root), journal, progress_of(progress_cb));
+        }), py::arg("root"), py::arg("journal"), py::arg("progress_cb") = py::none(), py::keep_alive<1, 3>())
+        .def("undo_batch", [](UndoEngine &self, long long batch_id) {
+            UndoResult result;
+            {
+                const py::gil_scoped_release release;
+                result = self.undo_batch(batch_id);
+            }
+            return named(py::arg("reversed_ok") = result.reversed_ok, py::arg("skipped") = result.skipped,
+                         py::arg("errors") = texts(result.errors));
+        }, py::arg("batch_id"));
 }

@@ -174,6 +174,16 @@ bool within(const Text &path, const Text &root) {
     return path.size() == root.size() || root.back() == SEPARATOR || path[root.size()] == SEPARATOR;
 }
 
+Text relative_to(const Text &path, const Text &root) {
+    if (!within(path, root))
+        throw Failure::value(repr(path) + " is not in the subpath of " + repr(root));
+    if (path.size() == root.size())
+        return ".";
+    Text below = path.substr(root.back() == SEPARATOR ? root.size() : root.size() + 1);
+    std::replace(below.begin(), below.end(), SEPARATOR, '/');
+    return below;
+}
+
 Text item_key(const Text &relative) {
     Text key = normcase(relative);
     std::replace(key.begin(), key.end(), '\\', '/');
@@ -216,6 +226,10 @@ Text checked_path(const Text &root, const Text &relative) {
     const Text path = item_path(root, relative);
     check_item(root, path);
     return path;
+}
+
+Text checked_item(const Text &root, const Text &path) {
+    return checked_path(root, relative(relative_to(path, root)));
 }
 
 Text checked_read_path(const Text &root, const Text &given) {

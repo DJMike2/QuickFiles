@@ -88,7 +88,7 @@ arrivals into existing folders only, each confirmed file by file.
 | Model answers | Small JSON objects with fixed fields; a folder name is one valid path component. Any answer outside its form leaves that file in place. |
 
 [Folder checks](../app/core/folder_policy.py) · [Path and plan checks](../app/core/checks.h) · [Evidence](../app/core/preparation.py) ·
-[Duplicates](../app/core/duplicates.py) · [Planning](../app/core/planner.py) · [Grouping](../app/core/grouping.py) · [Apply](../app/core/executor.py) ·
-[Undo](../app/core/undo.py)
+[Duplicates](../app/core/duplicates.cpp) · [Planning](../app/core/planner.py) · [Grouping](../app/core/grouping.py) · [Apply](../app/core/executor.cpp) ·
+[Undo](../app/core/undo.cpp)
 
 </details>

@@ -73,13 +73,16 @@ add_library(quickfiles_core STATIC
   app/core/core.cpp
   app/core/database.cpp
   app/core/duplicates.cpp
+  app/core/executor.cpp
   app/core/folders.cpp
   app/core/hash.cpp
+  app/core/journal.cpp
   app/core/json.cpp
   app/core/location.cpp
   app/core/naming.cpp
   app/core/paths.cpp
   app/core/text.cpp
+  app/core/undo.cpp
   app/core/validator.cpp
 )
 target_include_directories(quickfiles_core PUBLIC app/core)

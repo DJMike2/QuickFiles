@@ -49,7 +49,8 @@ std::optional<std::vector<Entry>> walk(const Text &folder) {
             }
         }
     }
-    std::sort(entries.begin(), entries.end(), [](const Entry &first, const Entry &second) { return first.relative < second.relative; });
+    std::sort(entries.begin(), entries.end(),
+              [](const Entry &first, const Entry &second) { return first.relative < second.relative; });
     return entries;
 }
 
