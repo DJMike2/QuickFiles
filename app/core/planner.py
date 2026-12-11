@@ -29,7 +29,7 @@ from app.core.file_state import identity
 from app.core.folder_policy import FolderPolicy
 from app.core import grouping
 from app.core.grouping import Grouping, folder_name, label_key, series_of
-from app.core.naming import is_valid_filename
+from app.core.checks import is_valid_filename
 from app.core.cache import LocalCache, cache_key
 from app.core.preparation import Preparation
 from app.core.validator import Validator

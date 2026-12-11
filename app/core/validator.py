@@ -12,7 +12,7 @@ from app.constants import (
     SHORTCUT_EXTENSIONS,
 )
 from app.core.blocked_paths import checked_path, resolve_safe, validate_root_selection
-from app.core.naming import relative_parts
+from app.core.checks import relative_parts
 from app.core.file_state import identity
 from app.core.folder_policy import FolderAuthorization
 
