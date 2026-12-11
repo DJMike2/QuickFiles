@@ -1,5 +1,5 @@
-// What the organizer asks of the local model. The model runs outside the core; every answer here
-// is already checked to have the form that was asked for.
+// What the organizer and the search ask of the local models. The models run outside the core; every
+// answer here is already checked to have the form that was asked for.
 #pragma once
 
 #include "json.h"
@@ -8,6 +8,11 @@
 struct ModelFailure : Failure {
     explicit ModelFailure(Text message, std::shared_ptr<void> origin = nullptr)
         : Failure(Runtime, std::move(message), 0, std::move(origin)) {}
+};
+
+// The request is more than the model can read at once: ContextTooLargeError.
+struct ContextTooLarge : ModelFailure {
+    using ModelFailure::ModelFailure;
 };
 
 struct FolderAnswer {
@@ -32,6 +37,15 @@ struct Verdict {
 struct ProposedGroup {
     Text folder;
     std::vector<int> members;  // the files' numbers in the listing, counted from 1
+};
+
+// A file the search found, as the model reviews it.
+struct Candidate {
+    Text key;  // its path below the searched folder
+    Text name, folder, kind;
+    Text excerpt;  // the beginning of its text; nothing for a file known by its name alone
+    long long size_bytes = 0;
+    Text modified;  // the day, as 2026-01-31
 };
 
 class Model {
@@ -69,10 +83,50 @@ public:
     // Whether a new folder is one more of the parent's subfolders, and its name in their style.
     virtual std::pair<bool, Text> check_sibling(const Text &parent, const Text &folder) = 0;
 
+    // ---- search
+    // Loads the model now, so it is ready when the first question comes.
+    virtual void prestart() = 0;
+    // What a typed request asks for: its topic, its keywords and its filters.
+    virtual Json rewrite_query(const Text &query) = 0;
+    // Those of the terms that name the subject itself.
+    virtual std::vector<Text> review_search_terms(const Text &subject, const std::vector<Text> &terms) = 0;
+    // The keys of the candidates that fit the request.
+    virtual std::vector<Text> review_results(const Text &request, const std::vector<Candidate> &files) = 0;
+    // The role of each folder a search may enter, from its evidence: one of scope_roles.
+    virtual std::vector<Text> describe_search_folders(const std::vector<Text> &evidence) = 0;
+
     // The instructions the model answers under. An answer is remembered for the instruction it was
     // given, so a changed instruction asks again.
-    Text folder_prompt, file_prompt;
+    Text folder_prompt, file_prompt, scope_prompt;
     Json organizer_prompts;
+    std::vector<Text> scope_roles;
+};
+
+// The small model that places a text among others by its meaning.
+class Embedder {
+public:
+    virtual ~Embedder() = default;
+    // The model: a stored vector is used again only under the same one.
+    virtual Text fingerprint() = 0;
+    // How many numbers a vector has.
+    virtual size_t dimensions() = 0;
+    virtual void prestart() = 0;
+    // One vector of length 1 for each text. A request is encoded differently from a file.
+    virtual std::vector<std::vector<float>> embed(const std::vector<Text> &texts, bool query = false) = 0;
+};
+
+// The local model as it looks at pictures.
+class Vision {
+public:
+    virtual ~Vision() = default;
+    virtual bool available() = 0;
+    virtual int slots() = 0;
+    // The model and its picture settings: a stored description is used again only under the same ones.
+    virtual Text fingerprint() = 0;
+    // Whether a PDF with this text must be looked at to know what it holds.
+    virtual bool needs_pdf_image(const Text &path, const Text &text) = 0;
+    // One line about what the file shows (kind: image, video or scan); nothing when it cannot be shown.
+    virtual Text describe(const Text &path, const Text &kind) = 0;
 };
 
 // A small JPEG that shows a file without text to the model (basis: image, scan or video), its

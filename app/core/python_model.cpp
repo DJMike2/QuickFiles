@@ -1,21 +1,50 @@
-// The local model as the core asks it: every request goes to the runtime object of app.ai.
+// The local models as the core asks them: every request goes to an object of app.ai.
 #include "binding.h"
 
+#include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 
 namespace {
 
+// callable(arguments): its answer, or the failure the core knows the error as.
+template <typename... Arguments> py::object asked(const py::object &callable, Arguments &&...arguments) {
+    try {
+        return callable(std::forward<Arguments>(arguments)...);
+    } catch (py::error_already_set &error) {
+        const py::module_ server = py::module_::import("app.ai.llm_server");
+        if (error.matches(server.attr("ContextTooLargeError")))
+            throw ContextTooLarge(fs(py::str(error.value())), kept(error.value()));
+        if (error.matches(server.attr("LLMServerError")))
+            throw ModelFailure(fs(py::str(error.value())), kept(error.value()));
+        fail(error);
+    }
+}
+
+bool truth(py::handle value) {
+    return PyObject_IsTrue(value.ptr()) == 1;
+}
+
+py::list listed(const std::vector<Text> &values) {
+    py::list items;
+    for (const Text &value : values)
+        items.append(text(value));
+    return items;
+}
+
 class PythonModel : public Model {
 public:
     PythonModel(py::object runtime, py::object progress, py::object cancelled)
-        : runtime(std::move(runtime)), progress(std::move(progress)), cancelled(std::move(cancelled)),
-          model_error(py::module_::import("app.ai.llm_server").attr("LLMServerError")) {
+        : runtime(std::move(runtime)), progress(std::move(progress)), cancelled(std::move(cancelled)) {
+        carry_context();
         const py::module_ prompts = py::module_::import("app.ai.prompts");
         folder_prompt = fs(prompts.attr("FOLDER_ROLE_PROMPT"));
         file_prompt = fs(prompts.attr("FILE_PROMPT"));
+        scope_prompt = fs(prompts.attr("SEARCH_SCOPE_PROMPT"));
         organizer_prompts = Json::array();
         for (const py::handle prompt : prompts.attr("ORGANIZER_PROMPTS"))
             organizer_prompts.items.push_back(fs(prompt));
+        for (const py::handle role : prompts.attr("SEARCH_SCOPE_ROLES"))
+            scope_roles.push_back(fs(role));
     }
 
     bool available() override {
@@ -105,18 +134,55 @@ public:
         return judged(asked("check_sibling", text(parent), text(folder), progress, cancelled));
     }
 
-private:
-    // runtime.method(arguments): its answer, or the failure the core knows the error as.
-    template <typename... Arguments> py::object asked(const char *method, Arguments &&...arguments) {
-        try {
-            return runtime.attr(method)(std::forward<Arguments>(arguments)...);
-        } catch (py::error_already_set &error) {
-            if (error.matches(model_error))
-                throw ModelFailure(fs(py::str(error.value())), kept(error.value()));
-            fail(error);
-        }
+    void carry_context() { context = py::module_::import("contextvars").attr("copy_context")(); }
+
+    void prestart() override {
+        const py::gil_scoped_acquire python;
+        asked("prestart", cancelled);
     }
-    static bool truth(py::handle value) { return PyObject_IsTrue(value.ptr()) == 1; }
+    Json rewrite_query(const Text &query) override {
+        const py::gil_scoped_acquire python;
+        return json_of(asked("rewrite_query", text(query), progress, cancelled));
+    }
+    std::vector<Text> review_search_terms(const Text &subject, const std::vector<Text> &terms) override {
+        const py::gil_scoped_acquire python;
+        std::vector<Text> chosen;
+        for (const py::handle term : asked("review_search_terms", text(subject), listed(terms), progress, cancelled))
+            chosen.push_back(said(term));
+        return chosen;
+    }
+    std::vector<Text> review_results(const Text &request, const std::vector<Candidate> &files) override {
+        const py::gil_scoped_acquire python;
+        py::list candidates;
+        for (const Candidate &file : files) {
+            py::dict candidate;
+            candidate["key"] = text(file.key);
+            candidate["name"] = text(file.name);
+            candidate["folder"] = text(file.folder);
+            candidate["kind"] = text(file.kind);
+            candidate["excerpt"] = text(file.excerpt);
+            candidate["size_bytes"] = file.size_bytes;
+            candidate["modified"] = text(file.modified);
+            candidates.append(candidate);
+        }
+        std::vector<Text> kept;
+        for (const py::handle key : asked("review_results", text(request), candidates, progress, cancelled))
+            kept.push_back(fs(key));
+        return kept;
+    }
+    std::vector<Text> describe_search_folders(const std::vector<Text> &evidence) override {
+        const py::gil_scoped_acquire python;
+        std::vector<Text> roles;
+        for (const py::handle folder : asked("describe_search_folders", listed(evidence), progress, cancelled))
+            roles.push_back(said(folder["role"]));
+        return roles;
+    }
+
+private:
+    // runtime.method(arguments), with the context variables carried.
+    template <typename... Arguments> py::object asked(const char *method, Arguments &&...arguments) {
+        return ::asked(context.attr("copy")().attr("run"), runtime.attr(method), std::forward<Arguments>(arguments)...);
+    }
     static Verdict verdict(const py::object &answer) { return {said(answer["kind"]), said(answer["folder"])}; }
     // A yes or no together with a few words.
     static std::pair<bool, Text> judged(const py::object &answer) {
@@ -124,11 +190,88 @@ private:
         return {truth(parts[0]), said(parts[1])};
     }
 
-    py::object runtime, progress, cancelled, model_error;
+    py::object runtime, progress, cancelled, context;
+};
+
+class PythonEmbedder : public Embedder {
+public:
+    PythonEmbedder(py::object embeddings, py::object status, py::object progress, py::object cancelled)
+        : embeddings(std::move(embeddings)), status(std::move(status)), progress(std::move(progress)), cancelled(std::move(cancelled)) {}
+
+    Text fingerprint() override {
+        const py::gil_scoped_acquire python;
+        return said(embeddings.attr("fingerprint"));
+    }
+    size_t dimensions() override {
+        const py::gil_scoped_acquire python;
+        return embeddings.attr("dimensions").cast<size_t>();
+    }
+    void prestart() override {
+        const py::gil_scoped_acquire python;
+        asked(embeddings.attr("prestart"), cancelled);
+    }
+    std::vector<std::vector<float>> embed(const std::vector<Text> &texts, bool query) override {
+        const py::gil_scoped_acquire python;
+        const py::object embed = embeddings.attr("embed");
+        const py::object answer = query ? asked(embed, listed(texts), status, progress, cancelled, py::arg("query") = true)
+                                        : asked(embed, listed(texts), status, progress, cancelled);
+        const auto rows = py::array_t<float, py::array::c_style | py::array::forcecast>::ensure(answer);
+        if (!rows || rows.ndim() != 2 || static_cast<size_t>(rows.shape(0)) != texts.size())
+            throw ModelFailure("The search model returned invalid vectors");
+        std::vector<std::vector<float>> vectors;
+        for (py::ssize_t row = 0; row < rows.shape(0); ++row)
+            vectors.emplace_back(rows.data(row, 0), rows.data(row, 0) + rows.shape(1));
+        return vectors;
+    }
+
+private:
+    py::object embeddings, status, progress, cancelled;
+};
+
+class PythonVision : public Vision {
+public:
+    PythonVision(py::object vision, py::object status, py::object cancelled)
+        : vision(std::move(vision)), status(std::move(status)), cancelled(std::move(cancelled)) {}
+
+    bool available() override {
+        const py::gil_scoped_acquire python;
+        return truth(vision.attr("available"));
+    }
+    int slots() override {
+        const py::gil_scoped_acquire python;
+        return vision.attr("slots").cast<int>();
+    }
+    Text fingerprint() override {
+        const py::gil_scoped_acquire python;
+        return said(vision.attr("fingerprint"));
+    }
+    bool needs_pdf_image(const Text &path, const Text &words) override {
+        const py::gil_scoped_acquire python;
+        return truth(asked(vision.attr("needs_pdf_image"), text(path), text(words), status, cancelled));
+    }
+    Text describe(const Text &path, const Text &kind) override {
+        const py::gil_scoped_acquire python;
+        return said(asked(vision.attr("describe"), path_object(path), text(kind), status, cancelled));
+    }
+
+private:
+    py::object vision, status, cancelled;
 };
 
 }  // namespace
 
 std::unique_ptr<Model> python_model(py::object runtime, py::object progress, py::object cancelled) {
     return std::make_unique<PythonModel>(std::move(runtime), std::move(progress), std::move(cancelled));
+}
+
+void carry_context(Model &model) {
+    static_cast<PythonModel &>(model).carry_context();
+}
+
+std::unique_ptr<Embedder> python_embedder(py::object embeddings, py::object status, py::object progress, py::object cancelled) {
+    return std::make_unique<PythonEmbedder>(std::move(embeddings), std::move(status), std::move(progress), std::move(cancelled));
+}
+
+std::unique_ptr<Vision> python_vision(py::object vision, py::object status, py::object cancelled) {
+    return std::make_unique<PythonVision>(std::move(vision), std::move(status), std::move(cancelled));
 }

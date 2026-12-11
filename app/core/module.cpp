@@ -45,10 +45,6 @@ py::object exception_of(const Failure &failure) {
     }
 }
 
-py::object path_object(const Text &path) {
-    return py::module_::import("pathlib").attr("Path")(text(path));
-}
-
 py::set extension_set(const Extensions &extensions) {
     py::set values;
     for (const Text &extension : extensions)
@@ -57,33 +53,6 @@ py::set extension_set(const Extensions &extensions) {
 }
 
 // ---- JSON values: None, bool, int, float, str, list and dict
-
-Json json_of(py::handle value) {
-    if (value.is_none())
-        return {};
-    if (PyBool_Check(value.ptr()))
-        return value.is(py::handle(Py_True));
-    if (PyLong_Check(value.ptr()))
-        return Json::integer(fs(py::str(value)));
-    if (PyFloat_Check(value.ptr()))
-        return PyFloat_AS_DOUBLE(value.ptr());
-    if (PyUnicode_Check(value.ptr()))
-        return fs(value);
-    if (PyDict_Check(value.ptr())) {
-        Json object = Json::object();
-        // A name that is not a str is written as json.dumps writes it: 1, 1.5, true, null.
-        for (const auto &member : py::reinterpret_borrow<py::dict>(value))
-            object.members.emplace_back(PyUnicode_Check(member.first.ptr()) ? fs(member.first) : json_of(member.first).dump(),
-                                        json_of(member.second));
-        return object;
-    }
-    if (!PyList_Check(value.ptr()) && !PyTuple_Check(value.ptr()))
-        throw py::type_error("Not a JSON value: " + Text(py::repr(value)));
-    Json array = Json::array();
-    for (const py::handle item : value)
-        array.items.push_back(json_of(item));
-    return array;
-}
 
 py::object object_of(const Json &value) {
     switch (value.type) {
@@ -334,6 +303,13 @@ template <typename Part> struct Asking {
     Asking(std::unique_ptr<Model> answering, Arguments &&...arguments)
         : model(std::move(answering)), part(*model, std::forward<Arguments>(arguments)...) {}
 
+    // work(part) while Python is let go, for the thread that calls.
+    template <typename Work> auto run(Work work) {
+        carry_context(*model);
+        const py::gil_scoped_release release;
+        return work(part);
+    }
+
     std::unique_ptr<Model> model;
     Part part;
 };
@@ -424,6 +400,37 @@ py::str text(const Text &value) {
     if (!decoded)
         throw py::error_already_set();
     return py::reinterpret_steal<py::str>(decoded);
+}
+
+py::object path_object(const Text &path) {
+    return py::module_::import("pathlib").attr("Path")(text(path));
+}
+
+Json json_of(py::handle value) {
+    if (value.is_none())
+        return {};
+    if (PyBool_Check(value.ptr()))
+        return value.is(py::handle(Py_True));
+    if (PyLong_Check(value.ptr()))
+        return Json::integer(fs(py::str(value)));
+    if (PyFloat_Check(value.ptr()))
+        return PyFloat_AS_DOUBLE(value.ptr());
+    if (PyUnicode_Check(value.ptr()))
+        return fs(value);
+    if (PyDict_Check(value.ptr())) {
+        Json object = Json::object();
+        // A name that is not a str is written as json.dumps writes it: 1, 1.5, true, null.
+        for (const auto &member : py::reinterpret_borrow<py::dict>(value))
+            object.members.emplace_back(PyUnicode_Check(member.first.ptr()) ? fs(member.first) : json_of(member.first).dump(),
+                                        json_of(member.second));
+        return object;
+    }
+    if (!PyList_Check(value.ptr()) && !PyTuple_Check(value.ptr()))
+        throw py::type_error("Not a JSON value: " + Text(py::repr(value)));
+    Json array = Json::array();
+    for (const py::handle item : value)
+        array.items.push_back(json_of(item));
+    return array;
 }
 
 Text said(py::handle words) {
@@ -733,11 +740,7 @@ PYBIND11_MODULE(api, module) {
         }), py::arg("runtime"), py::arg("progress_cb") = py::none(), py::arg("cancelled") = py::none(), py::arg("cache_path") = py::none())
         .def("classify", [](Asking<FolderPolicy> &self, py::handle path) {
             const Text folder = fs(path);
-            FolderJudgment judgment;
-            {
-                const py::gil_scoped_release release;
-                judgment = self.part.classify(folder);
-            }
+            const FolderJudgment judgment = self.run([&](FolderPolicy &policy) { return policy.classify(folder); });
             return py::make_tuple(text(judgment.role), object_of(judgment.state), text(judgment.what), judgment.dump);
         }, py::arg("path"),
              "(role, directory snapshot, short description, dump); role is unit, collection or uncertain,\n"
@@ -746,12 +749,7 @@ PYBIND11_MODULE(api, module) {
             const Text folder = fs(root);
             const std::vector<Text> patterns = exclude_patterns.is_none() ? std::vector<Text>() : texts_of(exclude_patterns);
             const Progress progress = progress_of(progress_cb);
-            ScanInventory inventory;
-            {
-                const py::gil_scoped_release release;
-                inventory = self.part.scan(folder, patterns, progress);
-            }
-            return object_of(inventory);
+            return object_of(self.run([&](FolderPolicy &policy) { return policy.scan(folder, patterns, progress); }));
         }, py::arg("root"), py::kw_only(), py::arg("exclude_patterns") = py::none(), py::arg("progress_cb") = py::none(),
              "The files of the selected folder and of every collection below it.");
 
@@ -774,11 +772,7 @@ PYBIND11_MODULE(api, module) {
             std::vector<DescribedFile> files;
             for (const py::handle row : rows)
                 files.push_back(described_of(py::reinterpret_borrow<py::dict>(row)));
-            const Ordered<int, Placement> *placed;
-            {
-                const py::gil_scoped_release release;
-                placed = &self.part.place(files);
-            }
+            const Ordered<int, Placement> *placed = self.run([&](Grouping &grouping) { return &grouping.place(files); });
             py::dict folders;
             for (const auto &[id, placement] : *placed)
                 folders[py::int_(id)] = py::make_tuple(text(placement.folder), text(placement.reason));
@@ -801,11 +795,9 @@ PYBIND11_MODULE(api, module) {
             const std::vector<Text> patterns = exclude_patterns.is_none() ? std::vector<Text>() : texts_of(exclude_patterns);
             const Progress progress = progress_of(progress_cb);
             const std::optional<std::unordered_set<Text>> only = only_of(only_files);
-            std::pair<ScanInventory, OrganizationPlan> found;
-            {
-                const py::gil_scoped_release release;
-                found = self.part.scan(folder, patterns, progress, only ? &*only : nullptr, existing_only);
-            }
+            const std::pair<ScanInventory, OrganizationPlan> found = self.run([&](Planner &planner) {
+                return planner.scan(folder, patterns, progress, only ? &*only : nullptr, existing_only);
+            });
             const py::object inventory = object_of(found.first);
             return py::make_tuple(inventory, object_of(found.second, inventory.attr("authorization")));
         }, py::arg("root"), py::kw_only(), py::arg("exclude_patterns") = py::none(), py::arg("progress_cb") = py::none(),
@@ -814,11 +806,7 @@ PYBIND11_MODULE(api, module) {
         .def("plan", [](Asking<Planner> &self, const py::object &inventory, const py::object &only_files, bool existing_only) {
             const ScanInventory listed = inventory_of(inventory);
             const std::optional<std::unordered_set<Text>> only = only_of(only_files);
-            OrganizationPlan plan;
-            {
-                const py::gil_scoped_release release;
-                plan = self.part.plan(listed, only ? &*only : nullptr, existing_only);
-            }
+            const OrganizationPlan plan = self.run([&](Planner &planner) { return planner.plan(listed, only ? &*only : nullptr, existing_only); });
             return object_of(plan, inventory.attr("authorization"));
         }, py::arg("inventory"), py::kw_only(), py::arg("only_files") = py::none(), py::arg("existing_only") = false,
              "only_files: plan these relative paths alone. existing_only: file into existing folders only.");
