@@ -1,13 +1,13 @@
 """Plain facts about where a selected folder is, so the model judges folders and files in context.
 
 Only facts the operating system reports are used: the user's standard folders (Windows known
-folders, Linux XDG user directories, both through the host) and the kind of drive that holds the folder."""
+folders, Linux XDG user directories) and the kind of drive that holds the folder."""
 import logging
 import os
 import sys
 from pathlib import Path
 
-from app import host
+from app.core.api import STANDARD_FOLDERS, standard_folder
 
 log = logging.getLogger(__name__)
 
@@ -16,9 +16,9 @@ def standard_folders():
     """{resolved path: label} for the user's standard folders, as the OS reports them."""
     home = Path.home().resolve()
     found = {}
-    for label in host.STANDARD_FOLDERS:
+    for label in STANDARD_FOLDERS:
         try:
-            path = host.standard_folder(label)
+            path = standard_folder(label)
             resolved = path.resolve() if path else None
         except (OSError, RuntimeError, ValueError):
             continue

@@ -1,0 +1,170 @@
+#include "duplicates.h"
+
+#include "files.h"
+#include "hash.h"
+#include "text.h"
+
+#include <QFile>
+
+#include <algorithm>
+#include <unordered_map>
+
+namespace {
+
+constexpr const char *LOG = "app.core.duplicates";
+// A folder with more entries than this is not compared: the first phase of a scan stays bounded
+// however large a software tree or dataset is.
+constexpr size_t FOLDER_ENTRIES = 20000;
+constexpr long long FOLDER = -1;
+
+struct Entry {
+    Text relative;   // below the folder, with forward slashes
+    long long size;  // FOLDER for a folder
+};
+
+// The entries below a folder sorted by path, or nothing when it cannot be compared: too many
+// entries, a link, a special file or an unreadable folder.
+std::optional<std::vector<Entry>> walk(const Text &folder) {
+    std::vector<Entry> entries;
+    std::vector<std::pair<Text, Text>> pending = {{folder, ""}};  // each folder with the path its entries begin with
+    while (!pending.empty()) {
+        const auto [current, prefix] = pending.back();
+        pending.pop_back();
+        std::vector<std::pair<Text, Info>> listing;
+        try {
+            listing = list_entries(current);
+        } catch (const Failure &) {
+            return std::nullopt;
+        }
+        for (const auto &[name, info] : listing) {
+            if (info.symlink() || info.junction || entries.size() >= FOLDER_ENTRIES)
+                return std::nullopt;
+            if (info.directory()) {
+                entries.push_back({prefix + name, FOLDER});
+                pending.emplace_back(joined(current, name), prefix + name + "/");
+            } else if (info.regular()) {
+                entries.push_back({prefix + name, info.size});
+            } else {
+                return std::nullopt;
+            }
+        }
+    }
+    std::sort(entries.begin(), entries.end(),
+              [](const Entry &first, const Entry &second) { return first.relative < second.relative; });
+    return entries;
+}
+
+// What must match before contents are read: a file's size, a folder's paths and sizes. Empty for
+// an item that is never a duplicate (empty, a link, not comparable).
+Text shape(const Text &path) {
+    if (is_link(path))
+        return "";
+    const Info info = info_of(path);
+    if (!info.directory())
+        return info.size ? "file " + std::to_string(info.size) : "";
+    const auto entries = walk(path);
+    if (!entries || entries->empty())
+        return "";
+    Text layout = "folder";
+    for (const Entry &entry : *entries) {
+        layout += '\0';
+        layout += entry.relative;
+        layout += '\0';
+        layout += std::to_string(entry.size);
+    }
+    return layout;
+}
+
+// Paths in groups of those added under the same key; groups and paths in the order first added.
+struct Groups {
+    void add(const Text &key, const Text &path) {
+        const auto [known, added] = index.try_emplace(key, groups.size());
+        if (added)
+            groups.emplace_back();
+        groups[known->second].push_back(path);
+    }
+
+    std::vector<std::vector<Text>> groups;
+    std::unordered_map<Text, size_t> index;
+};
+
+// shutil.copytree(source, destination), for a folder of plain files and folders.
+void copy_tree(const Text &source, const Text &destination) {
+    make_folder(destination);
+    for (const auto &[name, info] : list_entries(source)) {
+        if (info.directory())
+            copy_tree(joined(source, name), joined(destination, name));
+        else
+            copy_file(joined(source, name), joined(destination, name));
+    }
+    copy_facts(source, destination);
+}
+
+}  // namespace
+
+Text content_hash(const Text &path, const Cancelled &cancelled) {
+    if (!is_folder(path))
+        return file_hash(path, cancelled);
+    const auto entries = walk(path);
+    if (!entries)
+        throw Failure::value("Folder cannot be compared: " + name_of(path));
+    Sha256 digest;
+    const auto add = [&](const Text &part) {
+        digest.update(part);
+        digest.update("\0", 1);
+    };
+    for (const Entry &entry : *entries) {
+        add(entry.relative);
+        add(entry.size == FOLDER ? "folder" : file_hash(item_path(path, entry.relative), cancelled));
+    }
+    return digest.hexdigest();
+}
+
+std::vector<std::pair<Text, Text>> find_duplicates(const std::vector<Text> &paths, const Cancelled &cancelled,
+                                                   const ContentHash &hashed) {
+    Groups by_shape;
+    for (const Text &path : paths) {
+        try {
+            const Text found = shape(path);
+            if (!found.empty())
+                by_shape.add(found, path);
+        } catch (const Failure &) {
+            // An item that cannot be read is not compared.
+        }
+    }
+    std::vector<std::pair<Text, Text>> duplicates;
+    for (const std::vector<Text> &alike : by_shape.groups) {
+        if (alike.size() < 2)
+            continue;
+        Groups by_content;
+        for (const Text &path : alike) {
+            try {
+                by_content.add(hashed(path, cancelled), path);
+            } catch (const Failure &failure) {
+                log(Level::Debug, LOG, "Item could not be compared: " + path + ": " + failure.text());
+            }
+        }
+        for (const std::vector<Text> &same : by_content.groups) {
+            const Text &kept = *std::min_element(same.begin(), same.end(), [](const Text &first, const Text &second) {
+                const Text one = name_of(first), other = name_of(second);
+                return std::pair(length(one), one) < std::pair(length(other), other);
+            });
+            for (const Text &path : same)
+                if (path != kept)
+                    duplicates.emplace_back(path, kept);
+        }
+    }
+    return duplicates;
+}
+
+void move_to_trash(const Text &path) {
+    if (!QFile::moveToTrash(QString::fromStdString(path)) || exists(path))
+        throw Failure::io("Could not move to the Trash: " + name_of(path));
+}
+
+void restore_copy(const Text &kept, const Text &original) {
+    if (is_folder(kept))
+        copy_tree(kept, original);
+    else
+        copy_file(kept, original);
+}

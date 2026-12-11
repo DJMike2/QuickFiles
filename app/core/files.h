@@ -28,6 +28,18 @@ std::vector<Text> list_names(const Text &path);
 std::vector<std::pair<Text, Info>> list_entries(const Text &path);
 // Path(path).mkdir(parents=True, exist_ok=True)
 void make_folders(const Text &path);
+// Path(path).mkdir(), Path(path).rmdir() and Path(path).unlink()
+void make_folder(const Text &path);
+void remove_folder(const Text &path);
+void remove_file(const Text &path);
+// Moves a file inside its volume, never over an existing item. A Failure with EXDEV, EPERM, ENOSYS
+// or EOPNOTSUPP tells that the volume cannot do that; the file can then be copied.
+void move_file(const Text &source, const Text &destination);
+// shutil.copy2(source, destination) into a new file, written through to the disk: never over an
+// existing item, and nothing is left behind when it fails.
+void copy_file(const Text &source, const Text &destination);
+// shutil.copystat(source, destination): permissions, times and extended attributes.
+void copy_facts(const Text &source, const Text &destination);
 // Path.home() and Path(path).expanduser()
 Text home();
 Text expand_user(const Text &path);
@@ -69,9 +81,15 @@ size_t names_begin(const Text &path);
 Text item_path(const Text &root, const Text &relative);
 // Whether path is root or below it, for paths written the same way.
 bool within(const Text &path, const Text &root);
+// Path(path).relative_to(root).as_posix()
+Text relative_to(const Text &path, const Text &root);
 // os.path.normcase(relative).replace("\\", "/"): the key of an item below the selected folder.
 Text item_key(const Text &relative);
 // The form in which resolved paths are compared: as written on Linux, without case on Windows.
 Text comparable(const Text &path);
 // A symbolic link or, on Windows, a junction.
 bool is_link(const Text &path);
+// Path(path).exists(), is_dir() and is_file(): what a link leads to.
+bool exists(const Text &path);
+bool is_folder(const Text &path);
+bool is_file(const Text &path);

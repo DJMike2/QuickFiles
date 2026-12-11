@@ -15,7 +15,7 @@ const char *APP_DATA_DIR_NAME = "DesktopOrganizerAI";
 QString findCodebase() {
     QDir folder(QCoreApplication::applicationDirPath());
     do {
-        if (QFileInfo(folder.filePath("app/host.py")).isFile())
+        if (QFileInfo(folder.filePath("app/bootstrap.py")).isFile())
             return folder.absolutePath();
     } while (folder.cdUp());
     return {};

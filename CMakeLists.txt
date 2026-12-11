@@ -24,7 +24,7 @@ endforeach()
 add_library(quickfiles_ui STATIC
   app/ui/backend.cpp
   app/ui/first_run_dialog.cpp
-  app/ui/host_services.cpp
+  app/ui/qt_messages.cpp
   app/ui/main_window.cpp
   app/ui/preview_panel.cpp
   app/ui/preview_tree.cpp
@@ -72,12 +72,17 @@ add_library(quickfiles_core STATIC
   app/core/cache.cpp
   app/core/core.cpp
   app/core/database.cpp
+  app/core/duplicates.cpp
+  app/core/executor.cpp
   app/core/folders.cpp
   app/core/hash.cpp
+  app/core/journal.cpp
   app/core/json.cpp
+  app/core/location.cpp
   app/core/naming.cpp
   app/core/paths.cpp
   app/core/text.cpp
+  app/core/undo.cpp
   app/core/validator.cpp
 )
 target_include_directories(quickfiles_core PUBLIC app/core)

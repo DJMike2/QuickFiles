@@ -32,6 +32,8 @@ std::pair<bool, Text> validate_root_selection(const Text &root);
 // The item's path once it may be moved (checked_path) or read (checked_read_path).
 Text checked_path(const Text &root, const Text &relative);
 Text checked_read_path(const Text &root, const Text &given);
+// checked_path for an item given by its full path below the selected folder.
+Text checked_item(const Text &root, const Text &path);
 
 // checked_read_path for a top-down walk of a validated, resolved root that enters only the folders
 // this accepts. Those are real folders inside the root, so an entry resolves to itself unless it is
@@ -64,12 +66,13 @@ struct Listing {
 // The folder and every entry directly inside it.
 Listing read_directory(const Text &path);
 FolderRecord record_of(const Listing &listing);
+// The records as the journal holds them: {key: {"identity": [...], "entries": {name: [...]}}}.
+FolderRecords folder_records(const Json &authorization);
 
 class FolderAuthorization {
 public:
-    // root is already resolved. While moves are applied, a folder's names stand in for reading
-    // every entry again for complete_check_seconds.
-    FolderAuthorization(Text root, const FolderRecords &records, double complete_check_seconds = 2.0);
+    // root is already resolved.
+    FolderAuthorization(Text root, const FolderRecords &records);
     FolderAuthorization(const FolderAuthorization &) = delete;
     FolderAuthorization &operator=(const FolderAuthorization &) = delete;
 
@@ -97,7 +100,6 @@ private:
     bool unchanged(const Text &folder, const Text &folder_key, const FolderRecord &record);
 
     Text root;
-    double complete_check_seconds;
     Records order;
     std::unordered_map<Text, Records::iterator> index;
     std::unordered_map<Text, std::vector<std::pair<Text, Text>>> chains;

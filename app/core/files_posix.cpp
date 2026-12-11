@@ -6,10 +6,12 @@
 #include <fcntl.h>
 #include <pwd.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <unordered_map>
 
 namespace {
@@ -29,11 +31,16 @@ bool has_null(const Text &path) {
     return path.find('\0') != NONE;
 }
 
+// The path as a system call takes it.
+const char *system_path(const Text &path) {
+    if (has_null(path))
+        throw Failure::value("embedded null byte");
+    return path.c_str();
+}
+
 // An open directory that closes itself.
 struct Directory {
-    explicit Directory(const Text &path) : handle(has_null(path) ? nullptr : ::opendir(path.c_str())) {
-        if (has_null(path))
-            throw Failure::value("embedded null byte");
+    explicit Directory(const Text &path) : handle(::opendir(system_path(path))) {
         if (!handle)
             throw Failure::os(errno, path);
     }
@@ -59,6 +66,64 @@ struct Directory {
 
     DIR *handle;
 };
+
+// A new file opened to be written, never an existing item; it closes itself.
+struct NewFile {
+    explicit NewFile(const Text &path)
+        : path(path), handle(::open(system_path(path), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666)) {
+        if (handle < 0)
+            throw Failure::os(errno, path);
+    }
+    ~NewFile() { ::close(handle); }
+    NewFile(const NewFile &) = delete;
+    NewFile &operator=(const NewFile &) = delete;
+
+    void write(const char *bytes, size_t size) {
+        while (size) {
+            const ssize_t count = ::write(handle, bytes, size);
+            if (count < 0 && errno != EINTR)
+                throw Failure::os(errno, path);
+            if (count > 0) {
+                bytes += count;
+                size -= static_cast<size_t>(count);
+            }
+        }
+    }
+
+    // Everything written is on the disk once this returns.
+    void save() {
+        if (::fsync(handle) != 0)
+            throw Failure::os(errno, path);
+    }
+
+    Text path;
+    int handle;
+};
+
+// The extended attributes a file system keeps with a file, where both sides have them.
+void copy_attributes(const Text &source, const Text &destination) {
+    const auto unsupported = [](int error) { return error == ENOTSUP || error == ENODATA || error == EINVAL; };
+    Text names(4096, '\0');
+    ssize_t listed;
+    while ((listed = ::listxattr(source.c_str(), names.data(), names.size())) < 0 && errno == ERANGE)
+        names.resize(names.size() * 2);
+    if (listed < 0) {
+        if (unsupported(errno))
+            return;
+        throw Failure::os(errno, source);
+    }
+    Text value(4096, '\0');
+    for (const char *name = names.data(); name < names.data() + listed; name += std::strlen(name) + 1) {
+        ssize_t size;
+        while ((size = ::getxattr(source.c_str(), name, value.data(), value.size())) < 0 && errno == ERANGE)
+            value.resize(value.size() * 2);
+        if (size >= 0 && ::setxattr(destination.c_str(), name, value.data(), static_cast<size_t>(size), 0) == 0)
+            continue;
+        // An attribute the destination does not take is left out.
+        if (!unsupported(errno) && errno != EPERM && errno != EACCES)
+            throw Failure::os(errno, size < 0 ? source : destination);
+    }
+}
 
 // ---- Path.resolve(), after posixpath.realpath
 
@@ -185,10 +250,8 @@ bool find(const Text &path, Info &info, bool follow) {
 }
 
 Info info_of(const Text &path) {
-    if (has_null(path))
-        throw Failure::value("embedded null byte");
     struct stat status;
-    if (::stat(path.c_str(), &status) != 0)
+    if (::stat(system_path(path), &status) != 0)
         throw Failure::os(errno, path);
     return info_from(status);
 }
@@ -248,6 +311,64 @@ void make_folders(const Text &path) {
         throw Failure::os(error, path);
 }
 
+void make_folder(const Text &path) {
+    if (::mkdir(system_path(path), 0777) != 0)
+        throw Failure::os(errno, path);
+}
+
+void remove_folder(const Text &path) {
+    if (::rmdir(system_path(path)) != 0)
+        throw Failure::os(errno, path);
+}
+
+void remove_file(const Text &path) {
+    if (::unlink(system_path(path)) != 0)
+        throw Failure::os(errno, path);
+}
+
+void move_file(const Text &source, const Text &destination) {
+    // A rename would replace what is at the destination; a new link never does.
+    if (::link(system_path(source), system_path(destination)) != 0)
+        throw Failure::os(errno, source);
+    if (::unlink(source.c_str()) != 0) {
+        const int error = errno;
+        ::unlink(destination.c_str());
+        throw Failure::os(error, source);
+    }
+}
+
+void copy_file(const Text &source, const Text &destination) {
+    Reader original(source);
+    bool created = false;
+    try {
+        {
+            NewFile copied(destination);
+            created = true;
+            std::vector<char> bytes(1024 * 1024);
+            while (const size_t count = original.read(bytes.data(), bytes.size()))
+                copied.write(bytes.data(), count);
+            copied.save();
+        }
+        copy_facts(source, destination);
+    } catch (...) {
+        if (created)
+            ::unlink(destination.c_str());
+        throw;
+    }
+}
+
+void copy_facts(const Text &source, const Text &destination) {
+    struct stat status;
+    if (::stat(system_path(source), &status) != 0)
+        throw Failure::os(errno, source);
+    const timespec times[2] = {status.st_atim, status.st_mtim};
+    if (::utimensat(AT_FDCWD, system_path(destination), times, 0) != 0)
+        throw Failure::os(errno, destination);
+    copy_attributes(source, destination);
+    if (::chmod(destination.c_str(), status.st_mode & 07777) != 0)
+        throw Failure::os(errno, destination);
+}
+
 Text home() {
     return expand_user("~");
 }
@@ -277,9 +398,7 @@ Text normcase(const Text &value) {
     return value;
 }
 
-Reader::Reader(const Text &path) : path(path), handle(has_null(path) ? -1 : ::open(path.c_str(), O_RDONLY | O_CLOEXEC)) {
-    if (has_null(path))
-        throw Failure::value("embedded null byte");
+Reader::Reader(const Text &path) : path(path), handle(::open(system_path(path), O_RDONLY | O_CLOEXEC)) {
     if (handle < 0)
         throw Failure::os(errno, path);
 }

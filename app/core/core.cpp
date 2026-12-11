@@ -8,9 +8,14 @@
 Text Failure::text() const {
     if (origin)
         return message;
-    if (kind == Os)
+    if (kind == Os && error)
         return "[Errno " + std::to_string(error) + "] " + std::strerror(error) + ": " + repr(message);
     return kind == Key ? repr(message) : message;
+}
+
+Text describe(const std::exception &error) {
+    const Failure *failure = dynamic_cast<const Failure *>(&error);
+    return failure ? failure->text() : error.what();
 }
 
 namespace {

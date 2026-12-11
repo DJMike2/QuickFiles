@@ -1,0 +1,24 @@
+// Exact duplicates among the items directly inside the selected folder.
+//
+// Two files are duplicates when their bytes are equal (SHA-256); two folders when they hold the
+// same relative paths with equal bytes. Versions that differ by one byte are different items.
+// Sizes and folder layouts are compared first, so contents are only read for items that could be
+// equal.
+#pragma once
+
+#include "core.h"
+
+// SHA-256 of a file, or of a folder's relative paths and file hashes.
+Text content_hash(const Text &path, const Cancelled &cancelled = nullptr);
+
+// content_hash, or a caller's version of it that remembers unchanged files.
+using ContentHash = std::function<Text(const Text &path, const Cancelled &cancelled)>;
+// [(duplicate, the item kept in its place)] among the given files and folders. Of equal items the
+// one with the shortest name is kept ("report.pdf" over "report (1).pdf").
+std::vector<std::pair<Text, Text>> find_duplicates(const std::vector<Text> &paths, const Cancelled &cancelled = nullptr,
+                                                   const ContentHash &hashed = content_hash);
+
+// Send a file or folder to the system Trash / Recycle Bin, where the user can restore it.
+void move_to_trash(const Text &path);
+// Undo of a trashed duplicate: its bytes are those of the kept item, so it is copied back.
+void restore_copy(const Text &kept, const Text &original);

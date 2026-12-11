@@ -26,13 +26,14 @@ constexpr char SEPARATOR = '/';
 struct Failure : std::exception {
     enum Kind { Value, Os, Runtime, Key } kind;
     Text message;                  // Os: the path the system call was given
-    int error = 0;                 // Os: errno
+    int error = 0;                 // Os: errno; 0 when the message says what went wrong instead
     std::shared_ptr<void> origin;  // the exception itself when Python code raised it; message is then its text
 
     Failure(Kind kind, Text message, int error = 0, std::shared_ptr<void> origin = nullptr)
         : kind(kind), message(std::move(message)), error(error), origin(std::move(origin)) {}
     static Failure value(Text message) { return {Value, std::move(message)}; }
     static Failure os(int error, Text path) { return {Os, std::move(path), error}; }
+    static Failure io(Text message) { return {Os, std::move(message)}; }
     static Failure runtime(Text message) { return {Runtime, std::move(message)}; }
     static Failure key(Text name) { return {Key, std::move(name)}; }
 
@@ -40,6 +41,9 @@ struct Failure : std::exception {
     Text text() const;
     const char *what() const noexcept override { return message.c_str(); }
 };
+
+// str(exception): what went wrong, as a person reads it.
+Text describe(const std::exception &error);
 
 // The user stopped the operation. Not a Failure, so no error handling swallows it.
 struct Interrupted : std::exception {

@@ -8,8 +8,8 @@ from app.ai.model_manager import ModelManager
 from app.ai.runtime import AIRuntime
 from app.ai.embeddings import EmbeddingRuntime
 from app.ai.vision import VisionDescriptions
+from app.core.api import Journal
 from app.core.search import FileSearch
-from app.journal import Journal
 
 
 class AppContext:
