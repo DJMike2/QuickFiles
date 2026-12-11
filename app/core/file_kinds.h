@@ -1,8 +1,10 @@
 // A file's kind, type and size as people read them, from its name and metadata alone.
 #pragma once
 
-#include "core.h"
+#include "constants.h"
 
+// The extensions of a broad kind, such as "image".
+const Extensions &extensions_of(const Text &kind);
 // The broad kind of the files with that extension, such as "image"; "unknown" for any other.
 Text kind_of(const Text &extension);
 // A specific type for people, such as "PDF document" or "ZIP archive", from the name alone.

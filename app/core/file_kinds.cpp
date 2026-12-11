@@ -1,6 +1,5 @@
 #include "file_kinds.h"
 
-#include "constants.h"
 #include "text.h"
 
 #include <cstdio>
@@ -13,10 +12,6 @@ const std::pair<const char *, const char *> KIND_NOUNS[] = {
     {"code", "file"},     {"presentation", "presentation"}, {"spreadsheet", "spreadsheet"}, {"image", "image"},
     {"audio", "audio"},   {"video", "video"},               {"archive", "archive"},         {"ai model", "AI model"},
     {"disk image", "disk image"}, {"document", "document"}, {"installer", "installer"},     {"shortcut", "shortcut"}};
-
-const Extensions &extensions_of(const Text &kind) {
-    return std::find_if(SEARCH_KINDS.begin(), SEARCH_KINDS.end(), [&](const auto &known) { return known.first == kind; })->second;
-}
 
 // The lowered extensions a name ends with, such as ".tar" and ".gz". "v1.2 notes" has a dot but no
 // extension: extensions are short and have no spaces.
@@ -38,6 +33,10 @@ std::vector<Text> suffixes(const Text &name) {
 }
 
 }  // namespace
+
+const Extensions &extensions_of(const Text &kind) {
+    return std::find_if(SEARCH_KINDS.begin(), SEARCH_KINDS.end(), [&](const auto &known) { return known.first == kind; })->second;
+}
 
 Text kind_of(const Text &extension) {
     for (const auto &[kind, noun] : KIND_NOUNS)
@@ -71,11 +70,7 @@ Text size_text(long long size) {
             continue;
         char digits[64];
         std::snprintf(digits, sizeof digits, "%.1f", static_cast<double>(size) / scale);
-        Text amount = digits;
-        // Thousands are grouped: "1,234.5 GB".
-        for (size_t at = amount.find('.'); at > 3; at -= 3)
-            amount.insert(at - 3, ",");
-        return amount + " " + unit;
+        return grouped(digits) + " " + unit;
     }
     return std::to_string(size) + " bytes";
 }

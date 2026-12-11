@@ -414,6 +414,12 @@ Text nfkc(const Text &text) {
     }));
 }
 
+Text grouped(Text number) {
+    for (size_t at = std::min(number.find('.'), number.size()); at > 3; at -= 3)
+        number.insert(at - 3, ",");
+    return number;
+}
+
 Text repr(const Text &text) {
     const char quote = text.find('\'') != NONE && text.find('"') == NONE ? '"' : '\'';
     Text result(1, quote);

@@ -43,6 +43,8 @@ Text squeezed(const Text &text);
 std::vector<Text> lines_of(const Text &text);
 // unicodedata.normalize("NFKC", text)
 Text nfkc(const Text &text);
+// f"{number:,}" for the digits given: those before the decimal point in groups of three.
+Text grouped(Text number);
 // repr(str)
 Text repr(const Text &text);
 // fnmatch.translate(pattern) without its "(?s:" and ")\Z" frame: the shell pattern as a regular
