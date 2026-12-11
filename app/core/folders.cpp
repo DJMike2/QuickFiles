@@ -140,6 +140,14 @@ Listing read_directory(const Text &path) {
     return listing;
 }
 
+Json directory_state(const Text &path) {
+    const Listing listing = read_directory(path);
+    Json entries = Json::object();
+    for (const auto &[name, info] : listing.entries)
+        entries.members.emplace_back(name, recorded_state(info));
+    return Json::object({{"identity", recorded_state(listing.info)}, {"entries", std::move(entries)}});
+}
+
 FolderRecord record_of(const Listing &listing) {
     FolderRecord record;
     record.identity = recorded_state(listing.info);

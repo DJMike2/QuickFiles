@@ -23,9 +23,10 @@ bool find(const Text &path, Info &info, bool follow = true);
 Info info_of(const Text &path);
 // Path(path).resolve()
 Text resolve(const Text &path);
-// os.listdir(path), and each entry with its own facts as os.scandir reports them.
+// os.listdir(path), and each entry with its own facts as os.scandir reports them; the first ones
+// only when a limit is given.
 std::vector<Text> list_names(const Text &path);
-std::vector<std::pair<Text, Info>> list_entries(const Text &path);
+std::vector<std::pair<Text, Info>> list_entries(const Text &path, size_t limit = NONE);
 // Path(path).mkdir(parents=True, exist_ok=True)
 void make_folders(const Text &path);
 // Path(path).mkdir(), Path(path).rmdir() and Path(path).unlink()
@@ -91,11 +92,16 @@ private:
 Text clean(const Text &path);
 Text name_of(const Text &path);
 Text parent_of(const Text &path);
+// os.path.splitext(name) for a name: what is before its extension, and the extension with its dot.
+std::pair<Text, Text> split_extension(const Text &name);
 Text joined(const Text &folder, const Text &name);
 // Where the names of a path begin: after "/" on Linux, after "C:\" or "\\server\share\" on Windows.
 size_t names_begin(const Text &path);
 // The path of an item below the selected folder, from its relative path.
 Text item_path(const Text &root, const Text &relative);
+// The folder and the name of an item's relative path; a name alone is in no folder.
+Text folder_part(const Text &relative);
+Text name_part(const Text &relative);
 // Whether path is root or below it, for paths written the same way.
 bool within(const Text &path, const Text &root);
 // Path(path).relative_to(root).as_posix()

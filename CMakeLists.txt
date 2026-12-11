@@ -104,7 +104,9 @@ add_library(quickfiles_core STATIC
   app/core/executor.cpp
   app/core/file_kinds.cpp
   app/core/file_reading.cpp
+  app/core/folder_policy.cpp
   app/core/folders.cpp
+  app/core/grouping.cpp
   app/core/hash.cpp
   app/core/journal.cpp
   app/core/json.cpp
@@ -113,6 +115,7 @@ add_library(quickfiles_core STATIC
   app/core/naming.cpp
   app/core/paths.cpp
   app/core/pdf.cpp
+  app/core/planner.cpp
   app/core/preparation.cpp
   app/core/scanner.cpp
   app/core/text.cpp
@@ -127,7 +130,7 @@ set_target_properties(quickfiles_core PROPERTIES AUTOMOC OFF POSITION_INDEPENDEN
 target_link_libraries(quickfiles_core PUBLIC Qt6::Core PRIVATE sqlite ZLIB::ZLIBSTATIC pdfium)
 
 # The core as the Python module app.core.api, built into app/core where the backend imports it.
-pybind11_add_module(api MODULE app/core/module.cpp)
+pybind11_add_module(api MODULE app/core/module.cpp app/core/python_model.cpp)
 target_link_libraries(api PRIVATE quickfiles_core)
 set_target_properties(api PROPERTIES AUTOMOC OFF LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/app/core)
 foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)

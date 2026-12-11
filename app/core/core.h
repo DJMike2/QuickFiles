@@ -64,5 +64,9 @@ void log(Level level, const char *part, const Text &message);
 // Where the lines go; nowhere until the program says.
 void write_log_to(std::function<void(Level, const char *, const Text &)> writer);
 
+// datetime.fromtimestamp(seconds).strftime("%Y-%m-%d"): the day of a moment, in local time.
+Text local_date(double seconds);
 // Seconds on a clock that only moves forward.
 double monotonic();
+// The work as one stage in the log: that it started, and how long it took or how it ended.
+void staged(const char *part, const Text &name, const std::function<void()> &work);

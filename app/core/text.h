@@ -5,6 +5,8 @@
 
 #include <string_view>
 
+class QRegularExpression;
+
 using Characters = std::u32string;
 
 // The characters of a text and back. A byte that is not UTF-8 stands as the lone surrogate Python
@@ -35,21 +37,37 @@ Text casefold(const Text &text);
 bool is_space(char32_t character);
 // A character \w matches in Python's re: a letter, a number or "_".
 bool is_word(char32_t character);
-// str.strip()
+// A character \d matches: a decimal digit of any script.
+bool is_digit(char32_t character);
+// str.strip(), and str.strip(characters) for ASCII characters
 Text strip(const Text &text);
+Text strip(const Text &text, std::string_view characters);
 // " ".join(text.split()): every run of whitespace as one space, none at the ends.
 Text squeezed(const Text &text);
+// separator.join(parts[:limit])
+Text join(const std::vector<Text> &parts, std::string_view separator, size_t limit = NONE);
 // str.splitlines()
 std::vector<Text> lines_of(const Text &text);
 // unicodedata.normalize("NFKC", text)
 Text nfkc(const Text &text);
 // f"{number:,}" for the digits given: those before the decimal point in groups of three.
 Text grouped(Text number);
+// "s" for any count but one: "1 file", "2 files".
+const char *plural(long long count);
 // repr(str)
 Text repr(const Text &text);
 // fnmatch.translate(pattern) without its "(?s:" and ")\Z" frame: the shell pattern as a regular
 // expression.
 Text glob_expression(const Text &pattern);
+// fnmatch.fnmatchcase(name, pattern) for one pattern, read once.
+class Glob {
+public:
+    explicit Glob(const Text &pattern);
+    bool matches(const Text &name) const;
+
+private:
+    std::shared_ptr<const QRegularExpression> expression;
+};
 
 bool starts_with(const Text &text, std::string_view prefix);
 bool ends_with(const Text &text, std::string_view suffix);

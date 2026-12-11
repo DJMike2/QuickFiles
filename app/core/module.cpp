@@ -9,9 +9,12 @@
 #include "executor.h"
 #include "file_kinds.h"
 #include "file_reading.h"
+#include "folder_policy.h"
+#include "grouping.h"
 #include "location.h"
 #include "media_facts.h"
 #include "pdf.h"
+#include "planner.h"
 #include "preparation.h"
 #include "scanner.h"
 #include "undo.h"
@@ -25,6 +28,8 @@ py::object exception_of(const Failure &failure) {
     if (failure.origin)
         return *static_cast<py::object *>(failure.origin.get());
     const py::str message = text(failure.message);
+    if (dynamic_cast<const ModelFailure *>(&failure))
+        return py::module_::import("app.ai.llm_server").attr("LLMServerError")(message);
     switch (failure.kind) {
     case Failure::Os:
         if (!failure.error)
@@ -297,20 +302,94 @@ py::object object_of(const ScanInventory &inventory) {
     for (const FileEntry &entry : inventory.entries)
         entries.append(entry_type(text(entry.rel_path), text(entry.extension), text(entry.abs_path), entry.size_bytes,
                                   entry.modified_ts, entry.is_conservative, entry.depth));
+    py::dict notes;
+    for (const auto &[folder, note] : inventory.folder_notes)
+        notes[text(folder)] = text(note);
     return types.attr("ScanInventory")(text(inventory.root), entries, texts(inventory.directories),
-                                       texts(inventory.protected_directories), inventory.skipped_count, inventory.error_count);
+                                       texts(inventory.protected_directories), inventory.skipped_count, inventory.error_count,
+                                       object_of(inventory.authorization), notes, texts(inventory.dumps));
 }
 
-// What preparation reads of an inventory: its root, its files and its dumps.
 ScanInventory inventory_of(py::handle inventory) {
     ScanInventory found;
     found.root = fs(inventory.attr("root"));
-    found.dumps = texts_of(inventory.attr("dumps"));
     for (const py::handle entry : inventory.attr("entries"))
         found.entries.push_back({fs(entry.attr("rel_path")), fs(entry.attr("extension")), fs(entry.attr("abs_path")),
                                  entry.attr("size_bytes").cast<long long>(), entry.attr("modified_ts").cast<double>(),
                                  entry.attr("is_conservative").cast<bool>(), entry.attr("depth").cast<int>()});
+    found.directories = texts_of(inventory.attr("directories"));
+    found.protected_directories = texts_of(inventory.attr("protected_directories"));
+    found.skipped_count = inventory.attr("skipped_count").cast<long long>();
+    found.error_count = inventory.attr("error_count").cast<long long>();
+    found.authorization = json_of(inventory.attr("authorization"));
+    for (const auto &note : py::reinterpret_borrow<py::dict>(inventory.attr("folder_notes")))
+        found.folder_notes[fs(note.first)] = fs(note.second);
+    found.dumps = texts_of(inventory.attr("dumps"));
     return found;
+}
+
+// A part of the core together with the model it asks, which the runtime object of app.ai answers.
+template <typename Part> struct Asking {
+    template <typename... Arguments>
+    Asking(std::unique_ptr<Model> answering, Arguments &&...arguments)
+        : model(std::move(answering)), part(*model, std::forward<Arguments>(arguments)...) {}
+
+    std::unique_ptr<Model> model;
+    Part part;
+};
+
+// A file row with what the model said of it; a row without a description has no 'what'.
+DescribedFile described_of(const py::dict &row) {
+    const auto field = [&](const char *name) { return row.contains(name) ? said(row[name]) : ""; };
+    DescribedFile file;
+    file.id = row["id"].cast<int>();
+    file.name = fs(row["name"]);
+    file.rel_path = fs(row["rel_path"]);
+    file.basis = fs(row["basis"]);
+    file.facts = field("facts");
+    file.what = field("what");
+    file.category = field("category");
+    if (row.contains("things"))
+        for (const py::handle thing : row["things"])
+            file.things.push_back(said(thing));
+    return file;
+}
+
+// A picture of a file for the model, made by the functions of app.ai.media: a JPEG, or nothing.
+Pictures pictures_of(const py::object &frames) {
+    return [frames](const Text &path, const Text &basis, int side) -> Text {
+        const py::gil_scoped_acquire python;
+        try {
+            const py::object picture = frames[text(basis)](path_object(path), side);
+            return picture.is_none() ? "" : picture.cast<Text>();
+        } catch (py::error_already_set &error) {
+            fail(error);
+        }
+    };
+}
+
+// The plan as Python code holds it, with the folder records its inventory came with.
+py::object object_of(const OrganizationPlan &plan, const py::object &authorization) {
+    py::list actions;
+    for (const PlanAction &action : plan.actions)
+        actions.append(object_of(action));
+    return py::module_::import("app.core.plan").attr("OrganizationPlan")(text(plan.root), actions, texts(plan.warnings), plan.excluded_count,
+                                                                         authorization);
+}
+
+// The relative paths to plan alone; all of them when none are given.
+std::optional<std::unordered_set<Text>> only_of(const py::object &files) {
+    if (files.is_none())
+        return std::nullopt;
+    std::unordered_set<Text> only;
+    for (const py::handle name : files)
+        only.insert(fs(name));
+    return only;
+}
+
+// A path given or left out: "" for None and for nothing.
+Text optional_path(py::handle path) {
+    return PyObject_IsTrue(path.ptr()) == 1 ? fs(path) : "";
 }
 
 }  // namespace
@@ -347,22 +426,34 @@ py::str text(const Text &value) {
     return py::reinterpret_steal<py::str>(decoded);
 }
 
+Text said(py::handle words) {
+    if (!PyUnicode_Check(words.ptr()))
+        throw py::type_error("Not text: " + Text(py::repr(words)));
+    Py_ssize_t size = 0;
+    if (const char *data = PyUnicode_AsUTF8AndSize(words.ptr(), &size))
+        return {data, static_cast<size_t>(size)};
+    PyErr_Clear();
+    return py::reinterpret_steal<py::bytes>(PyUnicode_AsEncodedString(words.ptr(), "utf-8", "replace"));
+}
+
 void fail(py::error_already_set &error) {
     if (error.matches(PyExc_InterruptedError))
         throw Interrupted(fs(py::str(error.value())));
     for (const auto &[type, kind] : {std::pair{PyExc_OSError, Failure::Os}, std::pair{PyExc_RuntimeError, Failure::Runtime},
                                      std::pair{PyExc_ValueError, Failure::Value}})
         if (error.matches(type)) {
-            // Python objects are released while Python is held.
-            const auto release = [](void *held) {
-                const py::gil_scoped_acquire python;
-                delete static_cast<py::object *>(held);
-            };
             const py::object number = py::getattr(error.value(), "errno", py::none());
-            throw Failure(kind, fs(py::str(error.value())), number.is_none() ? 0 : number.cast<int>(),
-                          std::shared_ptr<void>(new py::object(error.value()), release));
+            throw Failure(kind, fs(py::str(error.value())), number.is_none() ? 0 : number.cast<int>(), kept(error.value()));
         }
     throw;
+}
+
+std::shared_ptr<void> kept(py::handle exception) {
+    const auto release = [](void *held) {
+        const py::gil_scoped_acquire python;
+        delete static_cast<py::object *>(held);
+    };
+    return std::shared_ptr<void>(new py::object(py::reinterpret_borrow<py::object>(exception)), release);
 }
 
 bool halves(PyObject *integer, unsigned long long &low, unsigned long long &high) {
@@ -476,16 +567,8 @@ PYBIND11_MODULE(api, module) {
                "folders this accepts. Returns allowed(relative, path) for the entry's path below the root\n"
                "and its full path.");
 
-    module.def("directory_state", [](py::handle folder) {
-        const Listing listing = read_directory(fs(folder));
-        py::dict entries;
-        for (const auto &[name, info] : listing.entries)
-            entries[text(name)] = object_of(recorded_state(info));
-        py::dict state;
-        state["identity"] = object_of(recorded_state(listing.info));
-        state["entries"] = entries;
-        return state;
-    }, py::arg("path"), "The folder's identity and the state of every entry directly inside it.");
+    module.def("directory_state", [](py::handle folder) { return object_of(directory_state(fs(folder))); }, py::arg("path"),
+               "The folder's identity and the state of every entry directly inside it.");
     module.def("identity", [](py::handle info) {
         py::list values;
         for (const char *field : {"st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns"})
@@ -540,14 +623,7 @@ PYBIND11_MODULE(api, module) {
     module.def("size_text", [](long long size) { return text(size_text(size)); }, py::arg("size"),
                "A byte count as people read it: \"1.4 MB\".");
 
-    module.def("compact", [](const py::str &words) {
-        // Half a surrogate pair, which only a model's reply can hold, is read as "?".
-        Py_ssize_t size = 0;
-        if (const char *data = PyUnicode_AsUTF8AndSize(words.ptr(), &size))
-            return text(compact({data, static_cast<size_t>(size)}));
-        PyErr_Clear();
-        return text(compact(py::reinterpret_steal<py::bytes>(PyUnicode_AsEncodedString(words.ptr(), "utf-8", "replace"))));
-    }, py::arg("text"),
+    module.def("compact", [](const py::str &words) { return text(compact(said(words))); }, py::arg("text"),
                "PDF typography (curly quotes, ligatures, dashes) as plain characters, every run of whitespace as one space.");
     module.def("read_content", [](py::handle entry, long long read_limit, size_t max_chars, py::object cancelled) {
         const FileEntry file = file_of(entry);
@@ -635,25 +711,133 @@ PYBIND11_MODULE(api, module) {
             return object_of(inventory);
         });
 
+    module.attr("SURVEY_FOLDERS") = SURVEY_FOLDERS;
+    module.def("folder_evidence", [](py::handle path, const py::object &cancelled, py::handle heading, py::handle location,
+                                     size_t budget) {
+        const Text folder = fs(path), title = optional_path(heading), where = fs(location);
+        const Cancelled stopped = cancelled_of(cancelled);
+        FolderEvidence evidence;
+        {
+            const py::gil_scoped_release release;
+            evidence = folder_evidence(folder, stopped, nullptr, title, where, budget);
+        }
+        return py::make_tuple(text(evidence.text), text(evidence.signature));
+    }, py::arg("path"), py::arg("cancelled") = py::none(), py::kw_only(), py::arg("heading") = py::none(), py::arg("location") = "",
+               py::arg("budget") = 40000,
+               "(layout facts for one folder as plain text, a signature of its direct entries).\n"
+               "budget: the most entries counted below the folder.");
+    py::class_<Asking<FolderPolicy>>(module, "FolderPolicy", "Decides which folders the organizer may enter: only collections a person keeps.")
+        .def(py::init([](const py::object &runtime, const py::object &progress_cb, const py::object &cancelled, py::handle cache_path) {
+            return std::make_unique<Asking<FolderPolicy>>(python_model(runtime, progress_cb, cancelled), scanner_binary(),
+                                                          status_of(progress_cb), cancelled_of(cancelled), optional_path(cache_path));
+        }), py::arg("runtime"), py::arg("progress_cb") = py::none(), py::arg("cancelled") = py::none(), py::arg("cache_path") = py::none())
+        .def("classify", [](Asking<FolderPolicy> &self, py::handle path) {
+            const Text folder = fs(path);
+            FolderJudgment judgment;
+            {
+                const py::gil_scoped_release release;
+                judgment = self.part.classify(folder);
+            }
+            return py::make_tuple(text(judgment.role), object_of(judgment.state), text(judgment.what), judgment.dump);
+        }, py::arg("path"),
+             "(role, directory snapshot, short description, dump); role is unit, collection or uncertain,\n"
+             "and dump says a collection holds unrelated files that were only put aside.")
+        .def("scan", [](Asking<FolderPolicy> &self, py::handle root, const py::object &exclude_patterns, const py::object &progress_cb) {
+            const Text folder = fs(root);
+            const std::vector<Text> patterns = exclude_patterns.is_none() ? std::vector<Text>() : texts_of(exclude_patterns);
+            const Progress progress = progress_of(progress_cb);
+            ScanInventory inventory;
+            {
+                const py::gil_scoped_release release;
+                inventory = self.part.scan(folder, patterns, progress);
+            }
+            return object_of(inventory);
+        }, py::arg("root"), py::kw_only(), py::arg("exclude_patterns") = py::none(), py::arg("progress_cb") = py::none(),
+             "The files of the selected folder and of every collection below it.");
+
+    module.def("label_key", [](const py::str &label) { return text(label_key(said(label))); }, py::arg("text"),
+               "Spelling-insensitive key: case, spacing and punctuation never distinguish two labels.");
+    py::class_<Asking<Grouping>>(module, "Grouping", "Folders from per-file facts, decided by short, focused model judgments.")
+        .def(py::init([](const py::object &runtime, py::handle root, const py::object &existing, bool allow_new, const py::object &progress_cb,
+                         const py::object &cancelled) {
+            std::vector<ExistingFolder> folders;
+            for (const py::handle folder : existing)
+                folders.push_back({fs(folder["path"]), texts_of(folder["names"]), said(folder["about"])});
+            return std::make_unique<Asking<Grouping>>(python_model(runtime, progress_cb, cancelled), fs(root), std::move(folders), allow_new,
+                                                      status_of(progress_cb));
+        }), py::arg("runtime"), py::arg("root"), py::arg("existing"), py::kw_only(), py::arg("allow_new") = true,
+             py::arg("progress_cb") = py::none(), py::arg("cancelled") = py::none(),
+             "existing: [{'path', 'names', 'about'}] for the collections that already hold files.")
+        .def_property_readonly("failures", [](const Asking<Grouping> &self) { return self.part.failures(); },
+                               "Model calls without a usable answer.")
+        .def("place", [](Asking<Grouping> &self, const py::object &rows) {
+            std::vector<DescribedFile> files;
+            for (const py::handle row : rows)
+                files.push_back(described_of(py::reinterpret_borrow<py::dict>(row)));
+            const Ordered<int, Placement> *placed;
+            {
+                const py::gil_scoped_release release;
+                placed = &self.part.place(files);
+            }
+            py::dict folders;
+            for (const auto &[id, placement] : *placed)
+                folders[py::int_(id)] = py::make_tuple(text(placement.folder), text(placement.reason));
+            return folders;
+        }, py::arg("rows"), "{file id: (folder path, reason)} for the files that have a supported folder.");
+
+    py::class_<Asking<Planner>>(module, "Planner", "Plans where the loose files of a selected folder belong. Nothing moves until the user applies.")
+        .def(py::init([](const py::object &runtime, const py::object &progress_cb, const py::object &cancelled, bool shortcuts_movable,
+                         bool executables_movable, py::handle cache_path) {
+            const py::module_ media = py::module_::import("app.ai.media");
+            return std::make_unique<Asking<Planner>>(
+                python_model(runtime, progress_cb, cancelled), scanner_binary(), status_of(progress_cb), cancelled_of(cancelled),
+                shortcuts_movable, executables_movable, optional_path(cache_path), recording_facts_of(media.attr("recording_facts")),
+                pictures_of(media.attr("FRAMES")));
+        }), py::arg("runtime"), py::arg("progress_cb") = py::none(), py::arg("cancelled") = py::none(), py::kw_only(),
+             py::arg("shortcuts_movable") = false, py::arg("executables_movable") = false, py::arg("cache_path") = py::none())
+        .def("scan", [](Asking<Planner> &self, py::handle root, const py::object &exclude_patterns, const py::object &progress_cb,
+                        const py::object &only_files, bool existing_only) {
+            const Text folder = fs(root);
+            const std::vector<Text> patterns = exclude_patterns.is_none() ? std::vector<Text>() : texts_of(exclude_patterns);
+            const Progress progress = progress_of(progress_cb);
+            const std::optional<std::unordered_set<Text>> only = only_of(only_files);
+            std::pair<ScanInventory, OrganizationPlan> found;
+            {
+                const py::gil_scoped_release release;
+                found = self.part.scan(folder, patterns, progress, only ? &*only : nullptr, existing_only);
+            }
+            const py::object inventory = object_of(found.first);
+            return py::make_tuple(inventory, object_of(found.second, inventory.attr("authorization")));
+        }, py::arg("root"), py::kw_only(), py::arg("exclude_patterns") = py::none(), py::arg("progress_cb") = py::none(),
+             py::arg("only_files") = py::none(), py::arg("existing_only") = false,
+             "(inventory, plan) for the selected folder: its survey, then plan() for what the survey lets in.")
+        .def("plan", [](Asking<Planner> &self, const py::object &inventory, const py::object &only_files, bool existing_only) {
+            const ScanInventory listed = inventory_of(inventory);
+            const std::optional<std::unordered_set<Text>> only = only_of(only_files);
+            OrganizationPlan plan;
+            {
+                const py::gil_scoped_release release;
+                plan = self.part.plan(listed, only ? &*only : nullptr, existing_only);
+            }
+            return object_of(plan, inventory.attr("authorization"));
+        }, py::arg("inventory"), py::kw_only(), py::arg("only_files") = py::none(), py::arg("existing_only") = false,
+             "only_files: plan these relative paths alone. existing_only: file into existing folders only.");
+
     py::class_<Preparation>(module, "Preparation", "The files of an inventory that may be organized, each with what was read from it.")
         .def(py::init([](const py::object &progress_cb, const py::object &cancelled, py::handle cache_path, bool shortcuts_movable,
                          bool executables_movable, const py::object &recording_facts) {
-            return std::make_unique<Preparation>(status_of(progress_cb), cancelled_of(cancelled),
-                                                 PyObject_IsTrue(cache_path.ptr()) == 1 ? fs(cache_path) : "", shortcuts_movable,
-                                                 executables_movable, recording_facts_of(recording_facts));
+            return std::make_unique<Preparation>(status_of(progress_cb), cancelled_of(cancelled), optional_path(cache_path),
+                                                 shortcuts_movable, executables_movable, recording_facts_of(recording_facts));
         }), py::arg("progress_cb") = py::none(), py::arg("cancelled") = py::none(), py::kw_only(), py::arg("cache_path") = py::none(),
              py::arg("shortcuts_movable") = false, py::arg("executables_movable") = false, py::arg("recording_facts") = py::none())
         .def_readonly("cache_hits", &Preparation::cache_hits)
         .def("prepare", [](Preparation &self, py::handle inventory, const py::object &only_files) {
             const ScanInventory listed = inventory_of(inventory);
-            std::unordered_set<Text> only;
-            if (!only_files.is_none())
-                for (const py::handle name : only_files)
-                    only.insert(fs(name));
+            const std::optional<std::unordered_set<Text>> only = only_of(only_files);
             std::vector<PreparedFile> files;
             {
                 const py::gil_scoped_release release;
-                files = self.prepare(listed, only_files.is_none() ? nullptr : &only);
+                files = self.prepare(listed, only ? &*only : nullptr);
             }
             py::list rows;
             for (const PreparedFile &file : files) {
@@ -674,7 +858,7 @@ PYBIND11_MODULE(api, module) {
              "The loose files and the files put aside in a dump, each as the row the organizer describes it from.");
 
     py::class_<LocalCache>(module, "LocalCache")
-        .def(py::init([](py::handle path) { return LocalCache(PyObject_IsTrue(path.ptr()) == 1 ? fs(path) : ""); }),
+        .def(py::init([](py::handle path) { return LocalCache(optional_path(path)); }),
              py::arg("path") = py::none())
         .def("get", [](const LocalCache &self, py::handle key) {
             const Text name = fs(key);
