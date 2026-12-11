@@ -13,8 +13,16 @@ Characters characters(const Text &text);
 Text utf8(const Characters &characters);
 // len(str)
 size_t length(const Text &text);
+// str[:count]
+Text first(const Text &text, size_t count);
 // bytes.decode("utf-8", "replace"): what is not UTF-8 becomes U+FFFD.
 Text decoded(std::string_view bytes);
+// UTF-16 units as text. Half of a pair alone becomes U+FFFD, or nothing when such halves are dropped.
+Text from_utf16(std::u16string_view units, bool drop_lone_halves = false);
+// bytes.decode("utf-16-le" or "utf-16-be", "replace")
+Text utf16_decoded(std::string_view bytes, bool little_endian);
+// bytes.decode(locale.getpreferredencoding(False), "replace"): the system's own code page.
+Text locale_decoded(std::string_view bytes);
 
 bool ascii(const Text &text);
 // The ASCII letters lowered: lower() and casefold() for a text known to be ASCII.
@@ -25,8 +33,16 @@ Text upper(const Text &text);
 Text casefold(const Text &text);
 // str.isspace() for one character
 bool is_space(char32_t character);
+// A character \w matches in Python's re: a letter, a number or "_".
+bool is_word(char32_t character);
 // str.strip()
 Text strip(const Text &text);
+// " ".join(text.split()): every run of whitespace as one space, none at the ends.
+Text squeezed(const Text &text);
+// str.splitlines()
+std::vector<Text> lines_of(const Text &text);
+// unicodedata.normalize("NFKC", text)
+Text nfkc(const Text &text);
 // repr(str)
 Text repr(const Text &text);
 // fnmatch.translate(pattern) without its "(?s:" and ")\Z" frame: the shell pattern as a regular

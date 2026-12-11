@@ -62,6 +62,23 @@ public:
     Reader &operator=(const Reader &) = delete;
     // The next bytes, up to size of them; 0 at the end of the file.
     size_t read(char *buffer, size_t size);
+    // The next size bytes; fewer only where the file ends.
+    Text read(size_t size) {
+        Text bytes(size, '\0');
+        size_t filled = 0;
+        while (filled < size) {
+            const size_t count = read(bytes.data() + filled, size - filled);
+            if (!count)
+                break;
+            filled += count;
+        }
+        bytes.resize(filled);
+        return bytes;
+    }
+    // The file's size in bytes.
+    long long size();
+    // Reads on from this many bytes into the file.
+    void seek(long long offset);
 
 private:
     Text path;

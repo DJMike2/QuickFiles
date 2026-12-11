@@ -414,3 +414,15 @@ size_t Reader::read(char *buffer, size_t size) {
             throw Failure::os(errno, path);
     return static_cast<size_t>(count);
 }
+
+long long Reader::size() {
+    struct stat status;
+    if (::fstat(handle, &status) != 0)
+        throw Failure::os(errno, path);
+    return status.st_size;
+}
+
+void Reader::seek(long long offset) {
+    if (::lseek(handle, offset, SEEK_SET) < 0)
+        throw Failure::os(errno, path);
+}

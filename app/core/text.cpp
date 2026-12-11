@@ -3,6 +3,7 @@
 #include <QChar>
 #include <QList>
 #include <QString>
+#include <QStringDecoder>
 
 #include <algorithm>
 
@@ -249,6 +250,12 @@ size_t length(const Text &text) {
     return ascii(text) ? text.size() : characters(text).size();
 }
 
+Text first(const Text &text, size_t count) {
+    if (text.size() <= count)
+        return text;
+    return utf8(characters(text).substr(0, count));
+}
+
 Text decoded(std::string_view bytes) {
     Text text;
     text.reserve(bytes.size());
@@ -262,6 +269,42 @@ Text decoded(std::string_view bytes) {
         at += count ? count : ill_formed(bytes, at);
     }
     return text;
+}
+
+Text from_utf16(std::u16string_view units, bool drop_lone_halves) {
+    Text text;
+    for (size_t at = 0; at < units.size(); ++at) {
+        char32_t character = units[at];
+        if (QChar::isHighSurrogate(character) && at + 1 < units.size() && QChar::isLowSurrogate(units[at + 1])) {
+            character = QChar::surrogateToUcs4(units[at], units[at + 1]);
+            ++at;
+        } else if (QChar::isSurrogate(character)) {
+            if (drop_lone_halves)
+                continue;
+            character = 0xFFFD;
+        }
+        encode(character, text);
+    }
+    return text;
+}
+
+Text utf16_decoded(std::string_view bytes, bool little_endian) {
+    std::u16string units;
+    for (size_t at = 0; at + 1 < bytes.size(); at += 2)
+        units += static_cast<char16_t>(static_cast<unsigned char>(bytes[at + little_endian]) << 8
+                                       | static_cast<unsigned char>(bytes[at + !little_endian]));
+    // A stray last byte is replaced, as one with half a pair before it.
+    const bool stray = bytes.size() % 2 && (units.empty() || !QChar::isHighSurrogate(units.back()));
+    return from_utf16(units) + (stray ? "\xEF\xBF\xBD" : "");
+}
+
+Text locale_decoded(std::string_view bytes) {
+    // Linux text is UTF-8; Windows has a code page per language.
+    if (!WINDOWS)
+        return decoded(bytes);
+    QStringDecoder decoder(QStringDecoder::System);
+    const QString text = decoder(QByteArrayView(bytes.data(), static_cast<qsizetype>(bytes.size())));
+    return text.toStdString();
 }
 
 bool ascii(const Text &text) {
@@ -312,6 +355,10 @@ bool is_space(char32_t character) {
            && (category == QChar::Separator_Space || category == QChar::Separator_Line || category == QChar::Separator_Paragraph);
 }
 
+bool is_word(char32_t character) {
+    return character == '_' || QChar::isLetterOrNumber(character);
+}
+
 Text strip(const Text &text) {
     const Characters all = characters(text);
     size_t begin = 0, end = all.size();
@@ -320,6 +367,51 @@ Text strip(const Text &text) {
     while (end > begin && is_space(all[end - 1]))
         --end;
     return utf8(all.substr(begin, end - begin));
+}
+
+Text squeezed(const Text &text) {
+    Characters result;
+    bool gap = false;
+    for (const char32_t character : characters(text)) {
+        if (is_space(character)) {
+            gap = !result.empty();
+            continue;
+        }
+        if (gap)
+            result += U' ';
+        gap = false;
+        result += character;
+    }
+    return utf8(result);
+}
+
+std::vector<Text> lines_of(const Text &text) {
+    const Characters all = characters(text);
+    std::vector<Text> lines;
+    size_t begin = 0;
+    for (size_t at = 0; at < all.size(); ++at) {
+        const char32_t character = all[at];
+        const bool ends_line = (character >= 0xA && character <= 0xD) || (character >= 0x1C && character <= 0x1E)
+                               || character == 0x85 || character == 0x2028 || character == 0x2029;
+        if (!ends_line)
+            continue;
+        lines.push_back(utf8(all.substr(begin, at - begin)));
+        if (character == '\r' && at + 1 < all.size() && all[at + 1] == '\n')
+            ++at;
+        begin = at + 1;
+    }
+    if (begin < all.size())
+        lines.push_back(utf8(all.substr(begin)));
+    return lines;
+}
+
+Text nfkc(const Text &text) {
+    if (ascii(text))
+        return text;
+    // The Unicode version of Python 3.12, so a character added since stays as it is there.
+    return utf8(mapped(characters(text), [](const QString &run) {
+        return run.normalized(QString::NormalizationForm_KC, QChar::Unicode_15_0);
+    }));
 }
 
 Text repr(const Text &text) {
