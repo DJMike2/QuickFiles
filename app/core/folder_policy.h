@@ -2,6 +2,7 @@
 #pragma once
 
 #include "cache.h"
+#include "files.h"
 #include "inventory.h"
 #include "model.h"
 
@@ -9,9 +10,6 @@
 // subfolders (a photo library by day) must not turn a scan into hours, and the grouping step cannot
 // show the model more destinations than this anyway; deeper folders past the limit stay unentered.
 constexpr size_t SURVEY_FOLDERS = 200;
-
-// Whether an entry is part of what a folder holds, by its full path.
-using Included = std::function<bool(const Text &path)>;
 
 struct FolderEvidence {
     Text text;       // the layout facts as the model reads them

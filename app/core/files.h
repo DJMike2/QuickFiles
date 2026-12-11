@@ -23,6 +23,9 @@ bool find(const Text &path, Info &info, bool follow = true);
 Info info_of(const Text &path);
 // Path(path).resolve()
 Text resolve(const Text &path);
+// Whether an entry is part of what a folder holds, by its full path.
+using Included = std::function<bool(const Text &path)>;
+
 // os.listdir(path), and each entry with its own facts as os.scandir reports them; the first ones
 // only when a limit is given.
 std::vector<Text> list_names(const Text &path);
@@ -33,6 +36,9 @@ void make_folders(const Text &path);
 void make_folder(const Text &path);
 void remove_folder(const Text &path);
 void remove_file(const Text &path);
+// os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600)): where there is no such file, an empty
+// one that only its owner may read.
+void make_private_file(const Text &path);
 // Moves a file inside its volume, never over an existing item. A Failure with EXDEV, EPERM, ENOSYS
 // or EOPNOTSUPP tells that the volume cannot do that; the file can then be copied.
 void move_file(const Text &source, const Text &destination);
@@ -94,6 +100,9 @@ Text name_of(const Text &path);
 Text parent_of(const Text &path);
 // os.path.splitext(name) for a name: what is before its extension, and the extension with its dot.
 std::pair<Text, Text> split_extension(const Text &name);
+// Path(name).stem and Path(name).suffix: the extension begins at the last dot that is neither the
+// first nor the last character.
+std::pair<Text, Text> stem_and_suffix(const Text &name);
 Text joined(const Text &folder, const Text &name);
 // Where the names of a path begin: after "/" on Linux, after "C:\" or "\\server\share\" on Windows.
 size_t names_begin(const Text &path);

@@ -185,6 +185,13 @@ std::vector<std::pair<Text, Info>> list_entries(const Text &path, size_t limit) 
     }
 }
 
+void make_private_file(const Text &path) {
+    const int handle = ::_wopen(wide(path).c_str(), _O_RDWR | _O_CREAT | _O_BINARY | _O_NOINHERIT, _S_IREAD | _S_IWRITE);
+    if (handle < 0)
+        throw Failure::os(errno, path);
+    ::_close(handle);
+}
+
 void make_folders(const Text &path) {
     const py::gil_scoped_acquire python;
     try {

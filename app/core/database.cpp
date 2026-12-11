@@ -68,6 +68,8 @@ std::vector<Row> Database::run(const char *statement, const std::vector<Value> &
             bound = sqlite3_bind_double(prepared.handle, position, *real);
         else if (const Text *text = std::get_if<Text>(&parameter))
             bound = sqlite3_bind_text(prepared.handle, position, text->data(), static_cast<int>(text->size()), SQLITE_TRANSIENT);
+        else if (const Bytes *bytes = std::get_if<Bytes>(&parameter))
+            bound = sqlite3_bind_blob(prepared.handle, position, bytes->data.data(), static_cast<int>(bytes->data.size()), SQLITE_TRANSIENT);
         else
             bound = sqlite3_bind_null(prepared.handle, position);
         if (bound != SQLITE_OK)
