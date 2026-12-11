@@ -1,5 +1,6 @@
 // app.core.api: the C++ core as the Python code sees it. Python imports it like any other module
 // of app/core; tools/build_ui.py builds it.
+#include "arrival.h"
 #include "binding.h"
 #include "cache.h"
 #include "checks.h"
@@ -950,6 +951,17 @@ PYBIND11_MODULE(api, module) {
                "A name as words: split at punctuation, at a capital after a small letter and between letters and numbers.");
     module.def("keyword_found", [](py::handle keyword, py::handle words) { return keyword_found(said(keyword), said(words)); },
                py::arg("keyword"), py::arg("text"), "Whether a keyword or phrase is found in readable text.");
+
+    py::class_<ArrivalWatch>(module, "ArrivalWatch", "Remembers what a watched folder held, so only files that arrive later are filed.")
+        .def(py::init<>())
+        .def("reset", &ArrivalWatch::reset)
+        .def("note_present", [](ArrivalWatch &self, py::handle root) { self.note_present(fs(root)); }, py::arg("root"))
+        .def("ready", [](ArrivalWatch &self, py::handle root, const py::object &patterns, bool shortcuts_movable, bool executables_movable) {
+            const auto [names, waiting] = self.ready(fs(root), texts_of(patterns), shortcuts_movable, executables_movable);
+            return py::make_tuple(texts(names), waiting);
+        }, py::arg("root"), py::arg("patterns"), py::kw_only(), py::arg("shortcuts_movable"), py::arg("executables_movable"),
+             "(names of new files that may be filed now, whether any file is still being written).\n"
+             "A file counts as finished once its size is the same on two checks.");
 
     py::class_<Preparation>(module, "Preparation", "The files of an inventory that may be organized, each with what was read from it.")
         .def(py::init([](const py::object &progress_cb, const py::object &cancelled, py::handle cache_path, bool shortcuts_movable,

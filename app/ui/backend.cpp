@@ -122,7 +122,7 @@ void Backend::start() {
             const py::module_ core = py::module_::import("app.core.api");
             objects->planAction = core.attr("PlanAction");
             objects->organizationPlan = core.attr("OrganizationPlan");
-            objects->arrivals = py::module_::import("app.core.arrival").attr("ArrivalWatch")();
+            objects->arrivals = core.attr("ArrivalWatch")();
             ready = true;
         } catch (py::error_already_set &error) {
             failure = error.matches(PyExc_RuntimeError) ? toText(error.value()) : QString::fromStdString(error.what());
