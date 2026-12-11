@@ -2,7 +2,7 @@
 # The core, C++ as well, is built with it as the Python module app.core.api.
 # Build with `python tools/build_ui.py`.
 cmake_minimum_required(VERSION 3.21)
-project(QuickFiles LANGUAGES CXX)
+project(QuickFiles LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -46,10 +46,26 @@ target_link_libraries(quickfiles PRIVATE quickfiles_ui)
 # A packaged program finds Qt and Python in the folders shipped beside it (release/package.py).
 set_target_properties(quickfiles PROPERTIES WIN32_EXECUTABLE TRUE BUILD_RPATH "\$ORIGIN/lib;\$ORIGIN/python/lib")
 
+# SQLite is compiled in from its single-file source.
+include(FetchContent)
+FetchContent_Declare(sqlite
+  URL https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip
+  URL_HASH SHA3_256=d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214
+  DOWNLOAD_EXTRACT_TIMESTAMP ON
+)
+FetchContent_MakeAvailable(sqlite)
+find_package(Threads REQUIRED)
+add_library(sqlite STATIC ${sqlite_SOURCE_DIR}/sqlite3.c)
+target_include_directories(sqlite PUBLIC ${sqlite_SOURCE_DIR})
+target_compile_definitions(sqlite PRIVATE SQLITE_OMIT_LOAD_EXTENSION SQLITE_DEFAULT_MEMSTATUS=0)
+set_target_properties(sqlite PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
+target_link_libraries(sqlite PRIVATE Threads::Threads)
+
 # The core: plain C++ that takes its text functions from QtCore and knows nothing of Python.
 add_library(quickfiles_core STATIC
   app/core/blocked_paths.cpp
   app/core/core.cpp
+  app/core/database.cpp
   app/core/folders.cpp
   app/core/hash.cpp
   app/core/json.cpp
@@ -61,7 +77,7 @@ add_library(quickfiles_core STATIC
 target_include_directories(quickfiles_core PUBLIC app/core)
 target_compile_definitions(quickfiles_core PRIVATE QT_NO_CAST_FROM_ASCII)
 set_target_properties(quickfiles_core PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
-target_link_libraries(quickfiles_core PUBLIC Qt6::Core)
+target_link_libraries(quickfiles_core PUBLIC Qt6::Core PRIVATE sqlite)
 
 # The core as the Python module app.core.api, built into app/core where the backend imports it.
 pybind11_add_module(api MODULE app/core/module.cpp)
