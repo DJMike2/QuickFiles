@@ -286,8 +286,22 @@ PYBIND11_MODULE(api, module) {
         return py::tuple(parts);
     }, py::arg("value"), "The parts of a relative path, each a valid filename; either slash separates them.");
 
+    module.def("resolve_safe", [](py::handle path) { return path_object(resolve_safe(fs(path))); }, py::arg("path"),
+               "The path with the home folder written out and every link followed.");
+    module.def("blocked_roots", [] {
+        py::list roots;
+        for (const Text &root : blocked_roots())
+            roots.append(path_object(root));
+        return roots;
+    }, "The protected locations.");
     module.def("is_blocked", [](py::handle path) { return is_blocked(fs(path)); }, py::arg("path"),
                "Whether the path is in a protected location.");
+    module.def("validate_root_selection", [](py::handle root) {
+        const auto [selectable, reason] = validate_root_selection(fs(root));
+        return py::make_tuple(selectable, text(reason));
+    }, py::arg("root"), "Whether the folder may be selected, and the reason when it may not.");
+    module.def("is_link", [](py::handle path) { return is_link(fs(path)); }, py::arg("path"),
+               "A symbolic link or, on Windows, a junction.");
 
     module.def("checked_path", [](py::handle root, py::handle below) {
         if (!PyUnicode_Check(below.ptr()))

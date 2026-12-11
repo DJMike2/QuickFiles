@@ -17,8 +17,9 @@ import numpy as np
 
 from app.core.file_reading import read_content
 from app.ai.llm_server import LLMServerError
-from app.core.blocked_paths import resolve_safe, validate_root_selection
-from app.core.api import SEARCH_KINDS, checked_read_path, walk_read_check
+from app.core.api import (
+    SEARCH_KINDS, checked_read_path, resolve_safe, validate_root_selection, walk_read_check,
+)
 from app.core.inventory import FileEntry
 from app.core.search_scope import SearchScope
 
