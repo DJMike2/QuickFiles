@@ -177,9 +177,9 @@ FolderRecords folder_records(const Json &authorization) {
     return records;
 }
 
-FolderAuthorization::FolderAuthorization(Text resolved_root, const FolderRecords &records) : root(std::move(resolved_root)) {
-    for (const auto &[record_key, record] : records)
-        put(record_key, record);
+FolderAuthorization::FolderAuthorization(Text resolved_root, const FolderRecords &given) : root(std::move(resolved_root)) {
+    for (const auto &[record_key, record] : given)
+        records[record_key] = record;
 }
 
 // Which folders exist, and for each what shows that it is still the same directory.
@@ -187,7 +187,7 @@ Json FolderAuthorization::journal_state() const {
     if (journal_current)
         return {};
     Json state = Json::object();
-    for (const auto &[record_key, record] : order)
+    for (const auto &[record_key, record] : records)
         state.members.emplace_back(record_key, Json::object({{"identity", record.identity}}));
     return state;
 }
@@ -202,13 +202,12 @@ void FolderAuthorization::check(const Text &path, bool fresh, std::unordered_set
         Info info;
         if (!find(folder, info) || (checked && checked->count(folder_key)))
             continue;
-        const auto found = index.find(folder_key);
-        if (found == index.end())
+        const FolderRecord *record = records.find(folder_key);
+        if (!record)
             throw Failure::value("Folder was not authorized; scan again");
-        const FolderRecord &record = found->second->second;
         // fresh=false trusts the folder's record and only confirms it is the same directory.
-        const bool valid = fresh ? unchanged(folder, folder_key, record)
-                                 : record.state && entry_state(info) == *record.state;
+        const bool valid = fresh ? unchanged(folder, folder_key, *record)
+                                 : record->state && entry_state(info) == *record->state;
         if (!valid)
             throw Failure::value("Folder changed since preview; scan again");
         if (checked)
@@ -220,7 +219,7 @@ void FolderAuthorization::created(const Text &path) {
     const Listing listing = read_directory(path);
     if (!listing.entries.empty())
         throw Failure::value("New folder changed while applying");
-    put(key(path), record_of(listing));
+    records[key(path)] = record_of(listing);
     // The folder above holds the new entry as its next listing will tell it.
     at(key(parent_of(path))).entries[name_of(path)] = entry_state(entry_info(path));
     journal_current = false;
@@ -231,14 +230,12 @@ void FolderAuthorization::created(const Text &path) {
 void FolderAuthorization::removed(const Text &source) {
     forget(source);
     const Text own = key(source), inside = own + "/";
-    for (auto item = order.begin(); item != order.end();) {
-        if (item->first == own || item->first.compare(0, inside.size(), inside) == 0) {
-            index.erase(item->first);
-            item = order.erase(item);
-        } else {
-            ++item;
-        }
-    }
+    std::vector<Text> gone;
+    for (const auto &[record_key, record] : records)
+        if (record_key == own || starts_with(record_key, inside))
+            gone.push_back(record_key);
+    for (const Text &record_key : gone)
+        records.erase(record_key);
     journal_current = false;
     check(source);
 }
@@ -251,21 +248,11 @@ void FolderAuthorization::moved(const Text &source, const Text &destination) {
     check(destination, true, &checked);
 }
 
-void FolderAuthorization::put(const Text &record_key, FolderRecord record) {
-    const auto found = index.find(record_key);
-    if (found != index.end()) {
-        found->second->second = std::move(record);
-        return;
-    }
-    order.emplace_back(record_key, std::move(record));
-    index[record_key] = std::prev(order.end());
-}
-
 FolderRecord &FolderAuthorization::at(const Text &record_key) {
-    const auto found = index.find(record_key);
-    if (found == index.end())
+    FolderRecord *record = records.find(record_key);
+    if (!record)
         throw Failure::key(record_key);
-    return found->second->second;
+    return *record;
 }
 
 void FolderAuthorization::forget(const Text &path) {
