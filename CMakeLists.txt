@@ -46,6 +46,16 @@ target_link_libraries(quickfiles PRIVATE quickfiles_ui)
 # A packaged program finds Qt and Python in the folders shipped beside it (release/package.py).
 set_target_properties(quickfiles PROPERTIES WIN32_EXECUTABLE TRUE BUILD_RPATH "\$ORIGIN/lib;\$ORIGIN/python/lib")
 
+# The core: plain C++ that takes its text functions from QtCore and knows nothing of Python.
+add_library(quickfiles_core STATIC
+  app/core/core.cpp
+  app/core/text.cpp
+)
+target_include_directories(quickfiles_core PUBLIC app/core)
+target_compile_definitions(quickfiles_core PRIVATE QT_NO_CAST_FROM_ASCII)
+set_target_properties(quickfiles_core PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
+target_link_libraries(quickfiles_core PUBLIC Qt6::Core)
+
 # The backend's C++: a Python module, built into app/core where the backend imports it.
 pybind11_add_module(api MODULE
   app/core/module.cpp
