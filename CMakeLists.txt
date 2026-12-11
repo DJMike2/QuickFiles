@@ -127,7 +127,7 @@ set_target_properties(quickfiles_core PROPERTIES AUTOMOC OFF POSITION_INDEPENDEN
 target_link_libraries(quickfiles_core PUBLIC Qt6::Core PRIVATE sqlite ZLIB::ZLIBSTATIC pdfium)
 
 # The core as the Python module app.core.api, built into app/core where the backend imports it.
-pybind11_add_module(api MODULE app/core/module.cpp)
+pybind11_add_module(api MODULE app/core/module.cpp app/core/python_model.cpp)
 target_link_libraries(api PRIVATE quickfiles_core)
 set_target_properties(api PROPERTIES AUTOMOC OFF LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/app/core)
 foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)

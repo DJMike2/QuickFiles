@@ -25,6 +25,8 @@ py::object exception_of(const Failure &failure) {
     if (failure.origin)
         return *static_cast<py::object *>(failure.origin.get());
     const py::str message = text(failure.message);
+    if (dynamic_cast<const ModelFailure *>(&failure))
+        return py::module_::import("app.ai.llm_server").attr("LLMServerError")(message);
     switch (failure.kind) {
     case Failure::Os:
         if (!failure.error)
@@ -347,22 +349,34 @@ py::str text(const Text &value) {
     return py::reinterpret_steal<py::str>(decoded);
 }
 
+Text said(py::handle words) {
+    if (!PyUnicode_Check(words.ptr()))
+        throw py::type_error("Not text: " + Text(py::repr(words)));
+    Py_ssize_t size = 0;
+    if (const char *data = PyUnicode_AsUTF8AndSize(words.ptr(), &size))
+        return {data, static_cast<size_t>(size)};
+    PyErr_Clear();
+    return py::reinterpret_steal<py::bytes>(PyUnicode_AsEncodedString(words.ptr(), "utf-8", "replace"));
+}
+
 void fail(py::error_already_set &error) {
     if (error.matches(PyExc_InterruptedError))
         throw Interrupted(fs(py::str(error.value())));
     for (const auto &[type, kind] : {std::pair{PyExc_OSError, Failure::Os}, std::pair{PyExc_RuntimeError, Failure::Runtime},
                                      std::pair{PyExc_ValueError, Failure::Value}})
         if (error.matches(type)) {
-            // Python objects are released while Python is held.
-            const auto release = [](void *held) {
-                const py::gil_scoped_acquire python;
-                delete static_cast<py::object *>(held);
-            };
             const py::object number = py::getattr(error.value(), "errno", py::none());
-            throw Failure(kind, fs(py::str(error.value())), number.is_none() ? 0 : number.cast<int>(),
-                          std::shared_ptr<void>(new py::object(error.value()), release));
+            throw Failure(kind, fs(py::str(error.value())), number.is_none() ? 0 : number.cast<int>(), kept(error.value()));
         }
     throw;
+}
+
+std::shared_ptr<void> kept(py::handle exception) {
+    const auto release = [](void *held) {
+        const py::gil_scoped_acquire python;
+        delete static_cast<py::object *>(held);
+    };
+    return std::shared_ptr<void>(new py::object(py::reinterpret_borrow<py::object>(exception)), release);
 }
 
 bool halves(PyObject *integer, unsigned long long &low, unsigned long long &high) {
@@ -532,14 +546,7 @@ PYBIND11_MODULE(api, module) {
     module.def("size_text", [](long long size) { return text(size_text(size)); }, py::arg("size"),
                "A byte count as people read it: \"1.4 MB\".");
 
-    module.def("compact", [](const py::str &words) {
-        // Half a surrogate pair, which only a model's reply can hold, is read as "?".
-        Py_ssize_t size = 0;
-        if (const char *data = PyUnicode_AsUTF8AndSize(words.ptr(), &size))
-            return text(compact({data, static_cast<size_t>(size)}));
-        PyErr_Clear();
-        return text(compact(py::reinterpret_steal<py::bytes>(PyUnicode_AsEncodedString(words.ptr(), "utf-8", "replace"))));
-    }, py::arg("text"),
+    module.def("compact", [](const py::str &words) { return text(compact(said(words))); }, py::arg("text"),
                "PDF typography (curly quotes, ligatures, dashes) as plain characters, every run of whitespace as one space.");
     module.def("read_content", [](py::handle entry, long long read_limit, size_t max_chars, py::object cancelled) {
         const FileEntry file = file_of(entry);
