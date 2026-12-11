@@ -11,11 +11,11 @@ import sys
 import time
 
 from app.ai.prompts import FOLDER_ROLE_PROMPT
-from app.core.blocked_paths import checked_read_path, is_link, resolve_safe, validate_root_selection
+from app.core.blocked_paths import is_link, resolve_safe, validate_root_selection
+from app.core.checks import checked_read_path, is_valid_filename
 from app.core.file_state import identity
 from app.core.inventory import ScanInventory
 from app.core.location import describe_location, standard_folders
-from app.core.checks import is_valid_filename
 from app.core.cache import LocalCache, cache_key
 from app.core.file_kinds import size_text
 from app.core.scanner import Scanner
