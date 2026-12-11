@@ -21,7 +21,7 @@
 
 namespace {
 
-const char *const LOG = "app.core.search";
+constexpr const char *LOG = "app.core.search";
 
 // Bump when the indexed document format changes so cached vectors are rebuilt.
 const Text INDEX_FORMAT = "map3";
@@ -407,7 +407,7 @@ std::vector<std::pair<double, const Indexed *>> ranked(const std::vector<const I
             scores[index] += 1. / static_cast<double>(60 + ++rank);
         }
     }
-    const bool any_carries = std::find(carries.begin(), carries.end(), true) != carries.end();
+    const bool any_carries = std::find(carries.begin(), carries.end(), 1) != carries.end();
     std::vector<std::pair<double, const Indexed *>> best;
     for (const size_t index : highest_first(scores))
         if (!any_carries || carries[index])

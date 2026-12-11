@@ -39,9 +39,9 @@ and driver are also required. Linux builds run natively without Wine.
 **Requirements:** Python 3.10+ with its development headers, a C++17 compiler, CMake 3.21+ and the
 Qt 6 development files (Qt 6.12 is the last series that supports Windows 10).
 
-The window is a C++ program built with Qt; the organizer and search run in Python inside it.
-The checks the organizer runs for every file are C++ as well: a Python module, `app.core.api`,
-that `tools/build_ui.py` builds together with the window.
+The window is a C++ program built with Qt. The organizer and search are C++ as well: the files of
+`app/core`, which `tools/build_ui.py` builds together with the window as the Python module `app.core.api`.
+The model code in `app/ai` runs in Python inside the window.
 If Qt is not installed system-wide, `python tools/install_qt.py` downloads it (needs `pip install py7zr`)
 and prints its folder. Set `CMAKE_PREFIX_PATH` to that folder before building; on Windows also add
 its `bin` folder to `PATH` before running the program.
@@ -139,7 +139,7 @@ python tools/build_scanner.py --target windows --cxx x86_64-w64-mingw32-g++-posi
 <details>
 <summary><strong>Backend C++ module</strong></summary>
 
-The file-name, path, folder and plan checks are the C++ files of `app/core`. Rebuild after changing them:
+The organizer and search are the C++ files of `app/core`. Rebuild after changing them:
 
 ```sh
 python tools/build_ui.py

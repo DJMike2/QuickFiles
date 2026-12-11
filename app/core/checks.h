@@ -1,19 +1,17 @@
 // The checks every file, folder and plan passes before the organizer reads or moves anything.
 #pragma once
 
+#include "collections.h"
 #include "files.h"
 #include "plan.h"
 
-#include <list>
 #include <unordered_set>
 
 // ---- names (naming.cpp)
 
 // Whether the name can be a file's or folder's name on Windows and Linux alike.
 bool is_valid_filename(const Text &name);
-// The parts of a relative path, each a valid filename; either slash separates them.
-std::vector<Text> relative_parts(const Text &value);
-// "/".join(relative_parts(value))
+// A relative path with "/" between its parts, each a valid filename; either slash separates them as given.
 Text relative(const Text &value);
 
 // ---- protected locations (blocked_paths.cpp)
@@ -93,18 +91,14 @@ public:
     void moved(const Text &source, const Text &destination);
 
 private:
-    using Records = std::list<std::pair<Text, FolderRecord>>;  // in the order given, as a dict keeps them
-
     Text key(const Text &path) const;
-    void put(const Text &record_key, FolderRecord record);
     FolderRecord &at(const Text &record_key);
     void forget(const Text &path);
     const std::vector<std::pair<Text, Text>> &folders_above(const Text &path);
     bool unchanged(const Text &folder, const Text &folder_key, const FolderRecord &record);
 
     Text root;
-    Records order;
-    std::unordered_map<Text, Records::iterator> index;
+    Ordered<Text, FolderRecord> records;
     std::unordered_map<Text, std::vector<std::pair<Text, Text>>> chains;
     std::unordered_map<Text, double> read_at;
     bool journal_current = false, moving = false;

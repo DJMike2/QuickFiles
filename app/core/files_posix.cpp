@@ -312,16 +312,22 @@ void make_private_file(const Text &path) {
 }
 
 void make_folders(const Text &path) {
-    if (::mkdir(path.c_str(), 0777) == 0)
+    const char *folder = system_path(path);
+    if (::mkdir(folder, 0777) == 0)
         return;
     if (errno == ENOENT && parent_of(path) != path) {
-        make_folders(parent_of(path));
-        if (::mkdir(path.c_str(), 0777) == 0)
+        try {
+            make_folders(parent_of(path));
+        } catch (const Failure &failure) {
+            // As os.makedirs: what is in the way above shows in the error of the folder itself.
+            if (failure.error != EEXIST)
+                throw;
+        }
+        if (::mkdir(folder, 0777) == 0)
             return;
     }
     const int error = errno;
-    Info info;
-    if (!find(path, info) || !info.directory())
+    if (!is_folder(path))
         throw Failure::os(error, path);
 }
 

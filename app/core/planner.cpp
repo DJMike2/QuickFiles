@@ -9,7 +9,7 @@
 
 namespace {
 
-const char *const LOG = "app.core.planner";
+constexpr const char *LOG = "app.core.planner";
 // Titles, headings and identifying codes come first in a document; the beginning is enough to
 // say what a file is and keeps each request small.
 constexpr size_t DESCRIBE_CHARS = 1500;
@@ -28,7 +28,7 @@ std::vector<ExistingFolder> existing_folders(const ScanInventory &inventory) {
     std::map<Text, std::vector<Text>> names;
     for (const FileEntry &entry : inventory.entries)
         if (entry.depth)
-            names[entry.folder()].push_back(entry.filename());
+            names[folder_part(entry.rel_path)].push_back(name_part(entry.rel_path));
     std::vector<ExistingFolder> existing;
     for (const Text &path : inventory.directories) {
         const bool dump = std::find(inventory.dumps.begin(), inventory.dumps.end(), path) != inventory.dumps.end();
@@ -122,11 +122,7 @@ Text clear_name(const DescribedFile &file, const FileAnswer &answer) {
 // do not say; a thing from elsewhere (a nearby file's name) is dropped.
 void accept(DescribedFile &file, const FileAnswer &answer) {
     // The camera that took a picture is a fact about the file, not what the file is about.
-    Text camera;
-    if (const size_t lead = file.facts.find("camera: "); lead != NONE) {
-        const size_t begin = lead + 8;
-        camera = label_key(file.facts.substr(begin, file.facts.find(',', begin) - begin));
-    }
+    const Text camera = label_key(camera_named(file.facts));
     const Text own = label_key(file.name + file.facts);
     std::set<Text> seen;
     file.things.clear();

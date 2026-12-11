@@ -12,7 +12,7 @@
 
 namespace {
 
-const char *const LOG = "app.core.folder_policy";
+constexpr const char *LOG = "app.core.folder_policy";
 // The entries a folder is shown by, and those of the one folder a wrapper holds.
 constexpr size_t SHOWN = 24, SHOWN_INSIDE = 16;
 

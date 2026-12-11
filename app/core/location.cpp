@@ -15,7 +15,7 @@
 
 namespace {
 
-const char *const LOG = "app.core.location";
+constexpr const char *LOG = "app.core.location";
 
 // In the order of STANDARD_FOLDERS.
 constexpr QStandardPaths::StandardLocation LOCATIONS[] = {

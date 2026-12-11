@@ -1,21 +1,21 @@
 #include "file_reading.h"
 
 #include "constants.h"
+#include "collections.h"
 #include "files.h"
 #include "pdf.h"
+#include "program.h"
 #include "text.h"
 #include "zip.h"
 
-#include <QProcess>
 #include <QStandardPaths>
 
 #include <algorithm>
-#include <cstring>
 #include <unordered_map>
 
 namespace {
 
-const char *const LOG = "app.core.file_reading";
+constexpr const char *LOG = "app.core.file_reading";
 // How much of one file is read: plain text, the XML inside an Office file, and the text kept.
 constexpr size_t TEXT_BYTES = 32 * 1024, OFFICE_BYTES = 256 * 1024, TEXT_CHARS = 12000;
 constexpr size_t OFFICE_MEMBERS = 60;
@@ -170,7 +170,8 @@ Text without_tags(const Text &text) {
     return result;
 }
 
-// Whether an end tag of a paragraph or table row starts at text[at]: "</w:p>", "</row>", "</tr>".
+// The length of the end tag of a paragraph or table row that starts at text[at], 0 when none
+// does: "</w:p>", "</row>", "</tr>".
 size_t row_end(const Text &text, size_t at) {
     if (text.compare(at, 2, "</") != 0)
         return 0;
@@ -343,15 +344,7 @@ Text pdf_tool_text(const Text &path, int pages, const Cancelled &cancelled) {
     const QString tool = pdf_tool();
     if (tool.isEmpty())
         return "";
-    // Stopped outright when reading ends before the tool does.
-    struct Tool : QProcess {
-        ~Tool() override {
-            if (state() != NotRunning) {
-                kill();
-                waitForFinished(-1);
-            }
-        }
-    } process;
+    Program process;
     process.start(tool, {QStringLiteral("-f"), QStringLiteral("1"), QStringLiteral("-l"), QString::number(pages),
                          QStringLiteral("-nopgbrk"), QString::fromStdString(path), QStringLiteral("-")});
     const double deadline = monotonic() + PDF_TOOL_SECONDS_PER_PAGE * pages;
@@ -458,25 +451,6 @@ Text office_text(const Text &path, const Text &extension, const Cancelled &cance
     return text;
 }
 
-// collections.Counter: how often each name was seen.
-struct Counts {
-    std::vector<std::pair<Text, size_t>> seen;  // in the order first seen
-    std::unordered_map<Text, size_t> places;
-
-    void add(const Text &name) {
-        const auto [place, fresh] = places.emplace(name, seen.size());
-        if (fresh)
-            seen.emplace_back(name, 0);
-        ++seen[place->second].second;
-    }
-    // The most frequent first; equal counts stay in the order first seen.
-    std::vector<std::pair<Text, size_t>> most_common() const {
-        std::vector<std::pair<Text, size_t>> sorted = seen;
-        std::stable_sort(sorted.begin(), sorted.end(), [](const auto &one, const auto &other) { return one.second > other.second; });
-        return sorted;
-    }
-};
-
 // Member names from the ZIP index alone; nothing when the index is too large to parse. A listing
 // longer than the limit skips folders that merely wrap everything, collapses the remaining
 // folders to file counts and adds a count of file types, so a large archive is described by its
@@ -512,15 +486,9 @@ std::optional<Text> archive_summary(const Text &path, const Cancelled &cancelled
     for (const ZipMember &member : archive.members)
         if (!member.is_folder())
             names.push_back(member.name);
-    const auto joined_by = [](const std::vector<Text> &items, const char *separator, size_t limit = NONE) {
-        Text text;
-        for (size_t index = 0; index < std::min(items.size(), limit); ++index)
-            text += (index ? separator : "") + items[index];
-        return text;
-    };
-    Text text = "Archive member names (" + std::to_string(names.size()) + " file" + (names.size() == 1 ? "" : "s") + ")";
+    Text text = "Archive member names (" + std::to_string(names.size()) + " file" + plural(static_cast<long long>(names.size())) + ")";
     if (names.size() <= SUMMARY_NAMES)
-        return text + ": " + joined_by(names, ", ");
+        return text + ": " + join(names, ", ");
     std::vector<std::vector<Text>> paths;
     for (const Text &name : names) {
         paths.emplace_back();
@@ -538,8 +506,8 @@ std::optional<Text> archive_summary(const Text &path, const Cancelled &cancelled
     while (wraps_all())
         ++depth;
     if (depth)
-        text += ", all inside " + joined_by(paths[0], "/", depth) + "/";
-    Counts folders, types;
+        text += ", all inside " + join(paths[0], "/", depth) + "/";
+    Counter<Text> folders, types;
     std::vector<Text> files;
     for (const std::vector<Text> &parts : paths) {
         if (parts.size() > depth + 1)
@@ -553,14 +521,13 @@ std::optional<Text> archive_summary(const Text &path, const Cancelled &cancelled
     for (const auto &[folder, files_inside] : folders.most_common())
         entries.push_back(folder + " (" + std::to_string(files_inside) + " files)");
     entries.insert(entries.end(), files.begin(), files.end());
-    text += ": " + joined_by(entries, ", ", SUMMARY_NAMES);
+    text += ": " + join(entries, ", ", SUMMARY_NAMES);
     if (entries.size() > SUMMARY_NAMES)
         text += ", and " + std::to_string(entries.size() - SUMMARY_NAMES) + " more";
     std::vector<Text> kinds;
-    for (const auto &[kind, files_of_kind] : types.most_common())
-        if (kinds.size() < 8)
-            kinds.push_back(kind + " " + std::to_string(files_of_kind));
-    return text + "\nFile types: " + joined_by(kinds, ", ");
+    for (const auto &[kind, files_of_kind] : types.most_common(8))
+        kinds.push_back(kind + " " + std::to_string(files_of_kind));
+    return text + "\nFile types: " + join(kinds, ", ");
 }
 
 // ---- plain text

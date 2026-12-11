@@ -3,11 +3,11 @@
 
 #include "checks.h"
 #include "constants.h"
+#include "program.h"
 #include "text.h"
 
 #include <QDir>
 #include <QFile>
-#include <QProcess>
 #include <QTemporaryDir>
 
 #include <algorithm>
@@ -62,16 +62,6 @@ struct Scratch {
             std::this_thread::sleep_for(std::chrono::milliseconds(50 * attempt));
     }
     QString file(const char *name) const { return folder.filePath(QString::fromLatin1(name)); }
-};
-
-// The program reads only, so it is stopped outright when the scan ends before it does.
-struct Program : QProcess {
-    ~Program() override {
-        if (state() != NotRunning) {
-            kill();
-            waitForFinished(-1);
-        }
-    }
 };
 
 // What the program wrote about its errors, as far as a log line holds it.
@@ -253,7 +243,7 @@ void Scanner::add(const Json &record, const Text &kind, ScanInventory &inventory
     }
     FileEntry entry;
     entry.rel_path = path;
-    const Text name = entry.filename();
+    const Text name = name_part(entry.rel_path);
     const size_t dot = name.rfind('.');
     entry.extension = dot == NONE ? "" : lower(name.substr(dot));
     entry.abs_path = item_path(root, path);

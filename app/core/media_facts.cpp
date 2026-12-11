@@ -462,3 +462,13 @@ Text media_facts(const Text &path, const Text &extension, const RecordingFacts &
     const bool video = extensions_of("video").count(kind);
     return recording_facts && (video || extensions_of("audio").count(kind)) ? recording_facts(path, video) : "";
 }
+
+Text camera_named(const Text &facts) {
+    static const Text lead = "camera: ";
+    for (size_t at = facts.find(lead); at != NONE; at = facts.find(lead, at + 1)) {
+        const size_t begin = at + lead.size(), end = std::min(facts.find(',', begin), facts.size());
+        if (end > begin)
+            return facts.substr(begin, end - begin);
+    }
+    return "";
+}

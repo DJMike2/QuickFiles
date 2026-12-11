@@ -11,7 +11,7 @@
 
 namespace {
 
-const char *const LOG = "app.core.preparation";
+constexpr const char *LOG = "app.core.preparation";
 
 // Results that stay true while a file and the available readers are unchanged. A scanned PDF can
 // take seconds to show that it has no text, so that answer is kept too; failed reads are not.
@@ -75,7 +75,7 @@ std::vector<PreparedFile> Preparation::prepare(const ScanInventory &inventory, c
         const FileEntry &entry = *listed;
         check();
         // The loose files, and the files put aside in a dump; a kept folder's files stay.
-        const bool stays = entry.depth && !dumps.count(entry.folder());
+        const bool stays = entry.depth && !dumps.count(folder_part(entry.rel_path));
         if (stays || (only_files && !only_files->count(entry.rel_path)))
             continue;
         try {
@@ -109,7 +109,7 @@ std::vector<PreparedFile> Preparation::prepare(const ScanInventory &inventory, c
             else if (entry.extension == ".pdf" && evidence.status == "no_text")
                 file.basis = "scan";
             file.id = static_cast<int>(files.size()) + 1;
-            file.name = entry.filename();
+            file.name = name_part(entry.rel_path);
             file.rel_path = entry.rel_path;
             file.size = state.size;
             file.modified = modified_seconds(state);

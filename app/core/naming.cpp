@@ -43,27 +43,6 @@ bool valid(const Characters &path, size_t begin, size_t end) {
     return !RESERVED.count(upper(utf8(path.substr(begin, stem_end - begin))));
 }
 
-// Calls part(begin, end) for each part of a relative path; false as soon as one answers false.
-template <typename Part> bool each_part(const Characters &path, Part &&part) {
-    size_t begin = 0;
-    for (size_t index = 0; index <= path.size(); ++index) {
-        if (index < path.size() && path[index] != '/' && path[index] != '\\')
-            continue;
-        if (!part(begin, index))
-            return false;
-        begin = index + 1;
-    }
-    return true;
-}
-
-// The characters of a relative path whose every part is a valid name.
-Characters checked_relative(const Text &value) {
-    Characters path = characters(value);
-    if (!each_part(path, [&](size_t begin, size_t end) { return valid(path, begin, end); }))
-        throw Failure::value("Invalid relative path: " + repr(value));
-    return path;
-}
-
 }  // namespace
 
 bool is_valid_filename(const Text &name) {
@@ -71,18 +50,15 @@ bool is_valid_filename(const Text &name) {
     return valid(path, 0, path.size());
 }
 
-std::vector<Text> relative_parts(const Text &value) {
-    const Characters path = checked_relative(value);
-    std::vector<Text> parts;
-    each_part(path, [&](size_t begin, size_t end) {
-        parts.push_back(utf8(path.substr(begin, end - begin)));
-        return true;
-    });
-    return parts;
-}
-
 Text relative(const Text &value) {
-    checked_relative(value);
+    const Characters path = characters(value);
+    for (size_t begin = 0, index = 0; index <= path.size(); ++index) {
+        if (index < path.size() && path[index] != '/' && path[index] != '\\')
+            continue;
+        if (!valid(path, begin, index))
+            throw Failure::value("Invalid relative path: " + repr(value));
+        begin = index + 1;
+    }
     Text normalized = value;
     std::replace(normalized.begin(), normalized.end(), '\\', '/');
     return normalized;

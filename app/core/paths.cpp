@@ -321,5 +321,5 @@ bool WalkCheck::allowed(const Text &relative, const Text &path) const {
     for (const Text &prefix : prefixes)
         if (starts_with(folder, prefix))
             return false;
-    return !protected_filename(relative.substr(relative.rfind('/') + 1)) && (!WINDOWS || file_block_reason(path).empty());
+    return !protected_filename(name_part(relative)) && (!WINDOWS || file_block_reason(path).empty());
 }

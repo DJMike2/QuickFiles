@@ -12,3 +12,5 @@ using RecordingFacts = std::function<Text(const Text &path, bool video)>;
 
 // One line of facts for a picture, video or sound file; "" for any other file or none found.
 Text media_facts(const Text &path, const Text &extension, const RecordingFacts &recording_facts = nullptr);
+// The camera a line of facts names after "camera: ", up to the next comma; "" when it names none.
+Text camera_named(const Text &facts);

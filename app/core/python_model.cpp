@@ -24,13 +24,6 @@ bool truth(py::handle value) {
     return PyObject_IsTrue(value.ptr()) == 1;
 }
 
-py::list listed(const std::vector<Text> &values) {
-    py::list items;
-    for (const Text &value : values)
-        items.append(text(value));
-    return items;
-}
-
 class PythonModel : public Model {
 public:
     PythonModel(py::object runtime, py::object progress, py::object cancelled)
@@ -147,7 +140,7 @@ public:
     std::vector<Text> review_search_terms(const Text &subject, const std::vector<Text> &terms) override {
         const py::gil_scoped_acquire python;
         std::vector<Text> chosen;
-        for (const py::handle term : asked("review_search_terms", text(subject), listed(terms), progress, cancelled))
+        for (const py::handle term : asked("review_search_terms", text(subject), texts(terms), progress, cancelled))
             chosen.push_back(said(term));
         return chosen;
     }
@@ -173,7 +166,7 @@ public:
     std::vector<Text> describe_search_folders(const std::vector<Text> &evidence) override {
         const py::gil_scoped_acquire python;
         std::vector<Text> roles;
-        for (const py::handle folder : asked("describe_search_folders", listed(evidence), progress, cancelled))
+        for (const py::handle folder : asked("describe_search_folders", texts(evidence), progress, cancelled))
             roles.push_back(said(folder["role"]));
         return roles;
     }
@@ -210,13 +203,13 @@ public:
         const py::gil_scoped_acquire python;
         asked(embeddings.attr("prestart"), cancelled);
     }
-    std::vector<std::vector<float>> embed(const std::vector<Text> &texts, bool query) override {
+    std::vector<std::vector<float>> embed(const std::vector<Text> &inputs, bool query) override {
         const py::gil_scoped_acquire python;
         const py::object embed = embeddings.attr("embed");
-        const py::object answer = query ? asked(embed, listed(texts), status, progress, cancelled, py::arg("query") = true)
-                                        : asked(embed, listed(texts), status, progress, cancelled);
+        const py::object answer = query ? asked(embed, texts(inputs), status, progress, cancelled, py::arg("query") = true)
+                                        : asked(embed, texts(inputs), status, progress, cancelled);
         const auto rows = py::array_t<float, py::array::c_style | py::array::forcecast>::ensure(answer);
-        if (!rows || rows.ndim() != 2 || static_cast<size_t>(rows.shape(0)) != texts.size())
+        if (!rows || rows.ndim() != 2 || static_cast<size_t>(rows.shape(0)) != inputs.size())
             throw ModelFailure("The search model returned invalid vectors");
         std::vector<std::vector<float>> vectors;
         for (py::ssize_t row = 0; row < rows.shape(0); ++row)
