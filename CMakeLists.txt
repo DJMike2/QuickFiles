@@ -51,6 +51,7 @@ pybind11_add_module(checks MODULE
   app/core/native/module.cpp
   app/core/native/naming.cpp
   app/core/native/paths.cpp
+  app/core/native/folders.cpp
 )
 # It uses no Qt, so it needs no meta-object code.
 set_target_properties(checks PROPERTIES AUTOMOC OFF LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/app/core)

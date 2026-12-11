@@ -5,10 +5,9 @@ from pathlib import Path
 
 from app.core import duplicates
 from app.core.blocked_paths import resolve_safe
-from app.core.checks import checked_path
+from app.core.checks import FolderAuthorization, checked_path
 from app.core.executor import safe_move
 from app.core.file_state import file_hash, identity
-from app.core.folder_policy import FolderAuthorization
 
 log = logging.getLogger(__name__)
 

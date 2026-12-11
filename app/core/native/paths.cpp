@@ -200,6 +200,14 @@ bool within(const Text &path, const Text &root) {
     return path.size() == root.size() || root.back() == SEPARATOR || path[root.size()] == SEPARATOR;
 }
 
+Text item_key(const Text &relative) {
+    Text key = !WINDOWS ? relative
+               : ascii(relative) ? lowered(relative)
+               : fs(py::module_::import("os").attr("path").attr("normcase")(text(relative)));
+    std::replace(key.begin(), key.end(), '\\', '/');
+    return key;
+}
+
 bool is_link(const Text &path) {
     Info info;
     return find(path, info, false) && (info.symlink() || info.junction);

@@ -1,6 +1,8 @@
 // The file system on Linux: system calls, answered the way Python's os and pathlib answer.
 #include "checks.h"
 
+#include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -14,12 +16,48 @@ namespace {
 Info info_from(const struct stat &status) {
     Info info;
     info.mode = status.st_mode;
+    info.device = status.st_dev;
+    info.inode = status.st_ino;
+    info.size = status.st_size;
+    info.modified = static_cast<long long>(status.st_mtim.tv_sec) * 1000000000LL + status.st_mtim.tv_nsec;
+    info.changed = static_cast<long long>(status.st_ctim.tv_sec) * 1000000000LL + status.st_ctim.tv_nsec;
     return info;
 }
 
 bool has_null(const Text &path) {
     return path.find('\0') != NONE;
 }
+
+// An open directory that closes itself.
+struct Directory {
+    explicit Directory(const Text &path) : handle(has_null(path) ? nullptr : ::opendir(path.c_str())) {
+        if (has_null(path))
+            throw Failure::value("embedded null byte");
+        if (!handle)
+            throw Failure::os(errno, path);
+    }
+    ~Directory() { ::closedir(handle); }
+    Directory(const Directory &) = delete;
+    Directory &operator=(const Directory &) = delete;
+
+    // The next entry's name, or null at the end.
+    const char *next(const Text &path) {
+        while (true) {
+            errno = 0;
+            const dirent *entry = ::readdir(handle);
+            if (!entry) {
+                if (errno)
+                    throw Failure::os(errno, path);
+                return nullptr;
+            }
+            const char *name = entry->d_name;
+            if (name[0] != '.' || (name[1] && (name[1] != '.' || name[2])))
+                return name;
+        }
+    }
+
+    DIR *handle;
+};
 
 // ---- Path.resolve(), after posixpath.realpath
 
@@ -171,6 +209,15 @@ bool find(const Text &path, Info &info, bool follow) {
     throw Failure::os(errno, path);
 }
 
+Info info_of(const Text &path) {
+    if (has_null(path))
+        throw Failure::value("embedded null byte");
+    struct stat status;
+    if (::stat(path.c_str(), &status) != 0)
+        throw Failure::os(errno, path);
+    return info_from(status);
+}
+
 Text resolve(const Text &path) {
     if (has_null(path))
         throw Failure::value("embedded null byte");
@@ -190,4 +237,24 @@ Text resolve(const Text &path) {
     if (::stat(real.c_str(), &status) != 0 && errno == ELOOP)
         throw Failure::runtime(fs(py::str("Symlink loop from {!r}").format(text(real))));
     return real;
+}
+
+std::vector<Text> list_names(const Text &path) {
+    Directory directory(path);
+    std::vector<Text> names;
+    while (const char *name = directory.next(path))
+        names.emplace_back(name);
+    return names;
+}
+
+std::vector<std::pair<Text, Info>> list_entries(const Text &path) {
+    Directory directory(path);
+    std::vector<std::pair<Text, Info>> entries;
+    while (const char *name = directory.next(path)) {
+        struct stat status;
+        if (::fstatat(::dirfd(directory.handle), name, &status, AT_SYMLINK_NOFOLLOW) != 0)
+            throw Failure::os(errno, joined(path, name));
+        entries.emplace_back(name, info_from(status));
+    }
+    return entries;
 }

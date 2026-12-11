@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstring>
+#include <memory>
 
 py::object exception_of(const Failure &failure) {
     if (failure.raised)
@@ -16,6 +17,8 @@ py::object exception_of(const Failure &failure) {
         return py::handle(PyExc_OSError)(failure.error, std::strerror(failure.error), message);
     case Failure::Runtime:
         return py::handle(PyExc_RuntimeError)(message);
+    case Failure::Key:
+        return py::handle(PyExc_KeyError)(message);
     default:
         return py::handle(PyExc_ValueError)(message);
     }
@@ -35,6 +38,27 @@ py::module_ blocked_paths() {
 
 double monotonic() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+bool halves(PyObject *integer, unsigned long long &low, unsigned long long &high) {
+    if (!PyLong_Check(integer))
+        return false;
+    int overflow = 0;
+    const long long value = PyLong_AsLongLongAndOverflow(integer, &overflow);
+    if (!overflow) {
+        low = static_cast<unsigned long long>(value);
+        high = value < 0 ? ~0ULL : 0;
+        return true;
+    }
+    if (overflow < 0)
+        return false;
+    low = PyLong_AsUnsignedLongLongMask(integer);
+    const py::object upper = py::reinterpret_steal<py::object>(PyNumber_Rshift(integer, py::int_(64).ptr()));
+    high = PyLong_AsUnsignedLongLong(upper.ptr());
+    if (!PyErr_Occurred())
+        return true;
+    PyErr_Clear();  // wider than 128 bits
+    return false;
 }
 
 PYBIND11_MODULE(checks, module) {
@@ -71,4 +95,29 @@ PYBIND11_MODULE(checks, module) {
                "folders this accepts. Those are real folders inside the root, so an entry resolves to itself\n"
                "unless it is a link, and only protected locations inside the root can contain it. Returns\n"
                "allowed(relative, path) for the entry's path below the root and its full path.");
+
+    module.def("directory_state", [](py::handle folder) { return directory_state(fs(folder)); }, py::arg("path"),
+               "The folder's identity and the state of every entry directly inside it.");
+    // Read at each check, so it can be changed while the program runs.
+    module.attr("COMPLETE_CHECK_SECONDS") = 2.0;
+    py::class_<FolderAuthorization>(module, "FolderAuthorization")
+        .def(py::init([](py::handle root, py::handle records) {
+            const py::object folder = py::module_::import("pathlib").attr("Path")(root);
+            return std::make_unique<FolderAuthorization>(fs(blocked_paths().attr("resolve_safe")(folder)), records);
+        }), py::arg("root"), py::arg("records"))
+        .def("journal_state", &FolderAuthorization::journal_state)
+        .def("journal_saved", &FolderAuthorization::journal_saved,
+             "The journal now holds journal_state(); it is saved again once a folder is created or removed.")
+        .def("begin_moves", &FolderAuthorization::begin_moves,
+             "Apply has checked the whole plan against every folder and starts moving. Each file is\n"
+             "still checked by itself right before its move; see COMPLETE_CHECK_SECONDS for its folders.")
+        .def("check", [](FolderAuthorization &self, py::handle item, bool fresh, py::object checked) {
+            Checked confirmed{nullptr, checked.is_none() ? py::object() : checked};
+            self.check(fs(item), fresh, confirmed);
+        }, py::arg("path"), py::kw_only(), py::arg("fresh") = true, py::arg("checked") = py::none())
+        .def("created", [](FolderAuthorization &self, py::handle folder) { self.created(fs(folder)); }, py::arg("path"))
+        .def("removed", [](FolderAuthorization &self, py::handle source) { self.removed(fs(source)); }, py::arg("source"))
+        .def("moved", [](FolderAuthorization &self, py::handle source, py::handle destination) {
+            self.moved(fs(source), fs(destination));
+        }, py::arg("source"), py::arg("destination"));
 }
