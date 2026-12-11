@@ -13,6 +13,8 @@ Characters characters(const Text &text);
 Text utf8(const Characters &characters);
 // len(str)
 size_t length(const Text &text);
+// bytes.decode("utf-8", "replace"): what is not UTF-8 becomes U+FFFD.
+Text decoded(std::string_view bytes);
 
 bool ascii(const Text &text);
 // The ASCII letters lowered: lower() and casefold() for a text known to be ASCII.
@@ -23,8 +25,13 @@ Text upper(const Text &text);
 Text casefold(const Text &text);
 // str.isspace() for one character
 bool is_space(char32_t character);
+// str.strip()
+Text strip(const Text &text);
 // repr(str)
 Text repr(const Text &text);
+// fnmatch.translate(pattern) without its "(?s:" and ")\Z" frame: the shell pattern as a regular
+// expression.
+Text glob_expression(const Text &pattern);
 
 bool starts_with(const Text &text, std::string_view prefix);
 bool ends_with(const Text &text, std::string_view suffix);
