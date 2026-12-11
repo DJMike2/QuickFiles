@@ -2,7 +2,7 @@
 from pathlib import PurePosixPath
 import re
 
-from app.constants import SEARCH_KINDS
+from app.core.api import SEARCH_KINDS
 
 KINDS = ('code', 'presentation', 'spreadsheet', 'image', 'audio', 'video', 'archive',
          'ai model', 'disk image', 'document', 'installer', 'shortcut')

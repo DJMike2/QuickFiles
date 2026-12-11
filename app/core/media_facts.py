@@ -5,7 +5,7 @@ its own name; a music file carries its title, artist and album. These are read f
 header only, never by decoding it, and a file that cannot be read simply has no facts."""
 import logging
 
-from app.constants import SEARCH_KINDS
+from app.core.api import SEARCH_KINDS
 
 log = logging.getLogger(__name__)
 # EXIF: camera maker, camera model, last change, the block of camera settings, and inside it the moment of exposure.

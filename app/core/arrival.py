@@ -1,7 +1,7 @@
 """Which new files in a watched folder are finished and may be filed."""
 import fnmatch
 
-from app.constants import (
+from app.core.api import (
     CONSERVATIVE_EXTENSIONS, EXECUTABLE_EXTENSIONS, PARTIAL_DOWNLOAD_EXTENSIONS, SHORTCUT_EXTENSIONS,
 )
 

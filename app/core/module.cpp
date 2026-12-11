@@ -1,6 +1,7 @@
 // app.core.api: the C++ core as the Python code sees it. Python imports it like any other module
 // of app/core; tools/build_ui.py builds it.
 #include "checks.h"
+#include "constants.h"
 #include "python.h"
 
 #include <cstring>
@@ -26,6 +27,13 @@ py::object exception_of(const Failure &failure) {
 
 py::object path_object(const Text &path) {
     return py::module_::import("pathlib").attr("Path")(text(path));
+}
+
+py::set extension_set(const Extensions &extensions) {
+    py::set values;
+    for (const Text &extension : extensions)
+        values.add(text(extension));
+    return values;
 }
 
 // ---- JSON values: None, bool, int, float, str, list and dict
@@ -250,6 +258,17 @@ PYBIND11_MODULE(api, module) {
             PyErr_SetObject(py::type::handle_of(exception).ptr(), exception.ptr());
         }
     });
+
+    module.attr("APP_DATA_DIR_NAME") = APP_DATA_DIR_NAME;
+    py::dict search_kinds;
+    for (const auto &[kind, extensions] : SEARCH_KINDS)
+        search_kinds[text(kind)] = extension_set(extensions);
+    module.attr("SEARCH_KINDS") = search_kinds;
+    module.attr("SHORTCUT_EXTENSIONS") = extension_set(SHORTCUT_EXTENSIONS);
+    module.attr("EXECUTABLE_EXTENSIONS") = extension_set(EXECUTABLE_EXTENSIONS);
+    module.attr("PARTIAL_DOWNLOAD_EXTENSIONS") = extension_set(PARTIAL_DOWNLOAD_EXTENSIONS);
+    module.attr("CONSERVATIVE_EXTENSIONS") = extension_set(CONSERVATIVE_EXTENSIONS);
+    module.attr("READABLE_EXTENSIONS") = extension_set(READABLE_EXTENSIONS);
 
     module.def("is_valid_filename", [](py::handle name) {
         if (PyUnicode_Check(name.ptr()))

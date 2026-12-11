@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from app import host
-from app.constants import APP_DATA_DIR_NAME
+from app.core.api import APP_DATA_DIR_NAME
 
 DEFAULTS = {
     "theme": "light",

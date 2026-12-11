@@ -5,8 +5,7 @@ import shutil
 import sys
 
 from app.core.file_reading import ContentEvidence, extract_evidence
-from app.constants import EXECUTABLE_EXTENSIONS, SEARCH_KINDS, SHORTCUT_EXTENSIONS
-from app.core.api import checked_path
+from app.core.api import EXECUTABLE_EXTENSIONS, SEARCH_KINDS, SHORTCUT_EXTENSIONS, checked_path
 from app.core.file_state import identity
 from app.core.media_facts import media_facts
 from app.core.cache import LocalCache, cache_key

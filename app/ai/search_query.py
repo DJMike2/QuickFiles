@@ -8,7 +8,7 @@ import json
 import math
 import re
 
-from app.constants import SEARCH_KINDS
+from app.core.api import SEARCH_KINDS
 from app.ai.prompts import (SEARCH_QUERY_PROMPT, SEARCH_COMPACT_PROMPT, SEARCH_CALENDAR_PROMPT,
                             SEARCH_SIZE_PROMPT, SEARCH_SUBJECT_PROMPT, SEARCH_ORDER_PROMPT,
                             SEARCH_PHRASE_PROMPT, SEARCH_CONTENT_CHECK)

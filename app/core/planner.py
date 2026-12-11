@@ -21,8 +21,7 @@ from app.ai import media
 from app.ai.llm_server import LLMServerError
 from app.ai.prompts import FILE_PROMPT, ORGANIZER_PROMPTS
 from app.core.plan import OrganizationPlan, PlanAction
-from app.constants import SEARCH_KINDS
-from app.core.api import Validator, checked_path, is_valid_filename
+from app.core.api import SEARCH_KINDS, Validator, checked_path, is_valid_filename
 from app.core.file_kinds import size_text, type_label
 from app.core import duplicates
 from app.core.file_state import identity
