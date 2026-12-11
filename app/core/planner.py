@@ -23,9 +23,8 @@ from app.ai.prompts import FILE_PROMPT, ORGANIZER_PROMPTS
 from app.core.plan import OrganizationPlan, PlanAction
 from app.core.api import (
     SEARCH_KINDS, LocalCache, Validator, cache_key, checked_path, content_hash, find_duplicates, identity,
-    is_valid_filename,
+    is_valid_filename, size_text, type_label,
 )
-from app.core.file_kinds import size_text, type_label
 from app.core.folder_policy import FolderPolicy
 from app.core import grouping
 from app.core.grouping import Grouping, folder_name, label_key, series_of

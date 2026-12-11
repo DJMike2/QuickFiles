@@ -7,6 +7,7 @@
 #include "database.h"
 #include "duplicates.h"
 #include "executor.h"
+#include "file_kinds.h"
 #include "location.h"
 #include "scanner.h"
 #include "undo.h"
@@ -483,6 +484,15 @@ PYBIND11_MODULE(api, module) {
                "{duplicate path: the path kept in its place} among the given files and folders. Of equal\n"
                "items the one with the shortest name is kept (\"report.pdf\" over \"report (1).pdf\").\n"
                "hashed: content_hash, or a caller's version of it that remembers unchanged files.");
+
+    module.def("kind_of", [](py::handle extension) { return text(kind_of(fs(extension))); }, py::arg("extension"),
+               "The broad kind of the files with that extension, such as 'image'; 'unknown' for any other.");
+    module.def("type_label", [](py::handle name, bool is_dir, bool executable) {
+        return text(type_label(fs(name), is_dir, executable));
+    }, py::arg("name"), py::kw_only(), py::arg("is_dir") = false, py::arg("executable") = false,
+               "A specific type for people, such as \"PDF document\" or \"ZIP archive\", from the name alone.");
+    module.def("size_text", [](long long size) { return text(size_text(size)); }, py::arg("size"),
+               "A byte count as people read it: \"1.4 MB\".");
 
     module.def("scanner_binary", [] { return path_object(scanner_binary()); },
                "The scanner program; packaged apps must include core/win32/bin.");

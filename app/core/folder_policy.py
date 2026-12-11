@@ -10,11 +10,10 @@ import sys
 from app.ai.prompts import FOLDER_ROLE_PROMPT
 from app.core.api import (
     LocalCache, Scanner, cache_key, checked_read_path, directory_state, identity, is_link, is_valid_filename, resolve_safe,
-    validate_root_selection,
+    size_text, validate_root_selection,
 )
 from app.core.inventory import ScanInventory
 from app.core.location import describe_location, standard_folders
-from app.core.file_kinds import size_text
 from app.logging_setup import log_stage
 
 log = logging.getLogger(__name__)

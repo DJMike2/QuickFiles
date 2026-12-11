@@ -74,6 +74,7 @@ add_library(quickfiles_core STATIC
   app/core/database.cpp
   app/core/duplicates.cpp
   app/core/executor.cpp
+  app/core/file_kinds.cpp
   app/core/folders.cpp
   app/core/hash.cpp
   app/core/journal.cpp
