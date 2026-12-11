@@ -1,8 +1,8 @@
 // app.core.api: the C++ core as the Python code sees it. Python imports it like any other module
 // of app/core; tools/build_ui.py builds it.
+#include "binding.h"
 #include "checks.h"
 #include "constants.h"
-#include "python.h"
 
 #include <cstring>
 

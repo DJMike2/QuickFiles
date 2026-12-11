@@ -1,8 +1,8 @@
 // The file system on Windows, through Python's os module. A file's identity is then the one the
 // Python code reads with os.stat (apply and undo compare the two), and a path resolves as
 // pathlib resolves it.
+#include "binding.h"
 #include "files.h"
-#include "python.h"
 #include "text.h"
 
 #include <algorithm>
