@@ -81,6 +81,7 @@ add_library(quickfiles_core STATIC
   app/core/location.cpp
   app/core/naming.cpp
   app/core/paths.cpp
+  app/core/scanner.cpp
   app/core/text.cpp
   app/core/undo.cpp
   app/core/validator.cpp

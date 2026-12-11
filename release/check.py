@@ -20,7 +20,7 @@ def _run_checks(engine):
     from app.ai.media import image_frame, scanned_page
     from app.bootstrap import AppContext
     from app.config import AppConfig
-    from app.core.scanner import Scanner
+    from app.core.api import Scanner
     from app.logging_setup import setup_logging
     from app.platforms import glibc_version, require_supported_platform
 

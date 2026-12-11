@@ -8,6 +8,7 @@
 #include "duplicates.h"
 #include "executor.h"
 #include "location.h"
+#include "scanner.h"
 #include "undo.h"
 
 #include <cstring>
@@ -128,6 +129,13 @@ py::list texts(const std::vector<Text> &values) {
     return items;
 }
 
+std::vector<Text> texts_of(py::handle values) {
+    std::vector<Text> items;
+    for (const py::handle value : values)
+        items.push_back(fs(value));
+    return items;
+}
+
 // A result with named fields.
 template <typename... Fields>
 py::object named(Fields &&...fields) {
@@ -237,6 +245,25 @@ py::object object_of(const std::optional<JournalBatch> &found) {
                  py::arg("applied_at") = found->applied_at, py::arg("action_count") = found->action_count,
                  py::arg("undone") = found->undone, py::arg("ops") = ops,
                  py::arg("authorization") = object_of(found->authorization));
+}
+
+// ---- the inventory
+
+// The scanner program: win32/bin beside this module.
+Text scanner_binary() {
+    const Text folder = parent_of(resolve(fs(py::module_::import("app.core.api").attr("__file__"))));
+    return joined(joined(joined(folder, "win32"), "bin"), WINDOWS ? "fastscan.exe" : "fastscan");
+}
+
+py::object object_of(const ScanInventory &inventory) {
+    const py::module_ types = py::module_::import("app.core.inventory");
+    const py::object entry_type = types.attr("FileEntry");
+    py::list entries;
+    for (const FileEntry &entry : inventory.entries)
+        entries.append(entry_type(text(entry.rel_path), text(entry.extension), text(entry.abs_path), entry.size_bytes,
+                                  entry.modified_ts, entry.is_conservative, entry.depth));
+    return types.attr("ScanInventory")(text(inventory.root), entries, texts(inventory.directories),
+                                       texts(inventory.protected_directories), inventory.skipped_count, inventory.error_count);
 }
 
 }  // namespace
@@ -456,6 +483,30 @@ PYBIND11_MODULE(api, module) {
                "{duplicate path: the path kept in its place} among the given files and folders. Of equal\n"
                "items the one with the shortest name is kept (\"report.pdf\" over \"report (1).pdf\").\n"
                "hashed: content_hash, or a caller's version of it that remembers unchanged files.");
+
+    module.def("scanner_binary", [] { return path_object(scanner_binary()); },
+               "The scanner program; packaged apps must include core/win32/bin.");
+    py::class_<Scanner>(module, "Scanner", "The files below a folder, as the scanner program lists them.")
+        .def(py::init([](py::handle root, const py::object &exclude_patterns, const py::object &progress_cb,
+                         const py::object &cancelled, int threads, const py::object &filing_folders) {
+            return std::make_unique<Scanner>(
+                fs(root), scanner_binary(), exclude_patterns.is_none() ? std::vector<Text>() : texts_of(exclude_patterns),
+                progress_of(progress_cb), cancelled_of(cancelled), threads,
+                filing_folders.is_none() ? std::nullopt : std::optional(texts_of(filing_folders)));
+        }), py::arg("root"), py::kw_only(), py::arg("exclude_patterns") = py::none(), py::arg("progress_cb") = py::none(),
+             py::arg("cancelled") = py::none(), py::arg("threads") = 0, py::arg("filing_folders") = py::none())
+        .def_property_readonly("root", [](const Scanner &self) { return path_object(self.root); })
+        .def_property("binary_path", [](const Scanner &self) { return path_object(self.binary); },
+                      [](Scanner &self, py::handle path) { self.binary = fs(path); })
+        .def_readonly("native_threads", &Scanner::native_threads)
+        .def("scan", [](Scanner &self) {
+            ScanInventory inventory;
+            {
+                const py::gil_scoped_release release;
+                inventory = self.scan();
+            }
+            return object_of(inventory);
+        });
 
     py::class_<LocalCache>(module, "LocalCache")
         .def(py::init([](py::handle path) { return LocalCache(PyObject_IsTrue(path.ptr()) == 1 ? fs(path) : ""); }),
