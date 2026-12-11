@@ -1,19 +1,22 @@
-"""One small JPEG per photo, video or scanned page, for the shared model to describe.
+"""One small JPEG per photo, video or scanned page, for the shared model to describe, and what a
+video or sound file says about itself.
 
-Every function returns None when the file cannot be decoded (corrupt, unsupported codec, or the
+Every function returns nothing when the file cannot be decoded (corrupt, unsupported codec, or the
 optional imaging libraries are missing), so indexing never fails because of one bad file.
 """
-from contextlib import closing
 import io
 import logging
 
-from app.core.file_reading import pdf_document
+from app.core.api import pdf_page_picture
 
 log = logging.getLogger(__name__)
 # Long side in pixels: enough for readable screenshots and scans, small enough to stay fast.
 IMAGE_SIDE = 1024
 SCAN_SIDE = 1280
 VIDEO_FRAMES = 4
+# What a recorder or a music library wrote into the file, and the most characters told of each.
+TAGS = ('title', 'artist', 'album', 'date', 'genre', 'comment')
+TAG_CHARS = 80
 
 
 def _jpeg(image, side):
@@ -67,13 +70,38 @@ def video_frames(path, side=IMAGE_SIDE, count=VIDEO_FRAMES):
 def scanned_page(path, side=SCAN_SIDE):
     """The first page of a PDF without a text layer, rendered like a scan."""
     try:
-        with pdf_document(path) as document, closing(document[0]) as page:
-            width, height = page.get_size()
-            with closing(page.render(scale=side / max(width, height, 1))) as bitmap:
-                return _jpeg(bitmap.to_pil(), side)
+        from PIL import Image
+        width, height, pixels = pdf_page_picture(path, side)
+        return _jpeg(Image.frombytes('RGB', (width, height), pixels), side)
     except Exception:
         log.debug('Could not render PDF page for description: %s', path, exc_info=True)
         return None
 
 
 FRAMES = {'image': image_frame, 'video': video_frames, 'scan': scanned_page}
+
+
+def _length(seconds):
+    seconds = int(round(seconds))
+    return f'{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}' if seconds >= 3600 else f'{seconds // 60}:{seconds % 60:02d}'
+
+
+def recording_facts(path, video):
+    """One line of facts read from the header of a video or sound file: its length, a video's size
+    and its tags. The core asks for it next to the facts it reads from pictures itself."""
+    try:
+        import av
+        with av.open(str(path)) as container:
+            facts = []
+            if container.duration:
+                facts.append(f'{_length(container.duration / av.time_base)} long')
+            if video and container.streams.video:
+                stream = container.streams.video[0]
+                facts.append(f'{stream.width}x{stream.height} pixels')
+            tags = {key.casefold(): ' '.join(str(value).replace('\x00', ' ').split())[:TAG_CHARS]
+                    for key, value in container.metadata.items()}
+            facts += [f'{name}: {tags[name]}' for name in TAGS if tags.get(name)]
+        return ', '.join(facts)
+    except Exception:  # Any reader error only means the file says nothing about itself.
+        log.debug('No media facts: %s', path, exc_info=True)
+        return ''

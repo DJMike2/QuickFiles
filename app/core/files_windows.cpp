@@ -294,3 +294,15 @@ size_t Reader::read(char *buffer, size_t size) {
         throw Failure::os(errno, path);
     return static_cast<size_t>(count);
 }
+
+long long Reader::size() {
+    const long long size = ::_filelengthi64(handle);
+    if (size < 0)
+        throw Failure::os(errno, path);
+    return size;
+}
+
+void Reader::seek(long long offset) {
+    if (::_lseeki64(handle, offset, SEEK_SET) < 0)
+        throw Failure::os(errno, path);
+}

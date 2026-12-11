@@ -3,6 +3,7 @@
 #include <QChar>
 #include <QList>
 #include <QString>
+#include <QStringDecoder>
 
 #include <algorithm>
 
@@ -12,7 +13,8 @@ constexpr char32_t ESCAPED = 0xDC00;  // plus the byte: how Python keeps a byte 
 constexpr char32_t CAPITAL_SIGMA = 0x3A3, FINAL_SIGMA = 0x3C2, CAPITAL_SHARP_S = 0x1E9E;
 
 // The character that starts at text[at]; the number of its bytes, 0 when they are not UTF-8.
-size_t decode(const Text &text, size_t at, char32_t &character) {
+// halves: half of a surrogate pair counts as a character, as it does in a Windows name.
+size_t decode(std::string_view text, size_t at, char32_t &character, bool halves = WINDOWS) {
     const unsigned char lead = static_cast<unsigned char>(text[at]);
     if (lead < 0x80) {
         character = lead;
@@ -28,9 +30,9 @@ size_t decode(const Text &text, size_t at, char32_t &character) {
             return 0;
         value = value << 6 | (next & 0x3F);
     }
-    // Not the shortest form, past the last character, or (in a Linux name) half of a pair.
+    // Not the shortest form, past the last character, or half of a pair.
     if ((count == 3 && value < 0x800) || (count == 4 && (value < 0x10000 || value > 0x10FFFF))
-        || (!WINDOWS && QChar::isSurrogate(value)))
+        || (!halves && QChar::isSurrogate(value)))
         return 0;
     character = value;
     return count;
@@ -151,6 +153,77 @@ void escape(char32_t character, Text &text) {
         text += "0123456789abcdef"[character >> shift & 0xF];
 }
 
+// The bytes Python's decoder replaces by one U+FFFD where text[at] starts no character: the lead
+// byte and the bytes after it that could still have belonged to its character.
+size_t ill_formed(std::string_view text, size_t at) {
+    const unsigned char lead = static_cast<unsigned char>(text[at]);
+    const size_t count = lead < 0xC2 || lead > 0xF4 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+    size_t size = 1;
+    for (; size < count && at + size < text.size(); ++size) {
+        // The lead byte narrows what its first follower may be.
+        const unsigned char lowest = size > 1 ? 0x80 : lead == 0xE0 ? 0xA0 : lead == 0xF0 ? 0x90 : 0x80;
+        const unsigned char highest = size > 1 ? 0xBF : lead == 0xED ? 0x9F : lead == 0xF4 ? 0x8F : 0xBF;
+        const unsigned char next = static_cast<unsigned char>(text[at + size]);
+        if (next < lowest || next > highest)
+            break;
+    }
+    return size;
+}
+
+// One character class of a shell pattern, the text between its brackets, as the expression's.
+Characters glob_class(const Characters &pattern, size_t begin, size_t end) {
+    const auto escaped = [](const Characters &part, bool hyphens) {
+        Characters result;
+        for (const char32_t character : part) {
+            if (character == U'\\' || (hyphens && character == U'-'))
+                result += U'\\';
+            result += character;
+        }
+        return result;
+    };
+    Characters stuff;
+    if (pattern.find(U'-', begin) >= end) {
+        stuff = escaped(pattern.substr(begin, end - begin), false);
+    } else {
+        // The hyphens that make ranges split the class; any other hyphen is a character.
+        std::vector<Characters> chunks;
+        size_t from = begin;
+        for (size_t hyphen = pattern[begin] == U'!' ? begin + 2 : begin + 1;
+             (hyphen = pattern.find(U'-', hyphen)) < end; hyphen += 3) {
+            chunks.push_back(pattern.substr(from, hyphen - from));
+            from = hyphen + 1;
+        }
+        if (from < end)
+            chunks.push_back(pattern.substr(from, end - from));
+        else
+            chunks.back() += U'-';
+        // A range that runs backwards is empty, and an expression may not hold one.
+        for (size_t index = chunks.size() - 1; index > 0; --index)
+            if (chunks[index - 1].back() > chunks[index].front()) {
+                chunks[index - 1] = chunks[index - 1].substr(0, chunks[index - 1].size() - 1) + chunks[index].substr(1);
+                chunks.erase(chunks.begin() + static_cast<std::ptrdiff_t>(index));
+            }
+        for (size_t index = 0; index < chunks.size(); ++index)
+            stuff += (index ? U"-" : U"") + escaped(chunks[index], true);
+    }
+    Characters result;
+    for (const char32_t character : stuff) {
+        // What would otherwise read as a set operation: &&, ~~ and ||.
+        if (character == U'&' || character == U'~' || character == U'|')
+            result += U'\\';
+        result += character;
+    }
+    if (result.empty())
+        return U"(?!)";  // matches nothing
+    if (result == U"!")
+        return U".";
+    if (result[0] == U'!')
+        result[0] = U'^';
+    else if (result[0] == U'^' || result[0] == U'[')
+        result.insert(0, 1, U'\\');
+    return U"[" + result + U"]";
+}
+
 }  // namespace
 
 Characters characters(const Text &text) {
@@ -175,6 +248,63 @@ Text utf8(const Characters &characters) {
 
 size_t length(const Text &text) {
     return ascii(text) ? text.size() : characters(text).size();
+}
+
+Text first(const Text &text, size_t count) {
+    if (text.size() <= count)
+        return text;
+    return utf8(characters(text).substr(0, count));
+}
+
+Text decoded(std::string_view bytes) {
+    Text text;
+    text.reserve(bytes.size());
+    for (size_t at = 0; at < bytes.size();) {
+        char32_t character;
+        const size_t count = decode(bytes, at, character, false);
+        if (count)
+            text.append(bytes, at, count);
+        else
+            text += "\xEF\xBF\xBD";
+        at += count ? count : ill_formed(bytes, at);
+    }
+    return text;
+}
+
+Text from_utf16(std::u16string_view units, bool drop_lone_halves) {
+    Text text;
+    for (size_t at = 0; at < units.size(); ++at) {
+        char32_t character = units[at];
+        if (QChar::isHighSurrogate(character) && at + 1 < units.size() && QChar::isLowSurrogate(units[at + 1])) {
+            character = QChar::surrogateToUcs4(units[at], units[at + 1]);
+            ++at;
+        } else if (QChar::isSurrogate(character)) {
+            if (drop_lone_halves)
+                continue;
+            character = 0xFFFD;
+        }
+        encode(character, text);
+    }
+    return text;
+}
+
+Text utf16_decoded(std::string_view bytes, bool little_endian) {
+    std::u16string units;
+    for (size_t at = 0; at + 1 < bytes.size(); at += 2)
+        units += static_cast<char16_t>(static_cast<unsigned char>(bytes[at + little_endian]) << 8
+                                       | static_cast<unsigned char>(bytes[at + !little_endian]));
+    // A stray last byte is replaced, as one with half a pair before it.
+    const bool stray = bytes.size() % 2 && (units.empty() || !QChar::isHighSurrogate(units.back()));
+    return from_utf16(units) + (stray ? "\xEF\xBF\xBD" : "");
+}
+
+Text locale_decoded(std::string_view bytes) {
+    // Linux text is UTF-8; Windows has a code page per language.
+    if (!WINDOWS)
+        return decoded(bytes);
+    QStringDecoder decoder(QStringDecoder::System);
+    const QString text = decoder(QByteArrayView(bytes.data(), static_cast<qsizetype>(bytes.size())));
+    return text.toStdString();
 }
 
 bool ascii(const Text &text) {
@@ -225,6 +355,71 @@ bool is_space(char32_t character) {
            && (category == QChar::Separator_Space || category == QChar::Separator_Line || category == QChar::Separator_Paragraph);
 }
 
+bool is_word(char32_t character) {
+    return character == '_' || QChar::isLetterOrNumber(character);
+}
+
+Text strip(const Text &text) {
+    const Characters all = characters(text);
+    size_t begin = 0, end = all.size();
+    while (begin < end && is_space(all[begin]))
+        ++begin;
+    while (end > begin && is_space(all[end - 1]))
+        --end;
+    return utf8(all.substr(begin, end - begin));
+}
+
+Text squeezed(const Text &text) {
+    Characters result;
+    bool gap = false;
+    for (const char32_t character : characters(text)) {
+        if (is_space(character)) {
+            gap = !result.empty();
+            continue;
+        }
+        if (gap)
+            result += U' ';
+        gap = false;
+        result += character;
+    }
+    return utf8(result);
+}
+
+std::vector<Text> lines_of(const Text &text) {
+    const Characters all = characters(text);
+    std::vector<Text> lines;
+    size_t begin = 0;
+    for (size_t at = 0; at < all.size(); ++at) {
+        const char32_t character = all[at];
+        const bool ends_line = (character >= 0xA && character <= 0xD) || (character >= 0x1C && character <= 0x1E)
+                               || character == 0x85 || character == 0x2028 || character == 0x2029;
+        if (!ends_line)
+            continue;
+        lines.push_back(utf8(all.substr(begin, at - begin)));
+        if (character == '\r' && at + 1 < all.size() && all[at + 1] == '\n')
+            ++at;
+        begin = at + 1;
+    }
+    if (begin < all.size())
+        lines.push_back(utf8(all.substr(begin)));
+    return lines;
+}
+
+Text nfkc(const Text &text) {
+    if (ascii(text))
+        return text;
+    // The Unicode version of Python 3.12, so a character added since stays as it is there.
+    return utf8(mapped(characters(text), [](const QString &run) {
+        return run.normalized(QString::NormalizationForm_KC, QChar::Unicode_15_0);
+    }));
+}
+
+Text grouped(Text number) {
+    for (size_t at = std::min(number.find('.'), number.size()); at > 3; at -= 3)
+        number.insert(at - 3, ",");
+    return number;
+}
+
 Text repr(const Text &text) {
     const char quote = text.find('\'') != NONE && text.find('"') == NONE ? '"' : '\'';
     Text result(1, quote);
@@ -253,4 +448,42 @@ bool starts_with(const Text &text, std::string_view prefix) {
 
 bool ends_with(const Text &text, std::string_view suffix) {
     return text.size() >= suffix.size() && text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+Text glob_expression(const Text &pattern) {
+    const Characters all = characters(pattern);
+    // The pieces between the stars; a run of stars counts once.
+    std::vector<Characters> fixed(1);
+    for (size_t at = 0; at < all.size(); ++at) {
+        const char32_t character = all[at];
+        if (character == U'*') {
+            if (at == 0 || all[at - 1] != U'*')
+                fixed.emplace_back();
+        } else if (character == U'?') {
+            fixed.back() += U'.';
+        } else if (character == U'[') {
+            // The class ends at the first "]" that is not its first character.
+            size_t end = at + 1;
+            if (end < all.size() && all[end] == U'!')
+                ++end;
+            if (end < all.size() && all[end] == U']')
+                ++end;
+            end = all.find(U']', end);
+            if (end == Characters::npos) {
+                fixed.back() += U"\\[";
+            } else {
+                fixed.back() += glob_class(all, at + 1, end);
+                at = end;
+            }
+        } else {
+            if (Characters(U"()[]{}?*+-|^$\\.&~# \t\n\r\v\f").find(character) != Characters::npos)
+                fixed.back() += U'\\';
+            fixed.back() += character;
+        }
+    }
+    // A star between two pieces takes as little as it can and is never tried again.
+    Characters expression = fixed[0];
+    for (size_t index = 1; index < fixed.size(); ++index)
+        expression += index + 1 == fixed.size() ? U".*" + fixed[index] : U"(?>.*?" + fixed[index] + U")";
+    return utf8(expression);
 }

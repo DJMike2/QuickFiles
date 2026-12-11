@@ -7,7 +7,13 @@
 #include "database.h"
 #include "duplicates.h"
 #include "executor.h"
+#include "file_kinds.h"
+#include "file_reading.h"
 #include "location.h"
+#include "media_facts.h"
+#include "pdf.h"
+#include "preparation.h"
+#include "scanner.h"
 #include "undo.h"
 
 #include <cstring>
@@ -121,6 +127,26 @@ Progress progress_of(const py::object &callable) {
     };
 }
 
+// What the operation is doing, told to the Python callable given.
+Status status_of(const py::object &callable) {
+    if (callable.is_none())
+        return nullptr;
+    return [callable](const Text &message) {
+        const py::gil_scoped_acquire python;
+        callable(text(message));
+    };
+}
+
+// The facts of a video or sound file, asked of the Python callable given.
+RecordingFacts recording_facts_of(const py::object &callable) {
+    if (callable.is_none())
+        return nullptr;
+    return [callable](const Text &path, bool video) {
+        const py::gil_scoped_acquire python;
+        return fs(callable(text(path), video));
+    };
+}
+
 py::list texts(const std::vector<Text> &values) {
     py::list items;
     for (const Text &value : values)
@@ -128,10 +154,27 @@ py::list texts(const std::vector<Text> &values) {
     return items;
 }
 
+std::vector<Text> texts_of(py::handle values) {
+    std::vector<Text> items;
+    for (const py::handle value : values)
+        items.push_back(fs(value));
+    return items;
+}
+
 // A result with named fields.
 template <typename... Fields>
 py::object named(Fields &&...fields) {
     return py::module_::import("types").attr("SimpleNamespace")(std::forward<Fields>(fields)...);
+}
+
+// The file to read: an entry of an inventory, or anything else with its path and extension.
+FileEntry file_of(py::handle entry) {
+    FileEntry file;
+    file.abs_path = fs(entry.attr("abs_path"));
+    file.extension = fs(entry.attr("extension"));
+    if (py::hasattr(entry, "size_bytes"))
+        file.size_bytes = entry.attr("size_bytes").cast<long long>();
+    return file;
 }
 
 // ---- plans
@@ -237,6 +280,37 @@ py::object object_of(const std::optional<JournalBatch> &found) {
                  py::arg("applied_at") = found->applied_at, py::arg("action_count") = found->action_count,
                  py::arg("undone") = found->undone, py::arg("ops") = ops,
                  py::arg("authorization") = object_of(found->authorization));
+}
+
+// ---- the inventory
+
+// The scanner program: win32/bin beside this module.
+Text scanner_binary() {
+    const Text folder = parent_of(resolve(fs(py::module_::import("app.core.api").attr("__file__"))));
+    return joined(joined(joined(folder, "win32"), "bin"), WINDOWS ? "fastscan.exe" : "fastscan");
+}
+
+py::object object_of(const ScanInventory &inventory) {
+    const py::module_ types = py::module_::import("app.core.inventory");
+    const py::object entry_type = types.attr("FileEntry");
+    py::list entries;
+    for (const FileEntry &entry : inventory.entries)
+        entries.append(entry_type(text(entry.rel_path), text(entry.extension), text(entry.abs_path), entry.size_bytes,
+                                  entry.modified_ts, entry.is_conservative, entry.depth));
+    return types.attr("ScanInventory")(text(inventory.root), entries, texts(inventory.directories),
+                                       texts(inventory.protected_directories), inventory.skipped_count, inventory.error_count);
+}
+
+// What preparation reads of an inventory: its root, its files and its dumps.
+ScanInventory inventory_of(py::handle inventory) {
+    ScanInventory found;
+    found.root = fs(inventory.attr("root"));
+    found.dumps = texts_of(inventory.attr("dumps"));
+    for (const py::handle entry : inventory.attr("entries"))
+        found.entries.push_back({fs(entry.attr("rel_path")), fs(entry.attr("extension")), fs(entry.attr("abs_path")),
+                                 entry.attr("size_bytes").cast<long long>(), entry.attr("modified_ts").cast<double>(),
+                                 entry.attr("is_conservative").cast<bool>(), entry.attr("depth").cast<int>()});
+    return found;
 }
 
 }  // namespace
@@ -456,6 +530,148 @@ PYBIND11_MODULE(api, module) {
                "{duplicate path: the path kept in its place} among the given files and folders. Of equal\n"
                "items the one with the shortest name is kept (\"report.pdf\" over \"report (1).pdf\").\n"
                "hashed: content_hash, or a caller's version of it that remembers unchanged files.");
+
+    module.def("kind_of", [](py::handle extension) { return text(kind_of(fs(extension))); }, py::arg("extension"),
+               "The broad kind of the files with that extension, such as 'image'; 'unknown' for any other.");
+    module.def("type_label", [](py::handle name, bool is_dir, bool executable) {
+        return text(type_label(fs(name), is_dir, executable));
+    }, py::arg("name"), py::kw_only(), py::arg("is_dir") = false, py::arg("executable") = false,
+               "A specific type for people, such as \"PDF document\" or \"ZIP archive\", from the name alone.");
+    module.def("size_text", [](long long size) { return text(size_text(size)); }, py::arg("size"),
+               "A byte count as people read it: \"1.4 MB\".");
+
+    module.def("compact", [](const py::str &words) {
+        // Half a surrogate pair, which only a model's reply can hold, is read as "?".
+        Py_ssize_t size = 0;
+        if (const char *data = PyUnicode_AsUTF8AndSize(words.ptr(), &size))
+            return text(compact({data, static_cast<size_t>(size)}));
+        PyErr_Clear();
+        return text(compact(py::reinterpret_steal<py::bytes>(PyUnicode_AsEncodedString(words.ptr(), "utf-8", "replace"))));
+    }, py::arg("text"),
+               "PDF typography (curly quotes, ligatures, dashes) as plain characters, every run of whitespace as one space.");
+    module.def("read_content", [](py::handle entry, long long read_limit, size_t max_chars, py::object cancelled) {
+        const FileEntry file = file_of(entry);
+        const Cancelled stopped = cancelled_of(cancelled);
+        Text excerpt;
+        {
+            const py::gil_scoped_release release;
+            excerpt = read_content(file, read_limit, max_chars, stopped);
+        }
+        return text(excerpt);
+    }, py::arg("entry"), py::arg("read_limit") = 1200, py::kw_only(), py::arg("max_chars") = 180, py::arg("cancelled") = py::none(),
+               "A short excerpt for search: three PDF pages, every slide, a document's text or archive names.");
+    module.def("extract_evidence", [](py::handle entry, py::object cancelled) {
+        const FileEntry file = file_of(entry);
+        const Cancelled stopped = cancelled_of(cancelled);
+        ContentEvidence evidence;
+        {
+            const py::gil_scoped_release release;
+            evidence = extract_evidence(file, stopped);
+        }
+        return named(py::arg("status") = text(evidence.status), py::arg("text") = text(evidence.text));
+    }, py::arg("entry"), py::kw_only(), py::arg("cancelled") = py::none(),
+               "What a file says, bounded, for the organizer to describe it from.\n"
+               "status: content, archive_listing, no_text, unsupported or unreadable.");
+    module.def("pdf_layout", [](py::handle path, py::object cancelled) {
+        const Text file = fs(path);
+        const Cancelled stopped = cancelled_of(cancelled);
+        PdfLayout layout;
+        {
+            const py::gil_scoped_release release;
+            layout = pdf_layout(file, stopped);
+        }
+        py::dict found;
+        found["images"] = layout.images;
+        found["shapes"] = layout.shapes;
+        found["image_coverage"] = layout.image_coverage;
+        return found;
+    }, py::arg("path"), py::kw_only(), py::arg("cancelled") = py::none(),
+               "What the first three pages of a PDF hold besides text, without rendering them.");
+    module.def("pdf_page_picture", [](py::handle path, int side) {
+        const Text file = fs(path);
+        Picture picture;
+        {
+            const py::gil_scoped_release release;
+            picture = pdf_page_picture(file, side);
+        }
+        return py::make_tuple(picture.width, picture.height, py::bytes(picture.rgb));
+    }, py::arg("path"), py::arg("side"),
+               "The first page of a PDF drawn on white, its longer side that many pixels: (width, height, RGB bytes).");
+
+    module.def("media_facts", [](py::handle path, py::handle extension, const py::object &recording_facts) {
+        const Text file = fs(path), kind = fs(extension);
+        const RecordingFacts recording = recording_facts_of(recording_facts);
+        Text facts;
+        {
+            const py::gil_scoped_release release;
+            facts = media_facts(file, kind, recording);
+        }
+        return text(facts);
+    }, py::arg("path"), py::arg("extension"), py::arg("recording_facts") = py::none(),
+               "One line of facts for a picture, video or sound file; '' for any other file or none found.\n"
+               "recording_facts(path, video) reads the video and sound files.");
+
+    module.def("scanner_binary", [] { return path_object(scanner_binary()); },
+               "The scanner program; packaged apps must include core/win32/bin.");
+    py::class_<Scanner>(module, "Scanner", "The files below a folder, as the scanner program lists them.")
+        .def(py::init([](py::handle root, const py::object &exclude_patterns, const py::object &progress_cb,
+                         const py::object &cancelled, int threads, const py::object &filing_folders) {
+            return std::make_unique<Scanner>(
+                fs(root), scanner_binary(), exclude_patterns.is_none() ? std::vector<Text>() : texts_of(exclude_patterns),
+                progress_of(progress_cb), cancelled_of(cancelled), threads,
+                filing_folders.is_none() ? std::nullopt : std::optional(texts_of(filing_folders)));
+        }), py::arg("root"), py::kw_only(), py::arg("exclude_patterns") = py::none(), py::arg("progress_cb") = py::none(),
+             py::arg("cancelled") = py::none(), py::arg("threads") = 0, py::arg("filing_folders") = py::none())
+        .def_property_readonly("root", [](const Scanner &self) { return path_object(self.root); })
+        .def_property("binary_path", [](const Scanner &self) { return path_object(self.binary); },
+                      [](Scanner &self, py::handle path) { self.binary = fs(path); })
+        .def_readonly("native_threads", &Scanner::native_threads)
+        .def("scan", [](Scanner &self) {
+            ScanInventory inventory;
+            {
+                const py::gil_scoped_release release;
+                inventory = self.scan();
+            }
+            return object_of(inventory);
+        });
+
+    py::class_<Preparation>(module, "Preparation", "The files of an inventory that may be organized, each with what was read from it.")
+        .def(py::init([](const py::object &progress_cb, const py::object &cancelled, py::handle cache_path, bool shortcuts_movable,
+                         bool executables_movable, const py::object &recording_facts) {
+            return std::make_unique<Preparation>(status_of(progress_cb), cancelled_of(cancelled),
+                                                 PyObject_IsTrue(cache_path.ptr()) == 1 ? fs(cache_path) : "", shortcuts_movable,
+                                                 executables_movable, recording_facts_of(recording_facts));
+        }), py::arg("progress_cb") = py::none(), py::arg("cancelled") = py::none(), py::kw_only(), py::arg("cache_path") = py::none(),
+             py::arg("shortcuts_movable") = false, py::arg("executables_movable") = false, py::arg("recording_facts") = py::none())
+        .def_readonly("cache_hits", &Preparation::cache_hits)
+        .def("prepare", [](Preparation &self, py::handle inventory, const py::object &only_files) {
+            const ScanInventory listed = inventory_of(inventory);
+            std::unordered_set<Text> only;
+            if (!only_files.is_none())
+                for (const py::handle name : only_files)
+                    only.insert(fs(name));
+            std::vector<PreparedFile> files;
+            {
+                const py::gil_scoped_release release;
+                files = self.prepare(listed, only_files.is_none() ? nullptr : &only);
+            }
+            py::list rows;
+            for (const PreparedFile &file : files) {
+                py::dict row;
+                row["id"] = file.id;
+                row["name"] = text(file.name);
+                row["rel_path"] = text(file.rel_path);
+                row["size"] = file.size;
+                row["modified"] = file.modified;
+                row["basis"] = text(file.basis);
+                row["facts"] = text(file.facts);
+                row["evidence"] = text(file.evidence);
+                row["source_identity"] = object_of(file.source_identity);
+                rows.append(row);
+            }
+            return rows;
+        }, py::arg("inventory"), py::arg("only_files") = py::none(),
+             "The loose files and the files put aside in a dump, each as the row the organizer describes it from.");
 
     py::class_<LocalCache>(module, "LocalCache")
         .def(py::init([](py::handle path) { return LocalCache(PyObject_IsTrue(path.ptr()) == 1 ? fs(path) : ""); }),

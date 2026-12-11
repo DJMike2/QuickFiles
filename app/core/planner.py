@@ -22,14 +22,12 @@ from app.ai.llm_server import LLMServerError
 from app.ai.prompts import FILE_PROMPT, ORGANIZER_PROMPTS
 from app.core.plan import OrganizationPlan, PlanAction
 from app.core.api import (
-    SEARCH_KINDS, LocalCache, Validator, cache_key, checked_path, content_hash, find_duplicates, identity,
-    is_valid_filename,
+    SEARCH_KINDS, LocalCache, Preparation, Validator, cache_key, checked_path, content_hash, find_duplicates, identity,
+    is_valid_filename, size_text, type_label,
 )
-from app.core.file_kinds import size_text, type_label
 from app.core.folder_policy import FolderPolicy
 from app.core import grouping
 from app.core.grouping import Grouping, folder_name, label_key, series_of
-from app.core.preparation import Preparation
 from app.logging_setup import log_stage
 
 log = logging.getLogger(__name__)
@@ -304,8 +302,8 @@ class Planner:
                 raise ValueError('Folder authorization is missing; collect the inventory with Planner.scan')
             plan.excluded_count = inventory.total_files
             return plan
-        preparation = Preparation(self.progress, self.cancelled, cache_path=self.cache_path,
-                                  shortcuts_movable=self.shortcuts_movable, executables_movable=self.executables_movable)
+        preparation = Preparation(self.progress, self.cancelled, cache_path=self.cache_path, shortcuts_movable=self.shortcuts_movable,
+                                  executables_movable=self.executables_movable, recording_facts=media.recording_facts)
         with log_stage(log, 'Content preparation'):
             files = preparation.prepare(inventory, only_files)
         existing = self._existing(inventory)

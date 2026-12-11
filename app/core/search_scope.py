@@ -9,8 +9,7 @@ import threading
 
 from app.ai.llm_server import ContextTooLargeError
 from app.ai.prompts import SEARCH_SCOPE_PROMPT, SEARCH_SCOPE_ROLES
-from app.core.api import LocalCache, cache_key, checked_read_path, identity, is_link
-from app.core.file_kinds import kind_of
+from app.core.api import LocalCache, cache_key, checked_read_path, identity, is_link, kind_of
 
 log = logging.getLogger(__name__)
 

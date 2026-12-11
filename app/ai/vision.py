@@ -5,7 +5,7 @@ import logging
 import re
 
 from app.ai import media
-from app.core.file_reading import pdf_layout
+from app.core.api import pdf_layout
 from app.ai.prompts import PDF_TEXT_PROMPT, VISION_PROMPTS
 
 log = logging.getLogger(__name__)

@@ -378,7 +378,7 @@ QStringList Backend::blockedRoots() const {
 
 QString Backend::typeLabel(const QString &name, bool isDir, bool executable) const {
     py::gil_scoped_acquire gil;
-    return toText(py::module_::import("app.core.file_kinds").attr("type_label")(
+    return toText(py::module_::import("app.core.api").attr("type_label")(
         name.toStdString(), py::arg("is_dir") = isDir, py::arg("executable") = executable));
 }
 

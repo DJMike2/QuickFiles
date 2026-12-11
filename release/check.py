@@ -8,19 +8,35 @@ import tempfile
 import traceback
 
 
+def _pdf(text):
+    """A one-page PDF with one line of text."""
+    content = b"BT /F1 12 Tf 72 720 Td (" + text.encode("ascii") + b") Tj ET"
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
+               b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+               b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+               b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content),
+               b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    data = b"%PDF-1.4\n"
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(data))
+        data += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    table = len(data)
+    data += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    data += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    return data + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, table)
+
+
 def _run_checks(engine):
     import av
     import numpy as np
     from PIL import Image
-    from pypdf import PdfReader, PdfWriter
-    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-    from app.core.file_reading import _pdfium_text, read_content
     from app.ai.llm_server import engine_environment
-    from app.ai.media import image_frame, scanned_page
+    from app.ai.media import image_frame, recording_facts, scanned_page
     from app.bootstrap import AppContext
     from app.config import AppConfig
-    from app.core.scanner import Scanner
+    from app.core.api import Preparation, Scanner, media_facts, pdf_layout, read_content
     from app.logging_setup import setup_logging
     from app.platforms import glibc_version, require_supported_platform
 
@@ -33,22 +49,8 @@ def _run_checks(engine):
         files = root / "files"
         files.mkdir()
         (files / "notes.txt").write_text("QuickFiles compatibility check", encoding="utf-8")
-        writer = PdfWriter()
-        page = writer.add_blank_page(width=612, height=792)
-        font = DictionaryObject({NameObject("/Type"): NameObject("/Font"),
-                                 NameObject("/Subtype"): NameObject("/Type1"),
-                                 NameObject("/BaseFont"): NameObject("/Helvetica")})
-        page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"):
-            DictionaryObject({NameObject("/F1"): writer._add_object(font)})})
-        stream = DecodedStreamObject()
-        stream.set_data(b"BT /F1 12 Tf 72 720 Td (QuickFiles compatibility check) Tj ET")
-        page[NameObject("/Contents")] = writer._add_object(stream)
-        writer.write(files / "document.pdf")
-        assert len(PdfReader(files / "document.pdf").pages) == 1
-        writer.encrypt("", owner_password="quickfiles-check", algorithm="RC4-128")
-        writer.write(root / "encrypted.pdf")
-        assert "QuickFiles compatibility check" in _pdfium_text(root / "encrypted.pdf", 1)
-        writer.close()
+        (files / "document.pdf").write_bytes(_pdf("QuickFiles compatibility check"))
+        assert pdf_layout(files / "document.pdf") == {"images": 0, "shapes": 0, "image_coverage": 0}
         Image.new("RGB", (32, 32), "white").save(files / "picture.png")
         assert image_frame(files / "picture.png").startswith(b"\xff\xd8")
         assert scanned_page(files / "document.pdf").startswith(b"\xff\xd8")
@@ -61,6 +63,10 @@ def _run_checks(engine):
         assert read_content(notes) == "QuickFiles compatibility check"
         document = next(entry for entry in inventory.entries if entry.filename == "document.pdf")
         assert "QuickFiles compatibility check" in read_content(document)
+        assert media_facts(files / "picture.png", ".png") == "32x32 pixels, no camera data"
+        prepared = Preparation(recording_facts=recording_facts).prepare(inventory)
+        assert [(row["name"], row["basis"]) for row in prepared] == [
+            ("document.pdf", "content"), ("notes.txt", "content"), ("picture.png", "image")]
         assert (project / "keep.txt").read_text() == "Protected project file"
 
         if engine:
@@ -88,7 +94,7 @@ def _run_checks(engine):
                     logging.getLogger().removeHandler(handler)
     return {"passed": True, "platform": sys.platform,
             "glibc": glibc_version() if sys.platform == "linux" else None,
-            "checks": ["scanner", "folder authorization", "PDF text/image/video libraries", "themes", "backend services"] + (["CPU engine startup"] if engine else [])}
+            "checks": ["scanner", "folder authorization", "file preparation", "PDF text/image/video libraries", "themes", "backend services"] + (["CPU engine startup"] if engine else [])}
 
 
 def check_package(report, engine=None):

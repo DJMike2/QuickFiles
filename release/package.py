@@ -26,8 +26,9 @@ def copy_backend():
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, target)
     shutil.copytree(ROOT / "app" / "ui" / "themes", DIST / "app" / "ui" / "themes")
-    module = ROOT / "app" / "core" / ("api" + sysconfig.get_config_var("EXT_SUFFIX"))
-    shutil.copy2(module, DIST / module.relative_to(ROOT))
+    # The core's module and the PDF library it loads from beside itself.
+    for name in ("api" + sysconfig.get_config_var("EXT_SUFFIX"), "pdfium.dll" if WINDOWS else "libpdfium.so"):
+        shutil.copy2(ROOT / "app" / "core" / name, DIST / "app" / "core" / name)
     scanner = ROOT / "app" / "core" / "win32" / "bin" / ("fastscan.exe" if WINDOWS else "fastscan")
     (DIST / scanner.relative_to(ROOT)).parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(scanner, DIST / scanner.relative_to(ROOT))
