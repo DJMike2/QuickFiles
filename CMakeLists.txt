@@ -66,6 +66,18 @@ endif()
 set_target_properties(sqlite PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
 target_link_libraries(sqlite PRIVATE Threads::Threads)
 
+# zlib unpacks what ZIP archives and Office files hold.
+set(ZLIB_BUILD_TESTING OFF)
+set(ZLIB_BUILD_SHARED OFF)
+set(ZLIB_INSTALL OFF)
+FetchContent_Declare(zlib
+  URL https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz
+  URL_HASH SHA256=02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
+  DOWNLOAD_EXTRACT_TIMESTAMP ON
+)
+FetchContent_MakeAvailable(zlib)
+set_target_properties(zlibstatic PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
+
 # The core: plain C++ that takes its text functions from QtCore and knows nothing of Python.
 add_library(quickfiles_core STATIC
   app/core/blocked_paths.cpp
@@ -86,11 +98,12 @@ add_library(quickfiles_core STATIC
   app/core/text.cpp
   app/core/undo.cpp
   app/core/validator.cpp
+  app/core/zip.cpp
 )
 target_include_directories(quickfiles_core PUBLIC app/core)
 target_compile_definitions(quickfiles_core PRIVATE QT_NO_CAST_FROM_ASCII)
 set_target_properties(quickfiles_core PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
-target_link_libraries(quickfiles_core PUBLIC Qt6::Core PRIVATE sqlite)
+target_link_libraries(quickfiles_core PUBLIC Qt6::Core PRIVATE sqlite ZLIB::ZLIBSTATIC)
 
 # The core as the Python module app.core.api, built into app/core where the backend imports it.
 pybind11_add_module(api MODULE app/core/module.cpp)
