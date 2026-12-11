@@ -1,4 +1,4 @@
-"""Build the QuickFiles window (C++, Qt 6) into build/ui.
+"""Build the QuickFiles window (C++, Qt 6) into build/ui, and the backend's C++ module into app/core.
 
 Needs CMake, a C++17 compiler, the Qt 6 development files and pybind11 (`pip install pybind11`).
 Point CMAKE_PREFIX_PATH at the Qt installation when it is not a system one, for example
