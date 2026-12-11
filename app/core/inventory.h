@@ -11,6 +11,11 @@ struct FileEntry {
     int depth = 0;
 
     Text filename() const { return rel_path.substr(rel_path.rfind('/') + 1); }
+    // The folder it is in, as a relative path; "" for a loose file.
+    Text folder() const {
+        const size_t end = rel_path.rfind('/');
+        return end == NONE ? "" : rel_path.substr(0, end);
+    }
 };
 
 struct ScanInventory {
@@ -18,4 +23,7 @@ struct ScanInventory {
     std::vector<FileEntry> entries;
     std::vector<Text> directories, protected_directories;
     long long skipped_count = 0, error_count = 0;
+    // Collections the survey found to be dumps of unrelated files: their own files are filed like
+    // the loose ones, and nothing is filed into them.
+    std::vector<Text> dumps;
 };

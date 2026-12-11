@@ -33,10 +33,10 @@ def _run_checks(engine):
     from PIL import Image
 
     from app.ai.llm_server import engine_environment
-    from app.ai.media import image_frame, scanned_page
+    from app.ai.media import image_frame, recording_facts, scanned_page
     from app.bootstrap import AppContext
     from app.config import AppConfig
-    from app.core.api import Scanner, pdf_layout, read_content
+    from app.core.api import Preparation, Scanner, media_facts, pdf_layout, read_content
     from app.logging_setup import setup_logging
     from app.platforms import glibc_version, require_supported_platform
 
@@ -63,6 +63,10 @@ def _run_checks(engine):
         assert read_content(notes) == "QuickFiles compatibility check"
         document = next(entry for entry in inventory.entries if entry.filename == "document.pdf")
         assert "QuickFiles compatibility check" in read_content(document)
+        assert media_facts(files / "picture.png", ".png") == "32x32 pixels, no camera data"
+        prepared = Preparation(recording_facts=recording_facts).prepare(inventory)
+        assert [(row["name"], row["basis"]) for row in prepared] == [
+            ("document.pdf", "content"), ("notes.txt", "content"), ("picture.png", "image")]
         assert (project / "keep.txt").read_text() == "Protected project file"
 
         if engine:
@@ -90,7 +94,7 @@ def _run_checks(engine):
                     logging.getLogger().removeHandler(handler)
     return {"passed": True, "platform": sys.platform,
             "glibc": glibc_version() if sys.platform == "linux" else None,
-            "checks": ["scanner", "folder authorization", "PDF text/image/video libraries", "themes", "backend services"] + (["CPU engine startup"] if engine else [])}
+            "checks": ["scanner", "folder authorization", "file preparation", "PDF text/image/video libraries", "themes", "backend services"] + (["CPU engine startup"] if engine else [])}
 
 
 def check_package(report, engine=None):

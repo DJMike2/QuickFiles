@@ -17,6 +17,9 @@ struct ContentEvidence {
     Text status;  // content, archive_listing, no_text, unsupported or unreadable
     Text text;
 };
+// Whether the PDF text tool is installed: it can read what the bundled reader could not.
+bool pdf_tool_installed();
+
 // Never downloads placeholders, executes files, or interprets instructions in them.
 //
 // Callers check file eligibility and identity before and after this operation. PDFs sample three

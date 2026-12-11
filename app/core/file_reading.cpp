@@ -332,10 +332,15 @@ Text html_text(const Text &html) {
 
 // ---- PDFs
 
+// Where the PDF text tool is installed; empty when it is not.
+QString pdf_tool() {
+    return QStandardPaths::findExecutable(QStringLiteral("pdftotext"));
+}
+
 // What the installed PDF text tool reads from the first pages; "" when it is not installed, fails
 // or finds nothing.
 Text pdf_tool_text(const Text &path, int pages, const Cancelled &cancelled) {
-    const QString tool = QStandardPaths::findExecutable(QStringLiteral("pdftotext"));
+    const QString tool = pdf_tool();
     if (tool.isEmpty())
         return "";
     // Stopped outright when reading ends before the tool does.
@@ -590,6 +595,10 @@ void could_not_read(const Text &path, const Failure &error) {
 }
 
 }  // namespace
+
+bool pdf_tool_installed() {
+    return !pdf_tool().isEmpty();
+}
 
 Text compact(const Text &text) {
     Characters plain;

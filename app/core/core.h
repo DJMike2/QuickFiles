@@ -55,6 +55,8 @@ struct Interrupted : std::exception {
 // What a running operation is given: whether the user stopped it, and how far it is.
 using Cancelled = std::function<bool()>;
 using Progress = std::function<void(size_t current, size_t total, const Text &name)>;
+// What a running operation is doing now, in words for the person waiting.
+using Status = std::function<void(const Text &message)>;
 
 // One line for the application log, under the name of the part that writes it.
 enum class Level { Debug = 10, Info = 20, Warning = 30, Error = 40 };

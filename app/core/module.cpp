@@ -12,6 +12,7 @@
 #include "location.h"
 #include "media_facts.h"
 #include "pdf.h"
+#include "preparation.h"
 #include "scanner.h"
 #include "undo.h"
 
@@ -123,6 +124,16 @@ Progress progress_of(const py::object &callable) {
     return [callable](size_t current, size_t total, const Text &name) {
         const py::gil_scoped_acquire python;
         callable(current, total, text(name));
+    };
+}
+
+// What the operation is doing, told to the Python callable given.
+Status status_of(const py::object &callable) {
+    if (callable.is_none())
+        return nullptr;
+    return [callable](const Text &message) {
+        const py::gil_scoped_acquire python;
+        callable(text(message));
     };
 }
 
@@ -288,6 +299,18 @@ py::object object_of(const ScanInventory &inventory) {
                                   entry.modified_ts, entry.is_conservative, entry.depth));
     return types.attr("ScanInventory")(text(inventory.root), entries, texts(inventory.directories),
                                        texts(inventory.protected_directories), inventory.skipped_count, inventory.error_count);
+}
+
+// What preparation reads of an inventory: its root, its files and its dumps.
+ScanInventory inventory_of(py::handle inventory) {
+    ScanInventory found;
+    found.root = fs(inventory.attr("root"));
+    found.dumps = texts_of(inventory.attr("dumps"));
+    for (const py::handle entry : inventory.attr("entries"))
+        found.entries.push_back({fs(entry.attr("rel_path")), fs(entry.attr("extension")), fs(entry.attr("abs_path")),
+                                 entry.attr("size_bytes").cast<long long>(), entry.attr("modified_ts").cast<double>(),
+                                 entry.attr("is_conservative").cast<bool>(), entry.attr("depth").cast<int>()});
+    return found;
 }
 
 }  // namespace
@@ -611,6 +634,44 @@ PYBIND11_MODULE(api, module) {
             }
             return object_of(inventory);
         });
+
+    py::class_<Preparation>(module, "Preparation", "The files of an inventory that may be organized, each with what was read from it.")
+        .def(py::init([](const py::object &progress_cb, const py::object &cancelled, py::handle cache_path, bool shortcuts_movable,
+                         bool executables_movable, const py::object &recording_facts) {
+            return std::make_unique<Preparation>(status_of(progress_cb), cancelled_of(cancelled),
+                                                 PyObject_IsTrue(cache_path.ptr()) == 1 ? fs(cache_path) : "", shortcuts_movable,
+                                                 executables_movable, recording_facts_of(recording_facts));
+        }), py::arg("progress_cb") = py::none(), py::arg("cancelled") = py::none(), py::kw_only(), py::arg("cache_path") = py::none(),
+             py::arg("shortcuts_movable") = false, py::arg("executables_movable") = false, py::arg("recording_facts") = py::none())
+        .def_readonly("cache_hits", &Preparation::cache_hits)
+        .def("prepare", [](Preparation &self, py::handle inventory, const py::object &only_files) {
+            const ScanInventory listed = inventory_of(inventory);
+            std::unordered_set<Text> only;
+            if (!only_files.is_none())
+                for (const py::handle name : only_files)
+                    only.insert(fs(name));
+            std::vector<PreparedFile> files;
+            {
+                const py::gil_scoped_release release;
+                files = self.prepare(listed, only_files.is_none() ? nullptr : &only);
+            }
+            py::list rows;
+            for (const PreparedFile &file : files) {
+                py::dict row;
+                row["id"] = file.id;
+                row["name"] = text(file.name);
+                row["rel_path"] = text(file.rel_path);
+                row["size"] = file.size;
+                row["modified"] = file.modified;
+                row["basis"] = text(file.basis);
+                row["facts"] = text(file.facts);
+                row["evidence"] = text(file.evidence);
+                row["source_identity"] = object_of(file.source_identity);
+                rows.append(row);
+            }
+            return rows;
+        }, py::arg("inventory"), py::arg("only_files") = py::none(),
+             "The loose files and the files put aside in a dump, each as the row the organizer describes it from.");
 
     py::class_<LocalCache>(module, "LocalCache")
         .def(py::init([](py::handle path) { return LocalCache(PyObject_IsTrue(path.ptr()) == 1 ? fs(path) : ""); }),
