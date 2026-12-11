@@ -109,6 +109,7 @@ add_library(quickfiles_core STATIC
   app/core/journal.cpp
   app/core/json.cpp
   app/core/location.cpp
+  app/core/media_facts.cpp
   app/core/naming.cpp
   app/core/paths.cpp
   app/core/pdf.cpp

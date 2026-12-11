@@ -10,6 +10,7 @@
 #include "file_kinds.h"
 #include "file_reading.h"
 #include "location.h"
+#include "media_facts.h"
 #include "pdf.h"
 #include "scanner.h"
 #include "undo.h"
@@ -122,6 +123,16 @@ Progress progress_of(const py::object &callable) {
     return [callable](size_t current, size_t total, const Text &name) {
         const py::gil_scoped_acquire python;
         callable(current, total, text(name));
+    };
+}
+
+// The facts of a video or sound file, asked of the Python callable given.
+RecordingFacts recording_facts_of(const py::object &callable) {
+    if (callable.is_none())
+        return nullptr;
+    return [callable](const Text &path, bool video) {
+        const py::gil_scoped_acquire python;
+        return fs(callable(text(path), video));
     };
 }
 
@@ -563,6 +574,19 @@ PYBIND11_MODULE(api, module) {
         return py::make_tuple(picture.width, picture.height, py::bytes(picture.rgb));
     }, py::arg("path"), py::arg("side"),
                "The first page of a PDF drawn on white, its longer side that many pixels: (width, height, RGB bytes).");
+
+    module.def("media_facts", [](py::handle path, py::handle extension, const py::object &recording_facts) {
+        const Text file = fs(path), kind = fs(extension);
+        const RecordingFacts recording = recording_facts_of(recording_facts);
+        Text facts;
+        {
+            const py::gil_scoped_release release;
+            facts = media_facts(file, kind, recording);
+        }
+        return text(facts);
+    }, py::arg("path"), py::arg("extension"), py::arg("recording_facts") = py::none(),
+               "One line of facts for a picture, video or sound file; '' for any other file or none found.\n"
+               "recording_facts(path, video) reads the video and sound files.");
 
     module.def("scanner_binary", [] { return path_object(scanner_binary()); },
                "The scanner program; packaged apps must include core/win32/bin.");
