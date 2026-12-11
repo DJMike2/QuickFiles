@@ -221,7 +221,8 @@ void FolderAuthorization::created(const Text &path) {
     if (!listing.entries.empty())
         throw Failure::value("New folder changed while applying");
     put(key(path), record_of(listing));
-    at(key(parent_of(path))).entries[name_of(path)] = entry_state(listing.info);
+    // The folder above holds the new entry as its next listing will tell it.
+    at(key(parent_of(path))).entries[name_of(path)] = entry_state(entry_info(path));
     journal_current = false;
     check(joined(path, "__check__"));
 }
@@ -244,7 +245,7 @@ void FolderAuthorization::removed(const Text &source) {
 
 void FolderAuthorization::moved(const Text &source, const Text &destination) {
     forget(source);
-    at(key(parent_of(destination))).entries[name_of(destination)] = entry_state(info_of(destination));
+    at(key(parent_of(destination))).entries[name_of(destination)] = entry_state(entry_info(destination));
     std::unordered_set<Text> checked;
     check(source, true, &checked);
     check(destination, true, &checked);

@@ -297,6 +297,13 @@ std::vector<std::pair<Text, Info>> list_entries(const Text &path, size_t limit) 
     return entries;
 }
 
+Info entry_info(const Text &path) {
+    struct stat status;
+    if (::lstat(system_path(path), &status) != 0)
+        throw Failure::os(errno, path);
+    return info_from(status);
+}
+
 void make_private_file(const Text &path) {
     const int handle = ::open(system_path(path), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (handle < 0)

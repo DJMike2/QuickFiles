@@ -689,6 +689,13 @@ std::vector<std::pair<Text, Info>> list_entries(const Text &path, size_t limit) 
     return entries;
 }
 
+Info entry_info(const Text &path) {
+    WIN32_FIND_DATAW found;
+    if (!listed(system_path(path), found))
+        fail(::GetLastError(), path);
+    return facts_from(found, L"").info;
+}
+
 void make_private_file(const Text &path) {
     const int handle = ::_wopen(system_path(path).c_str(), _O_RDWR | _O_CREAT | _O_BINARY | _O_NOINHERIT, _S_IREAD | _S_IWRITE);
     if (handle < 0)

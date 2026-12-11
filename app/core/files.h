@@ -30,6 +30,9 @@ using Included = std::function<bool(const Text &path)>;
 // only when a limit is given.
 std::vector<Text> list_names(const Text &path);
 std::vector<std::pair<Text, Info>> list_entries(const Text &path, size_t limit = NONE);
+// What list_entries tells of the one entry that names the path. On Windows a listing holds no
+// identity, so this is not os.stat(path).
+Info entry_info(const Text &path);
 // Path(path).mkdir(parents=True, exist_ok=True)
 void make_folders(const Text &path);
 // Path(path).mkdir(), Path(path).rmdir() and Path(path).unlink()
