@@ -128,12 +128,23 @@ size_t names_begin(const Text &path) {
     return at(0, '\\') ? 1 : 0;
 }
 
+bool whole_share(const Text &drive) {
+    if (!starts_with(drive, "\\") || drive.back() == '\\')
+        return false;
+    const size_t parts = static_cast<size_t>(std::count(drive.begin(), drive.end(), '\\')) + 1;
+    const size_t server_end = drive.find('\\', 2);
+    const Text server = drive.substr(2, server_end == NONE ? NONE : server_end - 2);
+    return parts == 6 || (parts == 4 && Text("?.").find(server) == NONE);
+}
+
 Text clean(const Text &path) {
     Text given = path;
     if (WINDOWS)
         std::replace(given.begin(), given.end(), '/', SEPARATOR);
     const size_t begin = names_begin(given);
     Text result = given.substr(0, begin);
+    if (WINDOWS && whole_share(result))
+        result += SEPARATOR;
     for (size_t start = begin, end = 0; start <= given.size(); start = end + 1) {
         end = std::min(given.find(SEPARATOR, start), given.size());
         const Text name = given.substr(start, end - start);

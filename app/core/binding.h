@@ -1,5 +1,4 @@
-// What the files that talk to Python share: module.cpp, python_model.cpp, and files_windows.cpp
-// until Windows files are read without Python.
+// What the files that talk to Python share: module.cpp and python_model.cpp.
 #pragma once
 
 #include "model.h"
@@ -30,5 +29,3 @@ std::unique_ptr<Model> python_model(py::object runtime, py::object progress, py:
 void carry_context(Model &model);
 std::unique_ptr<Embedder> python_embedder(py::object embeddings, py::object status, py::object progress, py::object cancelled);
 std::unique_ptr<Vision> python_vision(py::object vision, py::object status, py::object cancelled);
-// A Python int of up to 128 bits as its low and high halves; false when it is no such number.
-bool halves(PyObject *integer, unsigned long long &low, unsigned long long &high);

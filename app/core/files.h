@@ -106,6 +106,9 @@ std::pair<Text, Text> stem_and_suffix(const Text &name);
 Text joined(const Text &folder, const Text &name);
 // Where the names of a path begin: after "/" on Linux, after "C:\" or "\\server\share\" on Windows.
 size_t names_begin(const Text &path);
+// Whether a Windows drive names a server and a share, which pathlib takes to end in a root:
+// \\server\share, or \\?\UNC\server\share.
+bool whole_share(const Text &drive);
 // The path of an item below the selected folder, from its relative path.
 Text item_path(const Text &root, const Text &relative);
 // The folder and the name of an item's relative path; a name alone is in no folder.

@@ -209,6 +209,28 @@ py::object carrier(const char *name) {
 
 // ---- plans
 
+// A Python int of up to 128 bits as its low and high halves; false when it is no such number.
+bool halves(PyObject *integer, unsigned long long &low, unsigned long long &high) {
+    if (!PyLong_Check(integer))
+        return false;
+    int overflow = 0;
+    const long long value = PyLong_AsLongLongAndOverflow(integer, &overflow);
+    if (!overflow) {
+        low = static_cast<unsigned long long>(value);
+        high = value < 0 ? ~0ULL : 0;
+        return true;
+    }
+    if (overflow < 0)
+        return false;
+    low = PyLong_AsUnsignedLongLongMask(integer);
+    const py::object upper = py::reinterpret_steal<py::object>(PyNumber_Rshift(integer, py::int_(64).ptr()));
+    high = PyLong_AsUnsignedLongLong(upper.ptr());
+    if (!PyErr_Occurred())
+        return true;
+    PyErr_Clear();  // wider than 128 bits
+    return false;
+}
+
 // A recorded state: a list of integers, or nothing a fresh state can equal.
 std::optional<State> state_of(py::handle value) {
     if (!value || !PyList_Check(value.ptr()))
@@ -549,27 +571,6 @@ std::shared_ptr<void> kept(py::handle exception) {
         delete static_cast<py::object *>(held);
     };
     return std::shared_ptr<void>(new py::object(py::reinterpret_borrow<py::object>(exception)), release);
-}
-
-bool halves(PyObject *integer, unsigned long long &low, unsigned long long &high) {
-    if (!PyLong_Check(integer))
-        return false;
-    int overflow = 0;
-    const long long value = PyLong_AsLongLongAndOverflow(integer, &overflow);
-    if (!overflow) {
-        low = static_cast<unsigned long long>(value);
-        high = value < 0 ? ~0ULL : 0;
-        return true;
-    }
-    if (overflow < 0)
-        return false;
-    low = PyLong_AsUnsignedLongLongMask(integer);
-    const py::object upper = py::reinterpret_steal<py::object>(PyNumber_Rshift(integer, py::int_(64).ptr()));
-    high = PyLong_AsUnsignedLongLong(upper.ptr());
-    if (!PyErr_Occurred())
-        return true;
-    PyErr_Clear();  // wider than 128 bits
-    return false;
 }
 
 PYBIND11_MODULE(api, module) {

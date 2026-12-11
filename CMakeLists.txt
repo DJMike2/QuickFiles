@@ -144,9 +144,9 @@ endforeach()
 set_target_properties(api PROPERTIES BUILD_RPATH "\$ORIGIN")
 add_custom_command(TARGET api POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:pdfium> ${CMAKE_SOURCE_DIR}/app/core)
-# The file system: system calls on Linux; on Windows still what Python's os module reports.
+# The file system, by each system's own calls.
 if(WIN32)
-  target_sources(api PRIVATE app/core/files_windows.cpp)
+  target_sources(quickfiles_core PRIVATE app/core/files_windows.cpp)
 else()
   target_sources(quickfiles_core PRIVATE app/core/files_posix.cpp)
 endif()
