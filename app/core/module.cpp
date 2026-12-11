@@ -1,5 +1,6 @@
 // app.core.api: the C++ core as the Python code sees it. Python imports it like any other module
 // of app/core; tools/build_ui.py builds it.
+#include "arrival.h"
 #include "binding.h"
 #include "cache.h"
 #include "checks.h"
@@ -163,6 +164,49 @@ FileEntry file_of(py::handle entry) {
     return file;
 }
 
+// ---- what Python callers hold between calls
+
+// The inventory and the plan as dataclasses of this module. A field is (name, type), followed by
+// its default or by what makes one.
+void add_carriers(py::module_ &module) {
+    const py::module_ dataclasses = py::module_::import("dataclasses");
+    const py::module_ builtins = py::module_::import("builtins");
+    const py::object property = builtins.attr("property"), str = builtins.attr("str"), integer = builtins.attr("int"),
+                     list = builtins.attr("list"), dict = builtins.attr("dict");
+    const auto fresh = [&](const py::object &type) { return dataclasses.attr("field")(py::arg("default_factory") = type); };
+    const auto add = [&](const char *name, const py::tuple &fields, const py::dict &members = py::dict()) {
+        module.add_object(name, dataclasses.attr("make_dataclass")(name, fields, py::arg("namespace") = members,
+                                                                   py::arg("module") = module.attr("__name__")));
+    };
+
+    py::dict entry_members, inventory_members;
+    entry_members["filename"] = property(py::cpp_function([](const py::object &entry) { return text(name_part(fs(entry.attr("rel_path")))); }));
+    inventory_members["total_files"] = property(py::cpp_function([](const py::object &inventory) { return py::len(inventory.attr("entries")); }));
+    add("FileEntry",
+        py::make_tuple(py::make_tuple("rel_path", str), py::make_tuple("extension", str), py::make_tuple("abs_path", str),
+                       py::make_tuple("size_bytes", integer, 0), py::make_tuple("modified_ts", builtins.attr("float"), 0),
+                       py::make_tuple("is_conservative", builtins.attr("bool"), false), py::make_tuple("depth", integer, 0)),
+        entry_members);
+    add("ScanInventory",
+        py::make_tuple(py::make_tuple("root", str), py::make_tuple("entries", list, fresh(list)),
+                       py::make_tuple("directories", list, fresh(list)), py::make_tuple("protected_directories", list, fresh(list)),
+                       py::make_tuple("skipped_count", integer, 0), py::make_tuple("error_count", integer, 0),
+                       py::make_tuple("authorization", dict, fresh(dict)), py::make_tuple("folder_notes", dict, fresh(dict)),
+                       py::make_tuple("dumps", list, fresh(list))),
+        inventory_members);
+    add("PlanAction", py::make_tuple(py::make_tuple("type", str), py::make_tuple("src_rel", str), py::make_tuple("dst_rel", str),
+                                     py::make_tuple("category", str, ""), py::make_tuple("reason", str, ""),
+                                     py::make_tuple("source_identity", list, py::none())));
+    add("OrganizationPlan",
+        py::make_tuple(py::make_tuple("root", str), py::make_tuple("actions", list, fresh(list)),
+                       py::make_tuple("warnings", list, fresh(list)), py::make_tuple("excluded_count", integer, 0),
+                       py::make_tuple("authorization", dict, fresh(dict))));
+}
+
+py::object carrier(const char *name) {
+    return py::module_::import("app.core.api").attr(name);
+}
+
 // ---- plans
 
 // A recorded state: a list of integers, or nothing a fresh state can equal.
@@ -222,9 +266,8 @@ PlanAction action_of(py::handle action) {
 }
 
 py::object object_of(const PlanAction &action) {
-    return py::module_::import("app.core.plan").attr("PlanAction")(
-        text(action.type), text(action.src_rel), text(action.dst_rel), text(action.category), text(action.reason),
-        object_of(action.source_identity));
+    return carrier("PlanAction")(text(action.type), text(action.src_rel), text(action.dst_rel), text(action.category),
+                                 text(action.reason), object_of(action.source_identity));
 }
 
 OrganizationPlan plan_of(py::handle plan) {
@@ -277,8 +320,7 @@ Text scanner_binary() {
 }
 
 py::object object_of(const ScanInventory &inventory) {
-    const py::module_ types = py::module_::import("app.core.inventory");
-    const py::object entry_type = types.attr("FileEntry");
+    const py::object entry_type = carrier("FileEntry");
     py::list entries;
     for (const FileEntry &entry : inventory.entries)
         entries.append(entry_type(text(entry.rel_path), text(entry.extension), text(entry.abs_path), entry.size_bytes,
@@ -286,9 +328,9 @@ py::object object_of(const ScanInventory &inventory) {
     py::dict notes;
     for (const auto &[folder, note] : inventory.folder_notes)
         notes[text(folder)] = text(note);
-    return types.attr("ScanInventory")(text(inventory.root), entries, texts(inventory.directories),
-                                       texts(inventory.protected_directories), inventory.skipped_count, inventory.error_count,
-                                       object_of(inventory.authorization), notes, texts(inventory.dumps));
+    return carrier("ScanInventory")(text(inventory.root), entries, texts(inventory.directories),
+                                    texts(inventory.protected_directories), inventory.skipped_count, inventory.error_count,
+                                    object_of(inventory.authorization), notes, texts(inventory.dumps));
 }
 
 ScanInventory inventory_of(py::handle inventory) {
@@ -361,8 +403,7 @@ py::object object_of(const OrganizationPlan &plan, const py::object &authorizati
     py::list actions;
     for (const PlanAction &action : plan.actions)
         actions.append(object_of(action));
-    return py::module_::import("app.core.plan").attr("OrganizationPlan")(text(plan.root), actions, texts(plan.warnings), plan.excluded_count,
-                                                                         authorization);
+    return carrier("OrganizationPlan")(text(plan.root), actions, texts(plan.warnings), plan.excluded_count, authorization);
 }
 
 // The relative paths to plan alone; all of them when none are given.
@@ -551,6 +592,7 @@ PYBIND11_MODULE(api, module) {
         py::module_::import("logging").attr("getLogger")(part).attr("log")(static_cast<int>(level), text(message));
     });
 
+    add_carriers(module);
     module.attr("APP_DATA_DIR_NAME") = APP_DATA_DIR_NAME;
     py::dict search_kinds;
     for (const auto &[kind, extensions] : SEARCH_KINDS)
@@ -909,6 +951,17 @@ PYBIND11_MODULE(api, module) {
                "A name as words: split at punctuation, at a capital after a small letter and between letters and numbers.");
     module.def("keyword_found", [](py::handle keyword, py::handle words) { return keyword_found(said(keyword), said(words)); },
                py::arg("keyword"), py::arg("text"), "Whether a keyword or phrase is found in readable text.");
+
+    py::class_<ArrivalWatch>(module, "ArrivalWatch", "Remembers what a watched folder held, so only files that arrive later are filed.")
+        .def(py::init<>())
+        .def("reset", &ArrivalWatch::reset)
+        .def("note_present", [](ArrivalWatch &self, py::handle root) { self.note_present(fs(root)); }, py::arg("root"))
+        .def("ready", [](ArrivalWatch &self, py::handle root, const py::object &patterns, bool shortcuts_movable, bool executables_movable) {
+            const auto [names, waiting] = self.ready(fs(root), texts_of(patterns), shortcuts_movable, executables_movable);
+            return py::make_tuple(texts(names), waiting);
+        }, py::arg("root"), py::arg("patterns"), py::kw_only(), py::arg("shortcuts_movable"), py::arg("executables_movable"),
+             "(names of new files that may be filed now, whether any file is still being written).\n"
+             "A file counts as finished once its size is the same on two checks.");
 
     py::class_<Preparation>(module, "Preparation", "The files of an inventory that may be organized, each with what was read from it.")
         .def(py::init([](const py::object &progress_cb, const py::object &cancelled, py::handle cache_path, bool shortcuts_movable,

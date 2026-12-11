@@ -119,10 +119,10 @@ void Backend::start() {
                 objects->context = py::module_::import(parts[0].toStdString().c_str()).attr(parts[1].toStdString().c_str())();
             }
             objects->operations = py::module_::import("app.operations");
-            const py::module_ plan = py::module_::import("app.core.plan");
-            objects->planAction = plan.attr("PlanAction");
-            objects->organizationPlan = plan.attr("OrganizationPlan");
-            objects->arrivals = py::module_::import("app.core.arrival").attr("ArrivalWatch")();
+            const py::module_ core = py::module_::import("app.core.api");
+            objects->planAction = core.attr("PlanAction");
+            objects->organizationPlan = core.attr("OrganizationPlan");
+            objects->arrivals = core.attr("ArrivalWatch")();
             ready = true;
         } catch (py::error_already_set &error) {
             failure = error.matches(PyExc_RuntimeError) ? toText(error.value()) : QString::fromStdString(error.what());
