@@ -11,7 +11,7 @@
 
 namespace {
 
-const char *const LOG = "app.core.grouping";
+constexpr const char *LOG = "app.core.grouping";
 // A listing is the shared prefix of every judgment request in its batch. This bound keeps it near
 // 3,000 tokens, so several concurrent requests still fit the shared model context together.
 constexpr size_t LISTING_CHARS = 9000;

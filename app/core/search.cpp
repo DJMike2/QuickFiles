@@ -21,7 +21,7 @@
 
 namespace {
 
-const char *const LOG = "app.core.search";
+constexpr const char *LOG = "app.core.search";
 
 // Bump when the indexed document format changes so cached vectors are rebuilt.
 const Text INDEX_FORMAT = "map3";

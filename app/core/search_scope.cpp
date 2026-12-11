@@ -10,7 +10,7 @@
 
 namespace {
 
-const char *const LOG = "app.core.search_scope";
+constexpr const char *LOG = "app.core.search_scope";
 
 // How much of one folder the scope prompt sees.
 constexpr size_t ENTRY_LIMIT = 32, CHILD_LIMIT = 8, PREVIEWS = 3;

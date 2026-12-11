@@ -15,7 +15,7 @@
 
 namespace {
 
-const char *const LOG = "app.core.file_reading";
+constexpr const char *LOG = "app.core.file_reading";
 // How much of one file is read: plain text, the XML inside an Office file, and the text kept.
 constexpr size_t TEXT_BYTES = 32 * 1024, OFFICE_BYTES = 256 * 1024, TEXT_CHARS = 12000;
 constexpr size_t OFFICE_MEMBERS = 60;

@@ -9,7 +9,7 @@
 
 namespace {
 
-const char *const LOG = "app.core.planner";
+constexpr const char *LOG = "app.core.planner";
 // Titles, headings and identifying codes come first in a document; the beginning is enough to
 // say what a file is and keeps each request small.
 constexpr size_t DESCRIBE_CHARS = 1500;

@@ -11,7 +11,7 @@
 
 namespace {
 
-const char *const LOG = "app.core.preparation";
+constexpr const char *LOG = "app.core.preparation";
 
 // Results that stay true while a file and the available readers are unchanged. A scanned PDF can
 // take seconds to show that it has no text, so that answer is kept too; failed reads are not.
