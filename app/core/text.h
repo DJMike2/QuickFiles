@@ -5,6 +5,8 @@
 
 #include <string_view>
 
+class QRegularExpression;
+
 using Characters = std::u32string;
 
 // The characters of a text and back. A byte that is not UTF-8 stands as the lone surrogate Python
@@ -50,6 +52,15 @@ Text repr(const Text &text);
 // fnmatch.translate(pattern) without its "(?s:" and ")\Z" frame: the shell pattern as a regular
 // expression.
 Text glob_expression(const Text &pattern);
+// fnmatch.fnmatchcase(name, pattern) for one pattern, read once.
+class Glob {
+public:
+    explicit Glob(const Text &pattern);
+    bool matches(const Text &name) const;
+
+private:
+    std::shared_ptr<const QRegularExpression> expression;
+};
 
 bool starts_with(const Text &text, std::string_view prefix);
 bool ends_with(const Text &text, std::string_view suffix);

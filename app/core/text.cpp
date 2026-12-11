@@ -2,6 +2,7 @@
 
 #include <QChar>
 #include <QList>
+#include <QRegularExpression>
 #include <QString>
 #include <QStringDecoder>
 
@@ -486,4 +487,12 @@ Text glob_expression(const Text &pattern) {
     for (size_t index = 1; index < fixed.size(); ++index)
         expression += index + 1 == fixed.size() ? U".*" + fixed[index] : U"(?>.*?" + fixed[index] + U")";
     return utf8(expression);
+}
+
+Glob::Glob(const Text &pattern)
+    : expression(std::make_shared<const QRegularExpression>(
+          QStringLiteral("\\A(?s:") + QString::fromStdString(glob_expression(pattern)) + QStringLiteral(")\\z"))) {}
+
+bool Glob::matches(const Text &name) const {
+    return expression->match(QString::fromStdString(name)).hasMatch();
 }
