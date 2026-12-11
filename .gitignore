@@ -17,7 +17,7 @@ dist/
 *.pkl
 .DS_Store
 Thumbs.db
-app/core/native/bin/
+app/core/win32/bin/
 app/core/*.so
 app/core/*.pyd
 

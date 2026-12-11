@@ -123,8 +123,8 @@ python tools/build_scanner.py
 
 | Platform | Output |
 | --- | --- |
-| Windows | `app/core/native/bin/fastscan.exe` |
-| Linux | `app/core/native/bin/fastscan` — native ELF; no Wine required |
+| Windows | `app/core/win32/bin/fastscan.exe` |
+| Linux | `app/core/win32/bin/fastscan` — native ELF; no Wine required |
 
 Include the matching binary when distributing the app. Preserve Linux executable permissions.
 
@@ -139,8 +139,7 @@ python tools/build_scanner.py --target windows --cxx x86_64-w64-mingw32-g++-posi
 <details>
 <summary><strong>Backend checks module</strong></summary>
 
-The file-name, path, folder and plan checks are the C++ files of `app/core/native` other than the
-scanner. Rebuild after changing them:
+The file-name, path, folder and plan checks are the C++ files of `app/core`. Rebuild after changing them:
 
 ```sh
 python tools/build_ui.py

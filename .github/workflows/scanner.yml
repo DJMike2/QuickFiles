@@ -3,12 +3,12 @@ name: Native scanner
 on:
   push:
     paths:
-      - 'app/core/native/fastscan_mt.cpp'
+      - 'app/core/win32/fastscan_mt.cpp'
       - 'tools/build_scanner.py'
       - '.github/workflows/scanner.yml'
   pull_request:
     paths:
-      - 'app/core/native/fastscan_mt.cpp'
+      - 'app/core/win32/fastscan_mt.cpp'
       - 'tools/build_scanner.py'
       - '.github/workflows/scanner.yml'
   workflow_dispatch:
@@ -43,14 +43,14 @@ jobs:
       - name: Build scanner
         run: python -B tools/build_scanner.py
       - name: Verify scanner starts
-        run: ./app/core/native/bin/${{ matrix.binary }} --version
+        run: ./app/core/win32/bin/${{ matrix.binary }} --version
       - name: Package Linux executable with permissions
         if: runner.os == 'Linux'
-        run: tar -czf fastscan-linux-x64.tar.gz -C app/core/native/bin fastscan
+        run: tar -czf fastscan-linux-x64.tar.gz -C app/core/win32/bin fastscan
       - name: Package Windows executable
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path app/core/native/bin/fastscan.exe -DestinationPath fastscan-windows-x64.zip
+        run: Compress-Archive -Path app/core/win32/bin/fastscan.exe -DestinationPath fastscan-windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
