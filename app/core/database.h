@@ -7,8 +7,14 @@
 
 struct sqlite3;
 
-// A value in a row, or a parameter of a statement: NULL, an integer, a real or a text.
-using Value = std::variant<std::monostate, long long, double, Text>;
+// A parameter that is stored as it is, a BLOB: bytes that are no text.
+struct Bytes {
+    Text data;
+};
+
+// A value in a row, or a parameter of a statement: NULL, an integer, a real, a text or bytes. A row
+// gives text and bytes alike as Text.
+using Value = std::variant<std::monostate, long long, double, Text, Bytes>;
 using Row = std::vector<Value>;
 
 // What SQLite reports; sqlite3.Error to Python code.

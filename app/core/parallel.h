@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <thread>
 
 // work(index) for every index below a count, on that many threads. When one fails, those not yet
@@ -51,3 +53,67 @@ template <typename Item, typename Work> auto in_parallel(const std::vector<Item>
         ordered.push_back(std::move(*result));
     return ordered;
 }
+
+// ThreadPoolExecutor.map: work(index) for every index below a count, on that many threads, each
+// result handed over in order as soon as it is there. Work that has not begun when the results are
+// dropped is never begun.
+template <typename Result> class InOrder {
+public:
+    template <typename Work> InOrder(size_t count, int threads, Work work) : slots(count) {
+        for (size_t thread = 0; thread < std::min<size_t>(std::max(threads, 1), count); ++thread)
+            pool.emplace_back([this, work] {
+                for (size_t index; (index = claim()) < slots.size();) {
+                    Slot &slot = slots[index];
+                    try {
+                        slot.result = work(index);
+                    } catch (...) {
+                        slot.error = std::current_exception();
+                    }
+                    const std::lock_guard<std::mutex> guard(lock);
+                    slot.done = true;
+                    ready.notify_all();
+                }
+            });
+    }
+    ~InOrder() {
+        {
+            const std::lock_guard<std::mutex> guard(lock);
+            begun = slots.size();
+        }
+        for (std::thread &thread : pool)
+            thread.join();
+    }
+    InOrder(const InOrder &) = delete;
+    InOrder &operator=(const InOrder &) = delete;
+
+    // The next result, or the error its work ended with.
+    Result next() {
+        Slot &slot = slots[taken++];
+        {
+            std::unique_lock<std::mutex> guard(lock);
+            ready.wait(guard, [&] { return slot.done; });
+        }
+        if (slot.error)
+            std::rethrow_exception(slot.error);
+        return std::move(*slot.result);
+    }
+
+private:
+    struct Slot {
+        std::optional<Result> result;
+        std::exception_ptr error;
+        bool done = false;
+    };
+
+    // The next index no thread has begun; the count when none is left.
+    size_t claim() {
+        const std::lock_guard<std::mutex> guard(lock);
+        return begun < slots.size() ? begun++ : slots.size();
+    }
+
+    std::vector<Slot> slots;
+    std::mutex lock;
+    std::condition_variable ready;
+    size_t begun = 0, taken = 0;
+    std::vector<std::thread> pool;
+};

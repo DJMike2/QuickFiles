@@ -166,6 +166,13 @@ std::pair<Text, Text> split_extension(const Text &name) {
     return {name.substr(0, dot), name.substr(dot)};
 }
 
+std::pair<Text, Text> stem_and_suffix(const Text &name) {
+    const size_t dot = name.rfind('.');
+    if (dot == NONE || dot == 0 || dot + 1 == name.size())
+        return {name, ""};
+    return {name.substr(0, dot), name.substr(dot)};
+}
+
 Text joined(const Text &folder, const Text &name) {
     return !folder.empty() && folder.back() == SEPARATOR ? folder + name : folder + SEPARATOR + name;
 }

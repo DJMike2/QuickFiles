@@ -33,8 +33,9 @@ Text lowered(Text text);
 Text lower(const Text &text);
 Text upper(const Text &text);
 Text casefold(const Text &text);
-// str.isspace() for one character
+// str.isspace() and str.isprintable() for one character
 bool is_space(char32_t character);
+bool is_printable(char32_t character);
 // A character \w matches in Python's re: a letter, a number or "_".
 bool is_word(char32_t character);
 // A character \d matches: a decimal digit of any script.

@@ -118,14 +118,17 @@ add_library(quickfiles_core STATIC
   app/core/planner.cpp
   app/core/preparation.cpp
   app/core/scanner.cpp
+  app/core/search.cpp
+  app/core/search_scope.cpp
   app/core/text.cpp
   app/core/undo.cpp
   app/core/validator.cpp
   app/core/zip.cpp
 )
 target_include_directories(quickfiles_core PUBLIC app/core)
-# NOMINMAX keeps windows.h, which PDFium includes, from replacing min and max with its own macros.
-target_compile_definitions(quickfiles_core PRIVATE QT_NO_CAST_FROM_ASCII NOMINMAX)
+# NOMINMAX keeps windows.h, which PDFium includes, from replacing min and max with its own macros;
+# QT_NO_KEYWORDS keeps Qt from taking the word "slots".
+target_compile_definitions(quickfiles_core PRIVATE QT_NO_CAST_FROM_ASCII QT_NO_KEYWORDS NOMINMAX)
 set_target_properties(quickfiles_core PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
 target_link_libraries(quickfiles_core PUBLIC Qt6::Core PRIVATE sqlite ZLIB::ZLIBSTATIC pdfium)
 

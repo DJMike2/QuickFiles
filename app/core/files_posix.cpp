@@ -297,6 +297,13 @@ std::vector<std::pair<Text, Info>> list_entries(const Text &path, size_t limit) 
     return entries;
 }
 
+void make_private_file(const Text &path) {
+    const int handle = ::open(system_path(path), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (handle < 0)
+        throw Failure::os(errno, path);
+    ::close(handle);
+}
+
 void make_folders(const Text &path) {
     if (::mkdir(path.c_str(), 0777) == 0)
         return;

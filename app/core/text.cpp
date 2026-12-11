@@ -129,24 +129,6 @@ Characters folded(char32_t character) {
     return full.size() > 1 ? Characters(full.begin(), full.end()) : Characters{QChar::toCaseFolded(character)};
 }
 
-// str.isprintable() for one character
-bool printable(char32_t character) {
-    switch (QChar::category(character)) {
-    case QChar::Separator_Space:
-        return character == ' ';
-    case QChar::Separator_Line:
-    case QChar::Separator_Paragraph:
-    case QChar::Other_Control:
-    case QChar::Other_Format:
-    case QChar::Other_Surrogate:
-    case QChar::Other_PrivateUse:
-    case QChar::Other_NotAssigned:
-        return false;
-    default:
-        return true;
-    }
-}
-
 void escape(char32_t character, Text &text) {
     const int digits = character <= 0xFF ? 2 : character <= 0xFFFF ? 4 : 8;
     text += digits == 2 ? "\\x" : digits == 4 ? "\\u" : "\\U";
@@ -356,6 +338,23 @@ bool is_space(char32_t character) {
            && (category == QChar::Separator_Space || category == QChar::Separator_Line || category == QChar::Separator_Paragraph);
 }
 
+bool is_printable(char32_t character) {
+    switch (QChar::category(character)) {
+    case QChar::Separator_Space:
+        return character == ' ';
+    case QChar::Separator_Line:
+    case QChar::Separator_Paragraph:
+    case QChar::Other_Control:
+    case QChar::Other_Format:
+    case QChar::Other_Surrogate:
+    case QChar::Other_PrivateUse:
+    case QChar::Other_NotAssigned:
+        return false;
+    default:
+        return true;
+    }
+}
+
 bool is_word(char32_t character) {
     return character == '_' || QChar::isLetterOrNumber(character);
 }
@@ -454,7 +453,7 @@ Text repr(const Text &text) {
             result += "\\n";
         } else if (character == '\r') {
             result += "\\r";
-        } else if (character < ' ' || character == 0x7F || (character > 0x7F && !printable(character))) {
+        } else if (character < ' ' || character == 0x7F || (character > 0x7F && !is_printable(character))) {
             escape(character, result);
         } else {
             encode(character, result);
