@@ -215,24 +215,13 @@ Text date_taken(const Text &facts) {
     return "";
 }
 
-// The camera after "camera: ", up to the next comma.
-Text camera_of(const Text &facts) {
-    static const Text lead = "camera: ";
-    for (size_t at = facts.find(lead); at != NONE; at = facts.find(lead, at + 1)) {
-        const size_t begin = at + lead.size(), end = std::min(facts.find(',', begin), facts.size());
-        if (end > begin)
-            return facts.substr(begin, end - begin);
-    }
-    return "";
-}
-
 // One line of facts about a series: how many files, their names' range, when and with what.
 Text series_facts(const FileRows &members) {
     Text facts = "Series: " + std::to_string(members.size()) + " files named " + members.front()->name + " to " + members.back()->name;
     std::vector<Text> taken;
     Counter<Text> cameras;
     for (const FileRow row : members) {
-        const Text date = date_taken(row->facts), camera = camera_of(row->facts);
+        const Text date = date_taken(row->facts), camera = camera_named(row->facts);
         if (!date.empty())
             taken.push_back(date);
         if (!camera.empty())
