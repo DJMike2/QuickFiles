@@ -13,6 +13,19 @@ Text Failure::text() const {
     return kind == Key ? repr(message) : message;
 }
 
+namespace {
+std::function<void(Level, const char *, const Text &)> log_writer;
+}
+
+void log(Level level, const char *part, const Text &message) {
+    if (log_writer)
+        log_writer(level, part, message);
+}
+
+void write_log_to(std::function<void(Level, const char *, const Text &)> writer) {
+    log_writer = std::move(writer);
+}
+
 double monotonic() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }

@@ -51,6 +51,7 @@ add_library(quickfiles_core STATIC
   app/core/blocked_paths.cpp
   app/core/core.cpp
   app/core/folders.cpp
+  app/core/hash.cpp
   app/core/json.cpp
   app/core/naming.cpp
   app/core/paths.cpp
