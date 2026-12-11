@@ -17,6 +17,7 @@
 #include "planner.h"
 #include "preparation.h"
 #include "scanner.h"
+#include "search.h"
 #include "search_scope.h"
 #include "undo.h"
 
@@ -378,6 +379,41 @@ std::optional<std::unordered_set<Text>> only_of(const py::object &files) {
 Text optional_path(py::handle path) {
     return PyObject_IsTrue(path.ptr()) == 1 ? fs(path) : "";
 }
+
+// ---- search
+
+py::object object_of(const SearchReport &report) {
+    py::list results;
+    for (const FoundFile &file : report.results) {
+        py::dict result;
+        result["id"] = text(file.id);
+        result["name"] = text(file.name);
+        result["path"] = text(file.path);
+        result["type"] = text(file.type);
+        result["score"] = file.score;
+        result["size_bytes"] = file.size_bytes;
+        result["modified"] = file.modified;
+        results.append(result);
+    }
+    py::dict found;
+    found["query"] = text(report.query);
+    found["normalized_query"] = text(report.normalized_query);
+    found["root"] = text(report.root);
+    found["answer"] = text(report.answer);
+    found["matched_files"] = report.matched_files;
+    found["indexed_files"] = report.indexed_files;
+    found["request"] = object_of(report.request);
+    found["results"] = results;
+    return found;
+}
+
+// The search as the program keeps it between requests: the models are asked anew for each one.
+struct Searching {
+    Text database_path;
+    py::object runtime, embeddings, vision;
+    std::vector<Text> exclude_patterns;
+    size_t excerpt_chars;
+};
 
 }  // namespace
 
@@ -822,6 +858,31 @@ PYBIND11_MODULE(api, module) {
         }, py::arg("inventory"), py::kw_only(), py::arg("only_files") = py::none(), py::arg("existing_only") = false,
              "only_files: plan these relative paths alone. existing_only: file into existing folders only.");
 
+    py::class_<Searching>(module, "FileSearch", "Read-only file search: plan the request, update a local file map, retrieve, report.")
+        .def(py::init([](py::handle database_path, py::object runtime, py::object embeddings, const py::object &exclude_patterns,
+                         size_t excerpt_chars, py::object vision) {
+            return Searching{fs(database_path), std::move(runtime), std::move(embeddings), std::move(vision),
+                             exclude_patterns.is_none() ? std::vector<Text>() : texts_of(exclude_patterns), excerpt_chars};
+        }), py::arg("database_path"), py::arg("runtime"), py::arg("embeddings"), py::arg("exclude_patterns") = py::none(),
+             py::arg("excerpt_chars") = 2000, py::arg("vision") = py::none())
+        .def_readwrite("vision", &Searching::vision)
+        .def("search", [](const Searching &self, py::handle root, py::handle query, const py::object &status_cb, const py::object &progress_cb,
+                          const py::object &cancelled) {
+            const std::unique_ptr<Model> model = python_model(self.runtime, status_cb, cancelled);
+            const std::unique_ptr<Embedder> embedder = python_embedder(self.embeddings, status_cb, progress_cb, cancelled);
+            const std::unique_ptr<Vision> vision = self.vision.is_none() ? nullptr : python_vision(self.vision, status_cb, cancelled);
+            const FileSearch search(*model, *embedder, vision.get(), self.database_path, self.exclude_patterns, self.excerpt_chars,
+                                    status_of(status_cb), cancelled_of(cancelled));
+            const Text folder = fs(root), typed = said(query);
+            SearchReport report;
+            {
+                const py::gil_scoped_release release;
+                report = search.search(folder, typed);
+            }
+            return object_of(report);
+        }, py::arg("root"), py::arg("query"), py::arg("status_cb") = py::none(), py::arg("progress_cb") = py::none(),
+             py::arg("cancelled") = py::none(), "The files of the folder that fit the request, as a dict with the answer in words.");
+
     py::class_<Asking<SearchScope>>(module, "SearchScope", "Decides which folders a search enters: generated trees are skipped.")
         .def(py::init([](const py::object &runtime, py::handle cache_path, const py::object &status, const py::object &cancelled) {
             return std::make_unique<Asking<SearchScope>>(python_model(runtime, status, cancelled), fs(cache_path), status_of(status),
@@ -843,6 +904,11 @@ PYBIND11_MODULE(api, module) {
                 }
             return kept;
         }, py::arg("paths"), py::arg("include") = py::none(), "Those of the folders that the search enters.");
+
+    module.def("readable", [](py::handle name) { return text(readable(said(name))); }, py::arg("text"),
+               "A name as words: split at punctuation, at a capital after a small letter and between letters and numbers.");
+    module.def("keyword_found", [](py::handle keyword, py::handle words) { return keyword_found(said(keyword), said(words)); },
+               py::arg("keyword"), py::arg("text"), "Whether a keyword or phrase is found in readable text.");
 
     py::class_<Preparation>(module, "Preparation", "The files of an inventory that may be organized, each with what was read from it.")
         .def(py::init([](const py::object &progress_cb, const py::object &cancelled, py::handle cache_path, bool shortcuts_movable,
