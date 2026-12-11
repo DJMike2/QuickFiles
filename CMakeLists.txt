@@ -126,6 +126,12 @@ add_library(quickfiles_core STATIC
   app/core/validator.cpp
   app/core/zip.cpp
 )
+# The file system, by each system's own calls.
+if(WIN32)
+  target_sources(quickfiles_core PRIVATE app/core/files_windows.cpp)
+else()
+  target_sources(quickfiles_core PRIVATE app/core/files_posix.cpp)
+endif()
 target_include_directories(quickfiles_core PUBLIC app/core)
 # NOMINMAX keeps windows.h, which PDFium includes, from replacing min and max with its own macros;
 # QT_NO_KEYWORDS keeps Qt from taking the word "slots".
@@ -144,12 +150,6 @@ endforeach()
 set_target_properties(api PROPERTIES BUILD_RPATH "\$ORIGIN")
 add_custom_command(TARGET api POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:pdfium> ${CMAKE_SOURCE_DIR}/app/core)
-# The file system, by each system's own calls.
-if(WIN32)
-  target_sources(quickfiles_core PRIVATE app/core/files_windows.cpp)
-else()
-  target_sources(quickfiles_core PRIVATE app/core/files_posix.cpp)
-endif()
 
 # Local verification is kept out of the public tree; it builds only where it exists.
 if(EXISTS ${CMAKE_SOURCE_DIR}/tests/ui/CMakeLists.txt)
