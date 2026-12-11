@@ -23,9 +23,10 @@ bool find(const Text &path, Info &info, bool follow = true);
 Info info_of(const Text &path);
 // Path(path).resolve()
 Text resolve(const Text &path);
-// os.listdir(path), and each entry with its own facts as os.scandir reports them.
+// os.listdir(path), and each entry with its own facts as os.scandir reports them; the first ones
+// only when a limit is given.
 std::vector<Text> list_names(const Text &path);
-std::vector<std::pair<Text, Info>> list_entries(const Text &path);
+std::vector<std::pair<Text, Info>> list_entries(const Text &path, size_t limit = NONE);
 // Path(path).mkdir(parents=True, exist_ok=True)
 void make_folders(const Text &path);
 // Path(path).mkdir(), Path(path).rmdir() and Path(path).unlink()

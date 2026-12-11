@@ -170,12 +170,15 @@ std::vector<Text> list_names(const Text &path) {
     }
 }
 
-std::vector<std::pair<Text, Info>> list_entries(const Text &path) {
+std::vector<std::pair<Text, Info>> list_entries(const Text &path, size_t limit) {
     const py::gil_scoped_acquire python;
     try {
         std::vector<std::pair<Text, Info>> entries;
-        for (const py::handle entry : os().attr("scandir")(text(path)))
+        for (const py::handle entry : os().attr("scandir")(text(path))) {
+            if (entries.size() >= limit)
+                break;
             entries.emplace_back(fs(entry.attr("name")), info_from(entry.attr("stat")(py::arg("follow_symlinks") = false)));
+        }
         return entries;
     } catch (py::error_already_set &error) {
         fail(error);

@@ -65,6 +65,9 @@ struct Listing {
 
 // The folder and every entry directly inside it.
 Listing read_directory(const Text &path);
+// The folder's identity and the state of every entry directly inside it, as the journal holds them:
+// {"identity": [...], "entries": {name: [...]}}.
+Json directory_state(const Text &path);
 FolderRecord record_of(const Listing &listing);
 // The records as the journal holds them: {key: {"identity": [...], "entries": {name: [...]}}}.
 FolderRecords folder_records(const Json &authorization);

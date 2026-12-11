@@ -285,10 +285,10 @@ std::vector<Text> list_names(const Text &path) {
     return names;
 }
 
-std::vector<std::pair<Text, Info>> list_entries(const Text &path) {
+std::vector<std::pair<Text, Info>> list_entries(const Text &path, size_t limit) {
     Directory directory(path);
     std::vector<std::pair<Text, Info>> entries;
-    while (const char *name = directory.next(path)) {
+    while (const char *name = entries.size() < limit ? directory.next(path) : nullptr) {
         struct stat status;
         if (::fstatat(::dirfd(directory.handle), name, &status, AT_SYMLINK_NOFOLLOW) != 0)
             throw Failure::os(errno, joined(path, name));

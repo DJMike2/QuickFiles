@@ -476,16 +476,8 @@ PYBIND11_MODULE(api, module) {
                "folders this accepts. Returns allowed(relative, path) for the entry's path below the root\n"
                "and its full path.");
 
-    module.def("directory_state", [](py::handle folder) {
-        const Listing listing = read_directory(fs(folder));
-        py::dict entries;
-        for (const auto &[name, info] : listing.entries)
-            entries[text(name)] = object_of(recorded_state(info));
-        py::dict state;
-        state["identity"] = object_of(recorded_state(listing.info));
-        state["entries"] = entries;
-        return state;
-    }, py::arg("path"), "The folder's identity and the state of every entry directly inside it.");
+    module.def("directory_state", [](py::handle folder) { return object_of(directory_state(fs(folder))); }, py::arg("path"),
+               "The folder's identity and the state of every entry directly inside it.");
     module.def("identity", [](py::handle info) {
         py::list values;
         for (const char *field : {"st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns"})
