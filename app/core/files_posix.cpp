@@ -327,8 +327,7 @@ void make_folders(const Text &path) {
             return;
     }
     const int error = errno;
-    Info info;
-    if (!find(path, info) || !info.directory())
+    if (!is_folder(path))
         throw Failure::os(error, path);
 }
 

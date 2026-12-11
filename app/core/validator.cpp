@@ -7,14 +7,8 @@
 
 namespace {
 
-// pathlib's suffix, lowered.
-Text lowered_suffix(const Text &name) {
-    const size_t dot = name.rfind('.');
-    return dot == NONE || dot == 0 || dot + 1 == name.size() ? "" : lower(name.substr(dot));
-}
-
 void reject_immovable(const Validator &validator, const Text &source, const Info &info) {
-    const Text suffix = lowered_suffix(name_of(source));
+    const Text suffix = lower(stem_and_suffix(name_of(source)).second);
     if (LIBRARY_EXTENSIONS.count(suffix))
         throw Failure::value("Moving libraries and drivers is disabled");
     if (LIVE_DATA_EXTENSIONS.count(suffix))
@@ -27,12 +21,6 @@ void reject_immovable(const Validator &validator, const Text &source, const Info
         throw Failure::value("Moving executables is disabled");
     if (!WINDOWS && (info.mode & 0111) && !validator.executables_movable)
         throw Failure::value("Moving executable files requires explicit opt-in");
-}
-
-// The folder part of a relative path, "" for an item directly inside the selected folder.
-Text folder_of(const Text &relative) {
-    const size_t slash = relative.rfind('/');
-    return slash == NONE ? "" : relative.substr(0, slash);
 }
 
 }  // namespace
@@ -123,13 +111,13 @@ ValidationReport Validator::validate_plan(const OrganizationPlan &plan, FolderAu
                 action.source_identity = snapshot(source);
                 if (source_key == target_key)
                     throw Failure::value("Source and destination are identical");
-                if (action.type == "move" && folder_of(origin) == folder_of(target))
+                if (action.type == "move" && folder_part(origin) == folder_part(target))
                     throw Failure::value("A move must change the containing folder");
             }
             Info existing;
             if (find(destination, existing, false) || destinations.count(target_key))
                 throw Failure::value("Destination already exists: " + target);
-            for (Text above = folder_of(target); !above.empty(); above = folder_of(above)) {
+            for (Text above = folder_part(target); !above.empty(); above = folder_part(above)) {
                 const Text parent = item_path(root, above);
                 if (find(parent, existing) && !existing.directory())
                     throw Failure::value("Destination parent is a file: " + name_of(parent));
@@ -144,7 +132,7 @@ ValidationReport Validator::validate_plan(const OrganizationPlan &plan, FolderAu
                 throw Failure::value("Destination exceeds the Windows path limit");
             report.valid_actions.push_back(action);
             destinations[target_key] = action.type;
-            for (Text above = folder_of(target_key); !above.empty(); above = folder_of(above))
+            for (Text above = folder_part(target_key); !above.empty(); above = folder_part(above))
                 planned_folders.insert(above);
             if (action.type != "mkdir")
                 sources.insert(source_key);

@@ -1,5 +1,6 @@
 #include "file_kinds.h"
 
+#include "files.h"
 #include "text.h"
 
 #include <cstdio>
@@ -48,7 +49,7 @@ Text kind_of(const Text &extension) {
 Text type_label(const Text &name, bool is_dir, bool executable) {
     if (is_dir)
         return "Folder";
-    const Text file = name.substr(name.rfind('/') + 1);
+    const Text file = name_part(name);
     const std::vector<Text> found = suffixes(file);
     if (found.empty() || !ends_with(lower(file), found.back()))
         return executable ? "Executable" : "File without extension";

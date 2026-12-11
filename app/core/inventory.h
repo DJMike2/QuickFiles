@@ -11,13 +11,6 @@ struct FileEntry {
     double modified_ts = 0;
     bool is_conservative = false;
     int depth = 0;
-
-    Text filename() const { return rel_path.substr(rel_path.rfind('/') + 1); }
-    // The folder it is in, as a relative path; "" for a loose file.
-    Text folder() const {
-        const size_t end = rel_path.rfind('/');
-        return end == NONE ? "" : rel_path.substr(0, end);
-    }
 };
 
 struct ScanInventory {

@@ -28,7 +28,7 @@ std::vector<ExistingFolder> existing_folders(const ScanInventory &inventory) {
     std::map<Text, std::vector<Text>> names;
     for (const FileEntry &entry : inventory.entries)
         if (entry.depth)
-            names[entry.folder()].push_back(entry.filename());
+            names[folder_part(entry.rel_path)].push_back(name_part(entry.rel_path));
     std::vector<ExistingFolder> existing;
     for (const Text &path : inventory.directories) {
         const bool dump = std::find(inventory.dumps.begin(), inventory.dumps.end(), path) != inventory.dumps.end();
