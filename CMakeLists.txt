@@ -58,6 +58,11 @@ find_package(Threads REQUIRED)
 add_library(sqlite STATIC ${sqlite_SOURCE_DIR}/sqlite3.c)
 target_include_directories(sqlite PUBLIC ${sqlite_SOURCE_DIR})
 target_compile_definitions(sqlite PRIVATE SQLITE_OMIT_LOAD_EXTENSION SQLITE_DEFAULT_MEMSTATUS=0)
+if(NOT WIN32)
+  # What Linux has and SQLite does not assume: a sync that leaves a file's times alone, and
+  # waits for a busy database shorter than a second.
+  target_compile_definitions(sqlite PRIVATE HAVE_FDATASYNC=1 HAVE_USLEEP=1)
+endif()
 set_target_properties(sqlite PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
 target_link_libraries(sqlite PRIVATE Threads::Threads)
 
