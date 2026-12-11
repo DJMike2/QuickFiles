@@ -5,10 +5,10 @@ import shutil
 import sys
 
 from app.core.file_reading import ContentEvidence, extract_evidence
-from app.core.api import EXECUTABLE_EXTENSIONS, SEARCH_KINDS, SHORTCUT_EXTENSIONS, checked_path
-from app.core.file_state import identity
+from app.core.api import (
+    EXECUTABLE_EXTENSIONS, SEARCH_KINDS, SHORTCUT_EXTENSIONS, LocalCache, cache_key, checked_path, identity,
+)
 from app.core.media_facts import media_facts
-from app.core.cache import LocalCache, cache_key
 
 log = logging.getLogger(__name__)
 # Results that stay true while a file and the available readers are unchanged. A scanned PDF can

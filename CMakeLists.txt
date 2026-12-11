@@ -64,6 +64,7 @@ target_link_libraries(sqlite PRIVATE Threads::Threads)
 # The core: plain C++ that takes its text functions from QtCore and knows nothing of Python.
 add_library(quickfiles_core STATIC
   app/core/blocked_paths.cpp
+  app/core/cache.cpp
   app/core/core.cpp
   app/core/database.cpp
   app/core/folders.cpp

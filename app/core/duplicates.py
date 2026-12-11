@@ -11,7 +11,7 @@ from pathlib import Path
 import shutil
 
 from app import host
-from app.core.file_state import file_hash
+from app.core.api import file_hash
 
 log = logging.getLogger(__name__)
 
