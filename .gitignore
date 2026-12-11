@@ -20,6 +20,7 @@ Thumbs.db
 app/core/win32/bin/
 app/core/*.so
 app/core/*.pyd
+app/core/*.dll
 
 # Local settings, secrets and tool folders.
 .env

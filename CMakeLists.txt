@@ -78,6 +78,22 @@ FetchContent_Declare(zlib
 FetchContent_MakeAvailable(zlib)
 set_target_properties(zlibstatic PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
 
+# PDFium reads PDFs. It comes built, as a library that is shipped beside the core's module.
+if(WIN32)
+  set(pdfium_build win-x64)
+  set(pdfium_hash 808d36da9bc5a3104315fb307c80998121f565ee53953633bf33e80d7429e5ac)
+else()
+  set(pdfium_build linux-x64)
+  set(pdfium_hash d9d67bc40af03aef4fe28a60b19b1086f28ace019c8c9caf19cb7fe3d14ceca3)
+endif()
+FetchContent_Declare(pdfium
+  URL https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8076/pdfium-${pdfium_build}.tgz
+  URL_HASH SHA256=${pdfium_hash}
+  DOWNLOAD_EXTRACT_TIMESTAMP ON
+)
+FetchContent_MakeAvailable(pdfium)
+find_package(PDFium REQUIRED PATHS ${pdfium_SOURCE_DIR} NO_DEFAULT_PATH)
+
 # The core: plain C++ that takes its text functions from QtCore and knows nothing of Python.
 add_library(quickfiles_core STATIC
   app/core/blocked_paths.cpp
@@ -94,6 +110,7 @@ add_library(quickfiles_core STATIC
   app/core/location.cpp
   app/core/naming.cpp
   app/core/paths.cpp
+  app/core/pdf.cpp
   app/core/scanner.cpp
   app/core/text.cpp
   app/core/undo.cpp
@@ -103,7 +120,7 @@ add_library(quickfiles_core STATIC
 target_include_directories(quickfiles_core PUBLIC app/core)
 target_compile_definitions(quickfiles_core PRIVATE QT_NO_CAST_FROM_ASCII)
 set_target_properties(quickfiles_core PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
-target_link_libraries(quickfiles_core PUBLIC Qt6::Core PRIVATE sqlite ZLIB::ZLIBSTATIC)
+target_link_libraries(quickfiles_core PUBLIC Qt6::Core PRIVATE sqlite ZLIB::ZLIBSTATIC pdfium)
 
 # The core as the Python module app.core.api, built into app/core where the backend imports it.
 pybind11_add_module(api MODULE app/core/module.cpp)
@@ -112,6 +129,10 @@ set_target_properties(api PROPERTIES AUTOMOC OFF LIBRARY_OUTPUT_DIRECTORY ${CMAK
 foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
   set_target_properties(api PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${config} ${CMAKE_SOURCE_DIR}/app/core)
 endforeach()
+# The module finds PDFium beside itself, here and in a packaged program.
+set_target_properties(api PROPERTIES BUILD_RPATH "\$ORIGIN")
+add_custom_command(TARGET api POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:pdfium> ${CMAKE_SOURCE_DIR}/app/core)
 # The file system: system calls on Linux; on Windows still what Python's os module reports.
 if(WIN32)
   target_sources(api PRIVATE app/core/files_windows.cpp)
