@@ -3,8 +3,7 @@ from contextlib import nullcontext
 import logging
 from pathlib import Path
 
-from app.core.api import Executor, Planner, UndoEngine, Validator, close_caches
-from app.core.plan import OrganizationPlan
+from app.core.api import Executor, OrganizationPlan, Planner, UndoEngine, Validator, close_caches
 from app.logging_setup import log_run, log_stage
 
 log = logging.getLogger(__name__)
