@@ -8,7 +8,7 @@ from app.core.executor import Executor
 from app.core.plan import OrganizationPlan
 from app.core.planner import Planner
 from app.core.undo import UndoEngine
-from app.core.checks import Validator
+from app.core.api import Validator
 from app.logging_setup import log_run, log_stage
 
 log = logging.getLogger(__name__)

@@ -1,8 +1,11 @@
 // The file system on Windows, through Python's os module. A file's identity is then the one the
 // Python code reads with os.stat (apply and undo compare the two), and a path resolves as
 // pathlib resolves it.
-#include "checks.h"
+#include "binding.h"
+#include "files.h"
+#include "text.h"
 
+#include <algorithm>
 #include <cerrno>
 
 namespace {
@@ -14,6 +17,10 @@ constexpr int NOT_READY = 21, INVALID_NAME = 123, CANT_RESOLVE = 1921;
 
 py::module_ os() {
     return py::module_::import("os");
+}
+
+py::object pathlib_path(const Text &path) {
+    return py::module_::import("pathlib").attr("Path")(text(path));
 }
 
 Info info_from(py::handle status) {
@@ -44,26 +51,6 @@ bool link_loop(py::error_already_set &error) {
 }
 
 }  // namespace
-
-Text fs(py::handle path) {
-    const py::object name = py::reinterpret_steal<py::object>(PyOS_FSPath(path.ptr()));
-    if (!name)
-        throw py::error_already_set();
-    if (!PyUnicode_Check(name.ptr()))
-        throw py::type_error("A path must be a str");
-    // A name that is not valid text holds lone surrogates; they are kept.
-    const py::object bytes = py::reinterpret_steal<py::object>(PyUnicode_AsEncodedString(name.ptr(), "utf-8", "surrogatepass"));
-    if (!bytes)
-        throw py::error_already_set();
-    return {PyBytes_AS_STRING(bytes.ptr()), static_cast<size_t>(PyBytes_GET_SIZE(bytes.ptr()))};
-}
-
-py::str text(const Text &value) {
-    PyObject *decoded = PyUnicode_DecodeUTF8(value.data(), static_cast<Py_ssize_t>(value.size()), "surrogatepass");
-    if (!decoded)
-        throw py::error_already_set();
-    return py::reinterpret_steal<py::str>(decoded);
-}
 
 bool find(const Text &path, Info &info, bool follow) {
     try {
@@ -131,4 +118,40 @@ std::vector<std::pair<Text, Info>> list_entries(const Text &path) {
     } catch (py::error_already_set &error) {
         fail(error);
     }
+}
+
+Text home() {
+    try {
+        return fs(py::module_::import("pathlib").attr("Path").attr("home")());
+    } catch (py::error_already_set &error) {
+        fail(error);
+    }
+}
+
+Text expand_user(const Text &path) {
+    try {
+        return fs(pathlib_path(path).attr("expanduser")());
+    } catch (py::error_already_set &error) {
+        fail(error);
+    }
+}
+
+Text environment(const char *name) {
+    return fs(os().attr("environ").attr("get")(name, ""));
+}
+
+Text normcase(const Text &value) {
+    if (!ascii(value))
+        return fs(os().attr("path").attr("normcase")(text(value)));
+    Text plain = lowered(value);
+    std::replace(plain.begin(), plain.end(), '/', '\\');
+    return plain;
+}
+
+bool join_given(const Text &root, const Text &given, Text &path) {
+    const py::object relative = pathlib_path(given);
+    if (relative.attr("is_absolute")().cast<bool>() || relative.attr("parts").contains(".."))
+        return false;
+    path = fs(pathlib_path(root) / relative);
+    return true;
 }

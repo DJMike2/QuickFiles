@@ -20,7 +20,7 @@ import time
 import unicodedata
 import zipfile
 
-from app.constants import READABLE_EXTENSIONS
+from app.core.api import READABLE_EXTENSIONS
 
 log = logging.getLogger(__name__)
 _PDFIUM_LOCK = threading.Lock()

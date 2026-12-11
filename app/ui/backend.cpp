@@ -361,7 +361,7 @@ void Backend::setSearchExclusions(const QStringList &patterns) {
 
 QString Backend::rootProblem(const QString &root) const {
     py::gil_scoped_acquire gil;
-    const py::tuple checked = py::module_::import("app.core.blocked_paths").attr("validate_root_selection")(
+    const py::tuple checked = py::module_::import("app.core.api").attr("validate_root_selection")(
         objects->path(root.toStdString()).attr("expanduser")());
     return checked[0].cast<bool>() ? QString() : toText(checked[1]);
 }
@@ -373,7 +373,7 @@ QString Backend::resolved(const QString &root) const {
 
 QStringList Backend::blockedRoots() const {
     py::gil_scoped_acquire gil;
-    return strings(py::module_::import("app.core.blocked_paths").attr("blocked_roots")());
+    return strings(py::module_::import("app.core.api").attr("blocked_roots")());
 }
 
 QString Backend::typeLabel(const QString &name, bool isDir, bool executable) const {
@@ -384,7 +384,7 @@ QString Backend::typeLabel(const QString &name, bool isDir, bool executable) con
 
 bool Backend::validFilename(const QString &name) const {
     py::gil_scoped_acquire gil;
-    return py::module_::import("app.core.checks").attr("is_valid_filename")(name.toStdString()).cast<bool>();
+    return py::module_::import("app.core.api").attr("is_valid_filename")(name.toStdString()).cast<bool>();
 }
 
 // ---- the plan on screen

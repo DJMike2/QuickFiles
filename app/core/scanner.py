@@ -15,10 +15,10 @@ import tempfile
 import threading
 import time
 
-from app.constants import CONSERVATIVE_EXTENSIONS
-from app.core.blocked_paths import blocked_roots, resolve_safe, validate_root_selection
 from app.core.inventory import FileEntry, ScanInventory
-from app.core.checks import relative_parts
+from app.core.api import (
+    CONSERVATIVE_EXTENSIONS, blocked_roots, relative_parts, resolve_safe, validate_root_selection,
+)
 
 SCANNER_DIR = Path(__file__).resolve().parent / "win32"
 log = logging.getLogger(__name__)

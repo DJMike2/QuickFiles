@@ -1,15 +1,16 @@
-// app.core.checks: the checks the backend runs for every file and folder of a plan, in C++ so a
-// large folder is checked quickly. Python imports it like any other module of app/core;
-// tools/build_ui.py builds it.
+// app.core.api: the C++ core as the Python code sees it. Python imports it like any other module
+// of app/core; tools/build_ui.py builds it.
+#include "binding.h"
 #include "checks.h"
+#include "constants.h"
 
-#include <chrono>
 #include <cstring>
-#include <memory>
+
+namespace {
 
 py::object exception_of(const Failure &failure) {
-    if (failure.raised)
-        return failure.raised;
+    if (failure.origin)
+        return *static_cast<py::object *>(failure.origin.get());
     const py::str message = text(failure.message);
     switch (failure.kind) {
     case Failure::Os:
@@ -24,20 +25,205 @@ py::object exception_of(const Failure &failure) {
     }
 }
 
+py::object path_object(const Text &path) {
+    return py::module_::import("pathlib").attr("Path")(text(path));
+}
+
+py::set extension_set(const Extensions &extensions) {
+    py::set values;
+    for (const Text &extension : extensions)
+        values.add(text(extension));
+    return values;
+}
+
+// ---- JSON values: None, bool, int, float, str, list and dict
+
+Json json_of(py::handle value) {
+    if (value.is_none())
+        return {};
+    if (PyBool_Check(value.ptr()))
+        return value.is(py::handle(Py_True));
+    if (PyLong_Check(value.ptr()))
+        return Json::integer(fs(py::str(value)));
+    if (PyFloat_Check(value.ptr()))
+        return PyFloat_AS_DOUBLE(value.ptr());
+    if (PyUnicode_Check(value.ptr()))
+        return fs(value);
+    if (PyDict_Check(value.ptr())) {
+        Json object = Json::object();
+        for (const auto &member : py::reinterpret_borrow<py::dict>(value))
+            object.members.emplace_back(fs(member.first), json_of(member.second));
+        return object;
+    }
+    if (!PyList_Check(value.ptr()) && !PyTuple_Check(value.ptr()))
+        throw py::type_error("Not a JSON value: " + Text(py::repr(value)));
+    Json array = Json::array();
+    for (const py::handle item : value)
+        array.items.push_back(json_of(item));
+    return array;
+}
+
+py::object object_of(const Json &value) {
+    switch (value.type) {
+    case Json::Bool:
+        return py::bool_(value.boolean);
+    case Json::Int:
+        return py::int_(text(value.text));
+    case Json::Float:
+        return py::float_(value.number);
+    case Json::String:
+        return text(value.text);
+    case Json::Array: {
+        py::list items;
+        for (const Json &item : value.items)
+            items.append(object_of(item));
+        return items;
+    }
+    case Json::Object: {
+        py::dict members;
+        for (const auto &[name, member] : value.members)
+            members[text(name)] = object_of(member);
+        return members;
+    }
+    default:
+        return py::none();
+    }
+}
+
+// ---- plans
+
+// A recorded state: a list of integers, or nothing a fresh state can equal.
+std::optional<State> state_of(py::handle value) {
+    if (!value || !PyList_Check(value.ptr()))
+        return std::nullopt;
+    State state;
+    for (Py_ssize_t index = 0; index < PyList_GET_SIZE(value.ptr()); ++index) {
+        unsigned long long low, high;
+        if (!halves(PyList_GET_ITEM(value.ptr(), index), low, high))
+            return std::nullopt;
+        state.push_back(low);
+        state.push_back(high);
+    }
+    return state;
+}
+
+FolderRecord record_of(py::handle value) {
+    FolderRecord record;
+    if (!PyDict_Check(value.ptr()))
+        return record;
+    const py::dict fields = py::reinterpret_borrow<py::dict>(value);
+    const bool identified = fields.contains("identity");
+    if (identified) {
+        record.identity = json_of(fields["identity"]);
+        record.state = state_of(fields["identity"]);
+    }
+    const py::object entries = fields.contains("entries") ? py::object(fields["entries"]) : py::object();
+    const bool listed = entries && PyDict_Check(entries.ptr());
+    if (listed)
+        for (const auto &entry : py::reinterpret_borrow<py::dict>(entries))
+            record.entries[fs(entry.first)] = state_of(entry.second);
+    record.complete = listed && identified && fields.size() == 2;
+    return record;
+}
+
+FolderRecords records_of(py::handle records) {
+    FolderRecords found;
+    if (PyDict_Check(records.ptr()))
+        for (const auto &record : py::reinterpret_borrow<py::dict>(records))
+            found.emplace_back(fs(record.first), record_of(record.second));
+    return found;
+}
+
+// A relative path of a plan: a str, or nothing.
+Text relative_of(py::handle value) {
+    if (PyUnicode_Check(value.ptr()))
+        return fs(value);
+    if (PyObject_IsTrue(value.ptr()) == 1)
+        throw py::type_error("A relative path must be a str");
+    return "";
+}
+
+PlanAction action_of(py::handle action) {
+    return {fs(py::str(action.attr("type"))), relative_of(action.attr("src_rel")), relative_of(action.attr("dst_rel")),
+            fs(py::str(action.attr("category"))), fs(py::str(action.attr("reason"))), json_of(action.attr("source_identity"))};
+}
+
+py::object object_of(const PlanAction &action) {
+    return py::module_::import("app.core.plan").attr("PlanAction")(
+        text(action.type), text(action.src_rel), text(action.dst_rel), text(action.category), text(action.reason),
+        object_of(action.source_identity));
+}
+
+OrganizationPlan plan_of(py::handle plan) {
+    OrganizationPlan converted;
+    converted.root = fs(plan.attr("root"));
+    for (const py::handle action : plan.attr("actions"))
+        converted.actions.push_back(action_of(action));
+    for (const py::handle warning : plan.attr("warnings"))
+        converted.warnings.push_back(fs(py::str(warning)));
+    converted.excluded_count = plan.attr("excluded_count").cast<long long>();
+    converted.authorization = records_of(plan.attr("authorization"));
+    return converted;
+}
+
+py::object object_of(const ValidationReport &report) {
+    py::list valid, rejected, warnings;
+    for (const PlanAction &action : report.valid_actions)
+        valid.append(object_of(action));
+    for (const auto &[action, reason] : report.rejected_actions)
+        rejected.append(py::make_tuple(object_of(action), text(reason)));
+    for (const Text &warning : report.warnings)
+        warnings.append(text(warning));
+    return py::module_::import("types").attr("SimpleNamespace")(
+        py::arg("valid_actions") = valid, py::arg("rejected_actions") = rejected, py::arg("warnings") = warnings);
+}
+
+}  // namespace
+
+Text fs(py::handle path) {
+    static const bool utf8 = py::module_::import("sys").attr("getfilesystemencoding")().cast<Text>() == "utf-8";
+    py::object name = py::reinterpret_borrow<py::object>(path);
+    if (!PyUnicode_Check(name.ptr())) {
+        name = py::reinterpret_steal<py::object>(PyOS_FSPath(path.ptr()));
+        if (!name)
+            throw py::error_already_set();
+        if (PyBytes_Check(name.ptr()))
+            return {PyBytes_AS_STRING(name.ptr()), static_cast<size_t>(PyBytes_GET_SIZE(name.ptr()))};
+    }
+    if (utf8) {
+        Py_ssize_t size = 0;
+        if (const char *data = PyUnicode_AsUTF8AndSize(name.ptr(), &size))
+            return {data, static_cast<size_t>(size)};
+        PyErr_Clear();  // a name that is not valid text, held as lone surrogates
+    }
+    const py::object bytes = py::reinterpret_steal<py::object>(
+        WINDOWS ? PyUnicode_AsEncodedString(name.ptr(), "utf-8", "surrogatepass") : PyUnicode_EncodeFSDefault(name.ptr()));
+    if (!bytes)
+        throw py::error_already_set();
+    return {PyBytes_AS_STRING(bytes.ptr()), static_cast<size_t>(PyBytes_GET_SIZE(bytes.ptr()))};
+}
+
+py::str text(const Text &value) {
+    const Py_ssize_t size = static_cast<Py_ssize_t>(value.size());
+    PyObject *decoded = WINDOWS ? PyUnicode_DecodeUTF8(value.data(), size, "surrogatepass")
+                                : PyUnicode_DecodeFSDefaultAndSize(value.data(), size);
+    if (!decoded)
+        throw py::error_already_set();
+    return py::reinterpret_steal<py::str>(decoded);
+}
+
 void fail(py::error_already_set &error) {
     for (const auto &[type, kind] : {std::pair{PyExc_OSError, Failure::Os}, std::pair{PyExc_RuntimeError, Failure::Runtime},
                                      std::pair{PyExc_ValueError, Failure::Value}})
-        if (error.matches(type))
-            throw Failure{kind, {}, 0, error.value()};
+        if (error.matches(type)) {
+            // Python objects are released while Python is held.
+            const auto release = [](void *held) {
+                const py::gil_scoped_acquire python;
+                delete static_cast<py::object *>(held);
+            };
+            throw Failure(kind, fs(py::str(error.value())), 0, std::shared_ptr<void>(new py::object(error.value()), release));
+        }
     throw;
-}
-
-py::module_ blocked_paths() {
-    return py::module_::import("app.core.blocked_paths");
-}
-
-double monotonic() {
-    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 bool halves(PyObject *integer, unsigned long long &low, unsigned long long &high) {
@@ -61,8 +247,8 @@ bool halves(PyObject *integer, unsigned long long &low, unsigned long long &high
     return false;
 }
 
-PYBIND11_MODULE(checks, module) {
-    module.doc() = "File-name, path, folder and plan checks of the QuickFiles backend.";
+PYBIND11_MODULE(api, module) {
+    module.doc() = "The QuickFiles core.";
     py::register_exception_translator([](std::exception_ptr raised) {
         try {
             if (raised)
@@ -72,19 +258,58 @@ PYBIND11_MODULE(checks, module) {
             PyErr_SetObject(py::type::handle_of(exception).ptr(), exception.ptr());
         }
     });
-    const auto path = [](const Text &value) { return py::module_::import("pathlib").attr("Path")(text(value)); };
 
-    module.def("is_valid_filename", &is_valid_filename, py::arg("name"),
-               "Whether the name can be a file's or folder's name on Windows and Linux alike.");
-    module.def("relative_parts", &relative_parts, py::arg("value"),
-               "The parts of a relative path, each a valid filename; either slash separates them.");
+    module.attr("APP_DATA_DIR_NAME") = APP_DATA_DIR_NAME;
+    py::dict search_kinds;
+    for (const auto &[kind, extensions] : SEARCH_KINDS)
+        search_kinds[text(kind)] = extension_set(extensions);
+    module.attr("SEARCH_KINDS") = search_kinds;
+    module.attr("SHORTCUT_EXTENSIONS") = extension_set(SHORTCUT_EXTENSIONS);
+    module.attr("EXECUTABLE_EXTENSIONS") = extension_set(EXECUTABLE_EXTENSIONS);
+    module.attr("PARTIAL_DOWNLOAD_EXTENSIONS") = extension_set(PARTIAL_DOWNLOAD_EXTENSIONS);
+    module.attr("CONSERVATIVE_EXTENSIONS") = extension_set(CONSERVATIVE_EXTENSIONS);
+    module.attr("READABLE_EXTENSIONS") = extension_set(READABLE_EXTENSIONS);
 
-    module.def("is_blocked", &is_blocked, py::arg("path"), "Whether the path is in a protected location.");
-    module.def("checked_path", [path](py::handle root, py::handle below) {
-        return path(checked_path(fs(root), relative(below)));
+    module.def("is_valid_filename", [](py::handle name) {
+        if (PyUnicode_Check(name.ptr()))
+            return is_valid_filename(fs(name));
+        if (PyObject_IsTrue(name.ptr()) == 1)
+            throw py::type_error("A filename must be a str");
+        return false;
+    }, py::arg("name"), "Whether the name can be a file's or folder's name on Windows and Linux alike.");
+    module.def("relative_parts", [](py::handle value) {
+        if (!PyUnicode_Check(value.ptr()))
+            throw py::type_error("A relative path must be a str");
+        py::list parts;
+        for (const Text &part : relative_parts(fs(value)))
+            parts.append(text(part));
+        return py::tuple(parts);
+    }, py::arg("value"), "The parts of a relative path, each a valid filename; either slash separates them.");
+
+    module.def("resolve_safe", [](py::handle path) { return path_object(resolve_safe(fs(path))); }, py::arg("path"),
+               "The path with the home folder written out and every link followed.");
+    module.def("blocked_roots", [] {
+        py::list roots;
+        for (const Text &root : blocked_roots())
+            roots.append(path_object(root));
+        return roots;
+    }, "The protected locations.");
+    module.def("is_blocked", [](py::handle path) { return is_blocked(fs(path)); }, py::arg("path"),
+               "Whether the path is in a protected location.");
+    module.def("validate_root_selection", [](py::handle root) {
+        const auto [selectable, reason] = validate_root_selection(fs(root));
+        return py::make_tuple(selectable, text(reason));
+    }, py::arg("root"), "Whether the folder may be selected, and the reason when it may not.");
+    module.def("is_link", [](py::handle path) { return is_link(fs(path)); }, py::arg("path"),
+               "A symbolic link or, on Windows, a junction.");
+
+    module.def("checked_path", [](py::handle root, py::handle below) {
+        if (!PyUnicode_Check(below.ptr()))
+            throw py::type_error("A relative path must be a str");
+        return path_object(checked_path(fs(root), relative(fs(below))));
     }, py::arg("root"), py::arg("relative"), "The item's path, once it is known to be one the organizer may move.");
-    module.def("checked_read_path", [path](py::handle root, py::handle below) {
-        return path(checked_read_path(fs(root), fs(below)));
+    module.def("checked_read_path", [](py::handle root, py::handle below) {
+        return path_object(checked_read_path(fs(root), fs(below)));
     }, py::arg("root"), py::arg("relative"),
                "Read-only searches accept local filenames without portable rename restrictions.");
     py::class_<WalkCheck>(module, "WalkCheck").def("__call__", [](const WalkCheck &check, py::handle below, py::handle item) {
@@ -92,28 +317,50 @@ PYBIND11_MODULE(checks, module) {
     }, py::arg("relative"), py::arg("path"));
     module.def("walk_read_check", [](py::handle root) { return WalkCheck(fs(root)); }, py::arg("root"),
                "checked_read_path for a top-down walk of a validated, resolved root that enters only the\n"
-               "folders this accepts. Those are real folders inside the root, so an entry resolves to itself\n"
-               "unless it is a link, and only protected locations inside the root can contain it. Returns\n"
-               "allowed(relative, path) for the entry's path below the root and its full path.");
+               "folders this accepts. Returns allowed(relative, path) for the entry's path below the root\n"
+               "and its full path.");
 
-    module.def("directory_state", [](py::handle folder) { return directory_state(fs(folder)); }, py::arg("path"),
-               "The folder's identity and the state of every entry directly inside it.");
-    // Read at each check, so it can be changed while the program runs.
+    module.def("directory_state", [](py::handle folder) {
+        const Listing listing = read_directory(fs(folder));
+        py::dict entries;
+        for (const auto &[name, info] : listing.entries)
+            entries[text(name)] = object_of(recorded_state(info));
+        py::dict state;
+        state["identity"] = object_of(recorded_state(listing.info));
+        state["entries"] = entries;
+        return state;
+    }, py::arg("path"), "The folder's identity and the state of every entry directly inside it.");
+    // How long a folder's names stand in for reading every entry again while moves are applied.
     module.attr("COMPLETE_CHECK_SECONDS") = 2.0;
     py::class_<FolderAuthorization>(module, "FolderAuthorization")
-        .def(py::init([](py::handle root, py::handle records) {
-            const py::object folder = py::module_::import("pathlib").attr("Path")(root);
-            return std::make_unique<FolderAuthorization>(fs(blocked_paths().attr("resolve_safe")(folder)), records);
+        .def(py::init([module](py::handle root, py::handle records) {
+            return std::make_unique<FolderAuthorization>(resolve_safe(fs(root)), records_of(records),
+                                                         module.attr("COMPLETE_CHECK_SECONDS").cast<double>());
         }), py::arg("root"), py::arg("records"))
-        .def("journal_state", &FolderAuthorization::journal_state)
+        .def("journal_state", [](const FolderAuthorization &self) { return object_of(self.journal_state()); },
+             "What undo needs from the records; None while the journal already holds it.")
         .def("journal_saved", &FolderAuthorization::journal_saved,
              "The journal now holds journal_state(); it is saved again once a folder is created or removed.")
         .def("begin_moves", &FolderAuthorization::begin_moves,
-             "Apply has checked the whole plan against every folder and starts moving. Each file is\n"
-             "still checked by itself right before its move; see COMPLETE_CHECK_SECONDS for its folders.")
+             "Apply has checked the whole plan against every folder and starts moving.")
         .def("check", [](FolderAuthorization &self, py::handle item, bool fresh, py::object checked) {
-            Checked confirmed{nullptr, checked.is_none() ? py::object() : checked};
-            self.check(fs(item), fresh, confirmed);
+            if (checked.is_none())
+                return self.check(fs(item), fresh);
+            // The caller's set of confirmed folders, kept up to date even when a check fails.
+            std::unordered_set<Text> confirmed;
+            for (const py::handle key : checked)
+                confirmed.insert(fs(key));
+            const auto give_back = [&] {
+                for (const Text &key : confirmed)
+                    checked.attr("add")(text(key));
+            };
+            try {
+                self.check(fs(item), fresh, &confirmed);
+            } catch (...) {
+                give_back();
+                throw;
+            }
+            give_back();
         }, py::arg("path"), py::kw_only(), py::arg("fresh") = true, py::arg("checked") = py::none())
         .def("created", [](FolderAuthorization &self, py::handle folder) { self.created(fs(folder)); }, py::arg("path"))
         .def("removed", [](FolderAuthorization &self, py::handle source) { self.removed(fs(source)); }, py::arg("source"))
@@ -121,14 +368,13 @@ PYBIND11_MODULE(checks, module) {
             self.moved(fs(source), fs(destination));
         }, py::arg("source"), py::arg("destination"));
 
-    py::class_<ValidationReport>(module, "ValidationReport")
-        .def_readwrite("valid_actions", &ValidationReport::valid_actions)
-        .def_readwrite("rejected_actions", &ValidationReport::rejected_actions)
-        .def_readwrite("warnings", &ValidationReport::warnings);
     py::class_<Validator>(module, "Validator")
-        .def(py::init<py::object, bool, bool>(), py::arg("root"), py::kw_only(), py::arg("shortcuts_movable") = false,
-             py::arg("executables_movable") = false)
-        .def("validate_plan", &Validator::validate_plan, py::arg("plan"), py::arg("folder_state") = py::none(), py::kw_only(),
-             py::arg("fresh") = true,
+        .def(py::init([](py::handle root, bool shortcuts_movable, bool executables_movable) {
+            return Validator(fs(root), shortcuts_movable, executables_movable);
+        }), py::arg("root"), py::kw_only(), py::arg("shortcuts_movable") = false, py::arg("executables_movable") = false)
+        .def("validate_plan", [](const Validator &self, py::handle plan, py::object folder_state, bool fresh) {
+            FolderAuthorization *folders = folder_state.is_none() ? nullptr : &folder_state.cast<FolderAuthorization &>();
+            return object_of(self.validate_plan(plan_of(plan), folders, fresh));
+        }, py::arg("plan"), py::arg("folder_state") = py::none(), py::kw_only(), py::arg("fresh") = true,
              "fresh=False trusts the folder snapshots and only confirms each folder is the same directory.");
 }

@@ -1,5 +1,5 @@
 # The QuickFiles window: Qt Widgets in C++, with the Python backend embedded through pybind11.
-# The backend's own C++ module, app.core.checks, is built with it.
+# The core, C++ as well, is built with it as the Python module app.core.api.
 # Build with `python tools/build_ui.py`.
 cmake_minimum_required(VERSION 3.21)
 project(QuickFiles LANGUAGES CXX)
@@ -46,24 +46,34 @@ target_link_libraries(quickfiles PRIVATE quickfiles_ui)
 # A packaged program finds Qt and Python in the folders shipped beside it (release/package.py).
 set_target_properties(quickfiles PROPERTIES WIN32_EXECUTABLE TRUE BUILD_RPATH "\$ORIGIN/lib;\$ORIGIN/python/lib")
 
-# The backend's per-file checks: a Python module, built into app/core where the backend imports it.
-pybind11_add_module(checks MODULE
-  app/core/module.cpp
+# The core: plain C++ that takes its text functions from QtCore and knows nothing of Python.
+add_library(quickfiles_core STATIC
+  app/core/blocked_paths.cpp
+  app/core/core.cpp
+  app/core/folders.cpp
+  app/core/json.cpp
   app/core/naming.cpp
   app/core/paths.cpp
-  app/core/folders.cpp
+  app/core/text.cpp
   app/core/validator.cpp
 )
-# It uses no Qt, so it needs no meta-object code.
-set_target_properties(checks PROPERTIES AUTOMOC OFF LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/app/core)
+target_include_directories(quickfiles_core PUBLIC app/core)
+target_compile_definitions(quickfiles_core PRIVATE QT_NO_CAST_FROM_ASCII)
+set_target_properties(quickfiles_core PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
+target_link_libraries(quickfiles_core PUBLIC Qt6::Core)
+
+# The core as the Python module app.core.api, built into app/core where the backend imports it.
+pybind11_add_module(api MODULE app/core/module.cpp)
+target_link_libraries(api PRIVATE quickfiles_core)
+set_target_properties(api PROPERTIES AUTOMOC OFF LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/app/core)
 foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
-  set_target_properties(checks PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${config} ${CMAKE_SOURCE_DIR}/app/core)
+  set_target_properties(api PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${config} ${CMAKE_SOURCE_DIR}/app/core)
 endforeach()
-# The file system as the checks see it: system calls, and on Windows what Python's os module reports.
+# The file system: system calls on Linux; on Windows still what Python's os module reports.
 if(WIN32)
-  target_sources(checks PRIVATE app/core/files_windows.cpp)
+  target_sources(api PRIVATE app/core/files_windows.cpp)
 else()
-  target_sources(checks PRIVATE app/core/files_posix.cpp)
+  target_sources(quickfiles_core PRIVATE app/core/files_posix.cpp)
 endif()
 
 # Local verification is kept out of the public tree; it builds only where it exists.
