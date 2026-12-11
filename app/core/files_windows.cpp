@@ -7,6 +7,7 @@
 
 #include <fcntl.h>
 #include <io.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -33,8 +34,46 @@ std::wstring wide(const Text &path) {
     return units;
 }
 
+// A new file opened to be written, never an existing item; it closes itself.
+struct NewFile {
+    explicit NewFile(const Text &path)
+        : path(path), handle(::_wopen(wide(path).c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY | _O_NOINHERIT,
+                                      _S_IREAD | _S_IWRITE)) {
+        if (handle < 0)
+            throw Failure::os(errno, path);
+    }
+    ~NewFile() { ::_close(handle); }
+    NewFile(const NewFile &) = delete;
+    NewFile &operator=(const NewFile &) = delete;
+
+    void write(const char *bytes, size_t size) {
+        if (::_write(handle, bytes, static_cast<unsigned>(size)) != static_cast<int>(size))
+            throw Failure::os(errno, path);
+    }
+
+    // Everything written is on the disk once this returns.
+    void save() {
+        if (::_commit(handle) != 0)
+            throw Failure::os(errno, path);
+    }
+
+    Text path;
+    int handle;
+};
+
 py::module_ os() {
     return py::module_::import("os");
+}
+
+// os.<function>(path, ...), for the functions that only change something.
+template <typename... Paths>
+void change(const char *function, const Paths &...paths) {
+    const py::gil_scoped_acquire python;
+    try {
+        os().attr(function)(text(paths)...);
+    } catch (py::error_already_set &error) {
+        fail(error);
+    }
 }
 
 py::object pathlib_path(const Text &path) {
@@ -147,6 +186,52 @@ void make_folders(const Text &path) {
     const py::gil_scoped_acquire python;
     try {
         os().attr("makedirs")(text(path), py::arg("exist_ok") = true);
+    } catch (py::error_already_set &error) {
+        fail(error);
+    }
+}
+
+void make_folder(const Text &path) {
+    change("mkdir", path);
+}
+
+void remove_folder(const Text &path) {
+    change("rmdir", path);
+}
+
+void remove_file(const Text &path) {
+    change("unlink", path);
+}
+
+void move_file(const Text &source, const Text &destination) {
+    // A rename on Windows refuses an occupied destination.
+    change("rename", source, destination);
+}
+
+void copy_file(const Text &source, const Text &destination) {
+    Reader original(source);
+    bool created = false;
+    try {
+        {
+            NewFile copied(destination);
+            created = true;
+            std::vector<char> bytes(1024 * 1024);
+            while (const size_t count = original.read(bytes.data(), bytes.size()))
+                copied.write(bytes.data(), count);
+            copied.save();
+        }
+        copy_facts(source, destination);
+    } catch (...) {
+        if (created)
+            ::_wunlink(wide(destination).c_str());
+        throw;
+    }
+}
+
+void copy_facts(const Text &source, const Text &destination) {
+    const py::gil_scoped_acquire python;
+    try {
+        py::module_::import("shutil").attr("copystat")(text(source), text(destination));
     } catch (py::error_already_set &error) {
         fail(error);
     }

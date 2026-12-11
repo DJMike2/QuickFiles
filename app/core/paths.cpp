@@ -189,6 +189,21 @@ bool is_link(const Text &path) {
     return find(path, info, false) && (info.symlink() || info.junction);
 }
 
+bool exists(const Text &path) {
+    Info info;
+    return find(path, info);
+}
+
+bool is_folder(const Text &path) {
+    Info info;
+    return find(path, info) && info.directory();
+}
+
+bool is_file(const Text &path) {
+    Info info;
+    return find(path, info) && info.regular();
+}
+
 bool is_blocked(const Text &path) {
     try {
         return blocked(comparable(resolve_safe(path)));

@@ -236,7 +236,9 @@ void fail(py::error_already_set &error) {
                 const py::gil_scoped_acquire python;
                 delete static_cast<py::object *>(held);
             };
-            throw Failure(kind, fs(py::str(error.value())), 0, std::shared_ptr<void>(new py::object(error.value()), release));
+            const py::object number = py::getattr(error.value(), "errno", py::none());
+            throw Failure(kind, fs(py::str(error.value())), number.is_none() ? 0 : number.cast<int>(),
+                          std::shared_ptr<void>(new py::object(error.value()), release));
         }
     throw;
 }
