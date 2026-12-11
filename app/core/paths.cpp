@@ -176,6 +176,15 @@ Text item_path(const Text &root, const Text &relative) {
     return joined(root, below);
 }
 
+Text folder_part(const Text &relative) {
+    const size_t slash = relative.rfind('/');
+    return slash == NONE ? "" : relative.substr(0, slash);
+}
+
+Text name_part(const Text &relative) {
+    return relative.substr(relative.rfind('/') + 1);
+}
+
 bool within(const Text &path, const Text &root) {
     if (root.empty() || root.size() > path.size() || path.compare(0, root.size(), root) != 0)
         return false;

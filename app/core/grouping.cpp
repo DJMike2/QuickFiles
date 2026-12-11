@@ -7,7 +7,6 @@
 #include "text.h"
 
 #include <iterator>
-#include <numeric>
 #include <tuple>
 
 namespace {
@@ -26,16 +25,6 @@ constexpr long long COMMON_WORD_LABELS = 8;
 constexpr size_t SERIES_MIN = 4, SERIES_SHOWN = 6;
 
 using Words = std::set<Text>;
-
-// The folder and the name of a relative path; a name alone is in no folder.
-Text folder_part(const Text &path) {
-    const size_t slash = path.rfind('/');
-    return slash == NONE ? "" : path.substr(0, slash);
-}
-
-Text name_part(const Text &path) {
-    return path.substr(path.rfind('/') + 1);
-}
 
 // The words of a text without case: its runs of letters and digits that are at least that long.
 Words words_of(const Text &text, size_t shortest = 3) {
@@ -565,23 +554,17 @@ Grouping::Verdicts Grouping::judge(Judgment judgment, const Text &heading, const
         return false;
     };
     Verdicts verdicts(labels.size());
-    for (const Chunk &chunk : chunks(heading, labels, describe)) {
-        std::vector<size_t> positions(chunk.labels.size());
-        std::iota(positions.begin(), positions.end(), 0);
-        const Verdicts judged = in_parallel(positions, slots, [&](size_t position) -> std::optional<Verdict> {
-            const Label &label = labels[chunk.labels[position]];
-            if (label.members.size() < 2 && !related(chunk.labels[position]))
-                return std::nullopt;
+    for (const Chunk &chunk : chunks(heading, labels, describe))
+        each_in_parallel(chunk.labels.size(), slots, [&](size_t position) {
+            const size_t index = chunk.labels[position];
+            if (labels[index].members.size() < 2 && !related(index))
+                return;
             try {
-                return (model.*judgment)(chunk.listing, static_cast<int>(position) + 1, label.text);
+                verdicts[index] = (model.*judgment)(chunk.listing, static_cast<int>(position) + 1, labels[index].text);
             } catch (const ModelFailure &failure) {
-                failed("Label judgment failed; its files go to the next step: " + label.text, failure);
-                return std::nullopt;
+                failed("Label judgment failed; its files go to the next step: " + labels[index].text, failure);
             }
         });
-        for (const size_t position : positions)
-            verdicts[chunk.labels[position]] = judged[position];
-    }
     return verdicts;
 }
 

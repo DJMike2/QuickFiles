@@ -14,6 +14,7 @@
 #include "location.h"
 #include "media_facts.h"
 #include "pdf.h"
+#include "planner.h"
 #include "preparation.h"
 #include "scanner.h"
 #include "undo.h"
@@ -352,6 +353,38 @@ DescribedFile described_of(const py::dict &row) {
         for (const py::handle thing : row["things"])
             file.things.push_back(said(thing));
     return file;
+}
+
+// A picture of a file for the model, made by the functions of app.ai.media: a JPEG, or nothing.
+Pictures pictures_of(const py::object &frames) {
+    return [frames](const Text &path, const Text &basis, int side) -> Text {
+        const py::gil_scoped_acquire python;
+        try {
+            const py::object picture = frames[text(basis)](path_object(path), side);
+            return picture.is_none() ? "" : picture.cast<Text>();
+        } catch (py::error_already_set &error) {
+            fail(error);
+        }
+    };
+}
+
+// The plan as Python code holds it, with the folder records its inventory came with.
+py::object object_of(const OrganizationPlan &plan, const py::object &authorization) {
+    py::list actions;
+    for (const PlanAction &action : plan.actions)
+        actions.append(object_of(action));
+    return py::module_::import("app.core.plan").attr("OrganizationPlan")(text(plan.root), actions, texts(plan.warnings), plan.excluded_count,
+                                                                         authorization);
+}
+
+// The relative paths to plan alone; all of them when none are given.
+std::optional<std::unordered_set<Text>> only_of(const py::object &files) {
+    if (files.is_none())
+        return std::nullopt;
+    std::unordered_set<Text> only;
+    for (const py::handle name : files)
+        only.insert(fs(name));
+    return only;
 }
 
 // A path given or left out: "" for None and for nothing.
@@ -752,6 +785,44 @@ PYBIND11_MODULE(api, module) {
             return folders;
         }, py::arg("rows"), "{file id: (folder path, reason)} for the files that have a supported folder.");
 
+    py::class_<Asking<Planner>>(module, "Planner", "Plans where the loose files of a selected folder belong. Nothing moves until the user applies.")
+        .def(py::init([](const py::object &runtime, const py::object &progress_cb, const py::object &cancelled, bool shortcuts_movable,
+                         bool executables_movable, py::handle cache_path) {
+            const py::module_ media = py::module_::import("app.ai.media");
+            return std::make_unique<Asking<Planner>>(
+                python_model(runtime, progress_cb, cancelled), scanner_binary(), status_of(progress_cb), cancelled_of(cancelled),
+                shortcuts_movable, executables_movable, optional_path(cache_path), recording_facts_of(media.attr("recording_facts")),
+                pictures_of(media.attr("FRAMES")));
+        }), py::arg("runtime"), py::arg("progress_cb") = py::none(), py::arg("cancelled") = py::none(), py::kw_only(),
+             py::arg("shortcuts_movable") = false, py::arg("executables_movable") = false, py::arg("cache_path") = py::none())
+        .def("scan", [](Asking<Planner> &self, py::handle root, const py::object &exclude_patterns, const py::object &progress_cb,
+                        const py::object &only_files, bool existing_only) {
+            const Text folder = fs(root);
+            const std::vector<Text> patterns = exclude_patterns.is_none() ? std::vector<Text>() : texts_of(exclude_patterns);
+            const Progress progress = progress_of(progress_cb);
+            const std::optional<std::unordered_set<Text>> only = only_of(only_files);
+            std::pair<ScanInventory, OrganizationPlan> found;
+            {
+                const py::gil_scoped_release release;
+                found = self.part.scan(folder, patterns, progress, only ? &*only : nullptr, existing_only);
+            }
+            const py::object inventory = object_of(found.first);
+            return py::make_tuple(inventory, object_of(found.second, inventory.attr("authorization")));
+        }, py::arg("root"), py::kw_only(), py::arg("exclude_patterns") = py::none(), py::arg("progress_cb") = py::none(),
+             py::arg("only_files") = py::none(), py::arg("existing_only") = false,
+             "(inventory, plan) for the selected folder: its survey, then plan() for what the survey lets in.")
+        .def("plan", [](Asking<Planner> &self, const py::object &inventory, const py::object &only_files, bool existing_only) {
+            const ScanInventory listed = inventory_of(inventory);
+            const std::optional<std::unordered_set<Text>> only = only_of(only_files);
+            OrganizationPlan plan;
+            {
+                const py::gil_scoped_release release;
+                plan = self.part.plan(listed, only ? &*only : nullptr, existing_only);
+            }
+            return object_of(plan, inventory.attr("authorization"));
+        }, py::arg("inventory"), py::kw_only(), py::arg("only_files") = py::none(), py::arg("existing_only") = false,
+             "only_files: plan these relative paths alone. existing_only: file into existing folders only.");
+
     py::class_<Preparation>(module, "Preparation", "The files of an inventory that may be organized, each with what was read from it.")
         .def(py::init([](const py::object &progress_cb, const py::object &cancelled, py::handle cache_path, bool shortcuts_movable,
                          bool executables_movable, const py::object &recording_facts) {
@@ -762,14 +833,11 @@ PYBIND11_MODULE(api, module) {
         .def_readonly("cache_hits", &Preparation::cache_hits)
         .def("prepare", [](Preparation &self, py::handle inventory, const py::object &only_files) {
             const ScanInventory listed = inventory_of(inventory);
-            std::unordered_set<Text> only;
-            if (!only_files.is_none())
-                for (const py::handle name : only_files)
-                    only.insert(fs(name));
+            const std::optional<std::unordered_set<Text>> only = only_of(only_files);
             std::vector<PreparedFile> files;
             {
                 const py::gil_scoped_release release;
-                files = self.prepare(listed, only_files.is_none() ? nullptr : &only);
+                files = self.prepare(listed, only ? &*only : nullptr);
             }
             py::list rows;
             for (const PreparedFile &file : files) {

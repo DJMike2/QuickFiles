@@ -99,6 +99,9 @@ Text joined(const Text &folder, const Text &name);
 size_t names_begin(const Text &path);
 // The path of an item below the selected folder, from its relative path.
 Text item_path(const Text &root, const Text &relative);
+// The folder and the name of an item's relative path; a name alone is in no folder.
+Text folder_part(const Text &relative);
+Text name_part(const Text &relative);
 // Whether path is root or below it, for paths written the same way.
 bool within(const Text &path, const Text &root);
 // Path(path).relative_to(root).as_posix()
