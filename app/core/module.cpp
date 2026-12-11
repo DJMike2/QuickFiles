@@ -6,6 +6,7 @@
 #include "constants.h"
 #include "database.h"
 #include "hash.h"
+#include "location.h"
 
 #include <cstring>
 
@@ -327,6 +328,15 @@ PYBIND11_MODULE(api, module) {
     }, py::arg("root"), "Whether the folder may be selected, and the reason when it may not.");
     module.def("is_link", [](py::handle path) { return is_link(fs(path)); }, py::arg("path"),
                "A symbolic link or, on Windows, a junction.");
+
+    py::list standard_folders;
+    for (const Text &name : STANDARD_FOLDERS)
+        standard_folders.append(text(name));
+    module.attr("STANDARD_FOLDERS") = py::tuple(standard_folders);
+    module.def("standard_folder", [](py::handle name) -> py::object {
+        const Text folder = standard_folder(fs(name));
+        return folder.empty() ? py::object(py::none()) : path_object(folder);
+    }, py::arg("name"), "The user's standard folder of that name as the operating system reports it, or None.");
 
     module.def("checked_path", [](py::handle root, py::handle below) {
         if (!PyUnicode_Check(below.ptr()))

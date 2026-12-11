@@ -75,6 +75,7 @@ add_library(quickfiles_core STATIC
   app/core/folders.cpp
   app/core/hash.cpp
   app/core/json.cpp
+  app/core/location.cpp
   app/core/naming.cpp
   app/core/paths.cpp
   app/core/text.cpp

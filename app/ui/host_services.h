@@ -1,5 +1,4 @@
-// The window's side of app.host: the Trash and the standard folders through Qt,
-// and Qt's own messages in the backend's log.
+// The window's side of app.host: the Trash through Qt, and Qt's own messages in the backend's log.
 #pragma once
 
 // Hands the Qt implementations to the embedded backend. Call once with the interpreter lock held,
