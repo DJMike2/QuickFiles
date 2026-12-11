@@ -17,6 +17,7 @@
 #include "planner.h"
 #include "preparation.h"
 #include "scanner.h"
+#include "search_scope.h"
 #include "undo.h"
 
 #include <cstring>
@@ -118,6 +119,16 @@ RecordingFacts recording_facts_of(const py::object &callable) {
     return [callable](const Text &path, bool video) {
         const py::gil_scoped_acquire python;
         return fs(callable(text(path), video));
+    };
+}
+
+// Whether an entry is part of what a folder holds, asked of the Python callable given.
+Included included_of(const py::object &callable) {
+    if (callable.is_none())
+        return nullptr;
+    return [callable](const Text &path) {
+        const py::gil_scoped_acquire python;
+        return callable(path_object(path)).cast<bool>();
     };
 }
 
@@ -810,6 +821,28 @@ PYBIND11_MODULE(api, module) {
             return object_of(plan, inventory.attr("authorization"));
         }, py::arg("inventory"), py::kw_only(), py::arg("only_files") = py::none(), py::arg("existing_only") = false,
              "only_files: plan these relative paths alone. existing_only: file into existing folders only.");
+
+    py::class_<Asking<SearchScope>>(module, "SearchScope", "Decides which folders a search enters: generated trees are skipped.")
+        .def(py::init([](const py::object &runtime, py::handle cache_path, const py::object &status, const py::object &cancelled) {
+            return std::make_unique<Asking<SearchScope>>(python_model(runtime, status, cancelled), fs(cache_path), status_of(status),
+                                                         cancelled_of(cancelled));
+        }), py::arg("runtime"), py::arg("cache_path"), py::arg("status") = py::none(), py::arg("cancelled") = py::none())
+        .def_property_readonly("calls", [](const Asking<SearchScope> &self) { return self.part.calls; })
+        .def_property_readonly("cached", [](const Asking<SearchScope> &self) { return self.part.cached; })
+        .def_property_readonly("deferred", [](const Asking<SearchScope> &self) { return self.part.deferred; })
+        .def("allowed", [](Asking<SearchScope> &self, const py::list &paths, const py::object &include) {
+            const std::vector<Text> folders = texts_of(paths);
+            const Included included = included_of(include);
+            const std::vector<Text> entered = self.run([&](SearchScope &scope) { return scope.allowed(folders, included); });
+            // The paths are handed back as they were given.
+            py::list kept;
+            for (size_t index = 0, next = 0; index < folders.size() && next < entered.size(); ++index)
+                if (folders[index] == entered[next]) {
+                    kept.append(paths[index]);
+                    ++next;
+                }
+            return kept;
+        }, py::arg("paths"), py::arg("include") = py::none(), "Those of the folders that the search enters.");
 
     py::class_<Preparation>(module, "Preparation", "The files of an inventory that may be organized, each with what was read from it.")
         .def(py::init([](const py::object &progress_cb, const py::object &cancelled, py::handle cache_path, bool shortcuts_movable,

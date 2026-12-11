@@ -118,6 +118,7 @@ add_library(quickfiles_core STATIC
   app/core/planner.cpp
   app/core/preparation.cpp
   app/core/scanner.cpp
+  app/core/search_scope.cpp
   app/core/text.cpp
   app/core/undo.cpp
   app/core/validator.cpp
