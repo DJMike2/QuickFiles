@@ -1,15 +1,16 @@
 // The file system on Linux: system calls, answered the way Python's os and pathlib answer.
-#include "checks.h"
+#include "files.h"
+#include "text.h"
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <pwd.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <cerrno>
-#include <optional>
+#include <cstdlib>
 #include <unordered_map>
-#include <vector>
 
 namespace {
 
@@ -161,39 +162,13 @@ std::pair<Text, bool> join_real(Text path, Text rest, Seen &seen) {
     return {path, true};
 }
 
+// A home folder as pathlib writes it.
+Text home_folder(Text folder) {
+    folder.erase(folder.find_last_not_of('/') + 1);
+    return folder.empty() ? "/" : folder;
+}
+
 }  // namespace
-
-Text fs(py::handle path) {
-    static const bool utf8 = py::module_::import("sys").attr("getfilesystemencoding")().cast<Text>() == "utf-8";
-    PyObject *object = path.ptr();
-    py::object held;
-    if (!PyUnicode_Check(object)) {
-        object = PyOS_FSPath(object);
-        if (!object)
-            throw py::error_already_set();
-        held = py::reinterpret_steal<py::object>(object);
-        if (PyBytes_Check(object))
-            return {PyBytes_AS_STRING(object), static_cast<size_t>(PyBytes_GET_SIZE(object))};
-    }
-    if (utf8) {
-        Py_ssize_t size = 0;
-        const char *data = PyUnicode_AsUTF8AndSize(object, &size);
-        if (data)
-            return {data, static_cast<size_t>(size)};
-        PyErr_Clear();  // a name that is not valid text, held as lone surrogates
-    }
-    const py::object bytes = py::reinterpret_steal<py::object>(PyUnicode_EncodeFSDefault(object));
-    if (!bytes)
-        throw py::error_already_set();
-    return {PyBytes_AS_STRING(bytes.ptr()), static_cast<size_t>(PyBytes_GET_SIZE(bytes.ptr()))};
-}
-
-py::str text(const Text &value) {
-    PyObject *decoded = PyUnicode_DecodeFSDefaultAndSize(value.data(), static_cast<Py_ssize_t>(value.size()));
-    if (!decoded)
-        throw py::error_already_set();
-    return py::reinterpret_steal<py::str>(decoded);
-}
 
 bool find(const Text &path, Info &info, bool follow) {
     if (has_null(path))
@@ -235,7 +210,7 @@ Text resolve(const Text &path) {
     real = normpath(real);
     struct stat status;
     if (::stat(real.c_str(), &status) != 0 && errno == ELOOP)
-        throw Failure::runtime(fs(py::str("Symlink loop from {!r}").format(text(real))));
+        throw Failure::runtime("Symlink loop from " + repr(real));
     return real;
 }
 
@@ -257,4 +232,33 @@ std::vector<std::pair<Text, Info>> list_entries(const Text &path) {
         entries.emplace_back(name, info_from(status));
     }
     return entries;
+}
+
+Text home() {
+    return expand_user("~");
+}
+
+Text expand_user(const Text &path) {
+    if (path.empty() || path[0] != '~')
+        return path;
+    const size_t end = std::min(path.find('/'), path.size());
+    const Text user = path.substr(1, end - 1);
+    const char *folder = user.empty() ? std::getenv("HOME") : nullptr;
+    if (!folder) {
+        const passwd *account = user.empty() ? ::getpwuid(::getuid()) : ::getpwnam(user.c_str());
+        if (!account)
+            throw Failure::runtime("Could not determine home directory.");
+        folder = account->pw_dir;
+    }
+    const Text expanded = home_folder(folder);
+    return end == path.size() ? expanded : joined(expanded, path.substr(end + 1));
+}
+
+Text environment(const char *name) {
+    const char *value = std::getenv(name);
+    return value ? value : "";
+}
+
+Text normcase(const Text &value) {
+    return value;
 }

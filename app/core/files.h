@@ -1,0 +1,60 @@
+// Files and folders as the core reads them: system calls answered the way Python's os and pathlib
+// answer (files_posix.cpp, files_windows.cpp), and paths as text (paths.cpp).
+#pragma once
+
+#include "core.h"
+
+// What os.stat tells about a file, as far as the core uses it.
+struct Info {
+    unsigned long long mode = 0, device = 0;
+    unsigned long long inode = 0, inode_high = 0;  // a Windows file identifier can take 128 bits
+    long long size = 0, modified = 0, changed = 0; // bytes; nanoseconds
+    unsigned long attributes = 0;                  // Windows file attributes
+    bool junction = false;                         // Windows: a junction
+    bool directory() const { return (mode & 0170000) == 0040000; }
+    bool regular() const { return (mode & 0170000) == 0100000; }
+    bool symlink() const { return (mode & 0170000) == 0120000; }
+};
+
+// Whether the item is there, as pathlib's exists() and is_file() see it: false for a missing item
+// or an impossible name, a Failure for any other error. follow=false looks at a link itself.
+bool find(const Text &path, Info &info, bool follow = true);
+// os.stat(path)
+Info info_of(const Text &path);
+// Path(path).resolve()
+Text resolve(const Text &path);
+// os.listdir(path), and each entry with its own facts as os.scandir reports them.
+std::vector<Text> list_names(const Text &path);
+std::vector<std::pair<Text, Info>> list_entries(const Text &path);
+// Path.home() and Path(path).expanduser()
+Text home();
+Text expand_user(const Text &path);
+// os.environ.get(name, "")
+Text environment(const char *name);
+// os.path.normcase(value)
+Text normcase(const Text &value);
+#ifdef _WIN32
+// pathlib's root / given for a given path that names a drive or starts with a separator; false
+// when the given path is absolute or holds "..".
+bool join_given(const Text &root, const Text &given, Text &path);
+#endif
+
+// ---- paths as text (paths.cpp)
+
+// str(Path(path)): one separator between the names, none at the end, no "." names.
+Text clean(const Text &path);
+Text name_of(const Text &path);
+Text parent_of(const Text &path);
+Text joined(const Text &folder, const Text &name);
+// Where the names of a path begin: after "/" on Linux, after "C:\" or "\\server\share\" on Windows.
+size_t names_begin(const Text &path);
+// The path of an item below the selected folder, from its relative path.
+Text item_path(const Text &root, const Text &relative);
+// Whether path is root or below it, for paths written the same way.
+bool within(const Text &path, const Text &root);
+// os.path.normcase(relative).replace("\\", "/"): the key of an item below the selected folder.
+Text item_key(const Text &relative);
+// The form in which resolved paths are compared: as written on Linux, without case on Windows.
+Text comparable(const Text &path);
+// A symbolic link or, on Windows, a junction.
+bool is_link(const Text &path);

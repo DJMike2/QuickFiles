@@ -1,9 +1,9 @@
 // Canonical path checks shared by scanning, applying, and undo.
 #include "checks.h"
+#include "text.h"
 
 #include <algorithm>
-#include <unordered_map>
-#include <unordered_set>
+#include <mutex>
 
 namespace {
 
@@ -15,39 +15,12 @@ constexpr unsigned long SYSTEM = 0x4, CLOUD = 0x1000 | 0x40000 | 0x400000;
 // The selected folder is resolved again after this long, so a new link is noticed within seconds.
 constexpr double RESOLVE_SECONDS = 2.0;
 
-// str.casefold()
-Text casefold(const Text &value) {
-    return ascii(value) ? lowered(value) : fs(text(value).attr("casefold")());
-}
-
-// The form in which resolved paths are compared: as written on Linux, without case on Windows.
-Text comparable(const Text &path) {
-    return WINDOWS ? casefold(path) : path;
-}
-
-// Where the names of a path begin: after "/" on Linux, after "C:\" or "\\server\share\" on Windows.
-size_t names_begin(const Text &path) {
-    const auto at = [&](size_t index, char ch) { return index < path.size() && path[index] == ch; };
-    if (!WINDOWS)
-        return at(0, '/') ? (at(1, '/') && !at(2, '/') ? 2 : 1) : 0;
-    if (at(0, '\\') && at(1, '\\')) {
-        // \\?\UNC\server\share\ names a share the long way.
-        const size_t server = lowered(path.substr(0, 8)) == "\\\\?\\unc\\" ? 8 : 2;
-        const size_t share = path.find('\\', server);
-        const size_t end = share == NONE ? NONE : path.find('\\', share + 1);
-        return end == NONE ? path.size() : end + 1;
-    }
-    if (at(1, ':'))
-        return at(2, '\\') ? 3 : 2;
-    return at(0, '\\') ? 1 : 0;
-}
-
 bool protected_filename(const Text &name) {
     const Text folded = casefold(name);
-    if (folded.rfind("~$", 0) == 0 || SHELL_NAMES.count(folded) || folded == "ntuser.ini")
+    if (starts_with(folded, "~$") || SHELL_NAMES.count(folded) || folded == "ntuser.ini")
         return true;
     for (const Text stem : {"ntuser.dat", "usrclass.dat"})
-        if (folded == stem || folded.rfind(stem + ".", 0) == 0 || folded.rfind(stem + "{", 0) == 0)
+        if (folded == stem || starts_with(folded, stem + ".") || starts_with(folded, stem + "{"))
             return true;
     return false;
 }
@@ -79,30 +52,6 @@ Text file_block_reason(const Text &path) {
     return info.attributes & CLOUD ? "Cloud-only file: " + name_of(path) : "";
 }
 
-// The protected locations in their comparable form. blocked_paths.protected_roots() lists them;
-// the list is converted when Python hands out a new one.
-const std::vector<Text> &protected_roots() {
-    struct Kept {
-        py::object listed;
-        std::vector<Text> roots;
-    };
-    static Kept *kept = new Kept;  // never freed: a Python object cannot be released once Python has ended
-    py::object listed;
-    try {
-        listed = blocked_paths().attr("protected_roots")();
-    } catch (py::error_already_set &error) {
-        fail(error);
-    }
-    if (!listed.is(kept->listed)) {
-        std::vector<Text> roots;
-        for (const py::handle root : listed)
-            roots.push_back(comparable(fs(root)));
-        kept->roots = std::move(roots);
-        kept->listed = listed;
-    }
-    return kept->roots;
-}
-
 // Whether a resolved path, in its comparable form, is a protected location.
 bool blocked(const Text &canonical) {
     if (WINDOWS) {
@@ -110,8 +59,8 @@ bool blocked(const Text &canonical) {
         if (EVERY_DRIVE.count(canonical.substr(begin, canonical.find(SEPARATOR, begin) - begin)))
             return true;
     }
-    const std::vector<Text> &roots = protected_roots();
-    return std::any_of(roots.begin(), roots.end(), [&](const Text &root) { return within(canonical, root); });
+    const auto roots = protected_roots();
+    return std::any_of(roots->begin(), roots->end(), [&](const Text &root) { return within(canonical, root); });
 }
 
 struct Selected {
@@ -120,8 +69,10 @@ struct Selected {
 };
 
 // The selected folder, resolved.
-const Selected &selected(const Text &root) {
+Selected selected(const Text &root) {
+    static std::mutex guard;
     static std::unordered_map<Text, Selected> known;
+    const std::lock_guard<std::mutex> lock(guard);
     const double now = monotonic();
     auto found = known.find(root);
     if (found == known.end() || now - found->second.read_at > RESOLVE_SECONDS) {
@@ -133,12 +84,12 @@ const Selected &selected(const Text &root) {
 
 // The checks of the item at path, which is written below the selected folder.
 void check_item(const Text &root, const Text &path) {
-    const Selected *folder = nullptr;
+    Selected folder{};
     bool inside = false, in_protected = true;
     try {
         const Text canonical = comparable(resolve(path));
-        folder = &selected(root);
-        inside = within(canonical, folder->comparable);
+        folder = selected(root);
+        inside = within(canonical, folder.comparable);
         in_protected = inside && blocked(canonical);
     } catch (const Failure &) {
         // Resolution errors must not bypass the checks.
@@ -150,7 +101,7 @@ void check_item(const Text &root, const Text &path) {
         throw Failure::value("Protected system location: " + path);
     if (is_link(path))
         throw Failure::value("Links are not movable: " + path);
-    if (inside_link(path, folder->resolved))
+    if (inside_link(path, folder.resolved))
         throw Failure::value("Path is inside a link: " + path);
     if (protected_filename(name_of(path)))
         throw Failure::value("Protected file: " + name_of(path));
@@ -161,15 +112,38 @@ void check_item(const Text &root, const Text &path) {
 
 }  // namespace
 
-bool ascii(const Text &value) {
-    return std::all_of(value.begin(), value.end(), [](unsigned char ch) { return ch < 128; });
+size_t names_begin(const Text &path) {
+    const auto at = [&](size_t index, char ch) { return index < path.size() && path[index] == ch; };
+    if (!WINDOWS)
+        return at(0, '/') ? (at(1, '/') && !at(2, '/') ? 2 : 1) : 0;
+    if (at(0, '\\') && at(1, '\\')) {
+        // \\?\UNC\server\share\ names a share the long way.
+        const size_t server = lowered(path.substr(0, 8)) == "\\\\?\\unc\\" ? 8 : 2;
+        const size_t share = path.find('\\', server);
+        const size_t end = share == NONE ? NONE : path.find('\\', share + 1);
+        return end == NONE ? path.size() : end + 1;
+    }
+    if (at(1, ':'))
+        return at(2, '\\') ? 3 : 2;
+    return at(0, '\\') ? 1 : 0;
 }
 
-Text lowered(Text value) {
-    for (char &ch : value)
-        if (ch >= 'A' && ch <= 'Z')
-            ch = static_cast<char>(ch - 'A' + 'a');
-    return value;
+Text clean(const Text &path) {
+    Text given = path;
+    if (WINDOWS)
+        std::replace(given.begin(), given.end(), '/', SEPARATOR);
+    const size_t begin = names_begin(given);
+    Text result = given.substr(0, begin);
+    for (size_t start = begin, end = 0; start <= given.size(); start = end + 1) {
+        end = std::min(given.find(SEPARATOR, start), given.size());
+        const Text name = given.substr(start, end - start);
+        if (name.empty() || name == ".")
+            continue;
+        if (result.size() > begin)
+            result += SEPARATOR;
+        result += name;
+    }
+    return result.empty() ? "." : result;
 }
 
 Text name_of(const Text &path) {
@@ -201,11 +175,13 @@ bool within(const Text &path, const Text &root) {
 }
 
 Text item_key(const Text &relative) {
-    Text key = !WINDOWS ? relative
-               : ascii(relative) ? lowered(relative)
-               : fs(py::module_::import("os").attr("path").attr("normcase")(text(relative)));
+    Text key = normcase(relative);
     std::replace(key.begin(), key.end(), '\\', '/');
     return key;
+}
+
+Text comparable(const Text &path) {
+    return WINDOWS ? casefold(path) : path;
 }
 
 bool is_link(const Text &path) {
@@ -213,15 +189,9 @@ bool is_link(const Text &path) {
     return find(path, info, false) && (info.symlink() || info.junction);
 }
 
-bool is_blocked(py::handle path) {
+bool is_blocked(const Text &path) {
     try {
-        py::object resolved;
-        try {
-            resolved = blocked_paths().attr("resolve_safe")(path);
-        } catch (py::error_already_set &error) {
-            fail(error);
-        }
-        return blocked(comparable(fs(resolved)));
+        return blocked(comparable(resolve_safe(path)));
     } catch (const Failure &) {
         return true;
     }
@@ -236,25 +206,25 @@ Text checked_path(const Text &root, const Text &relative) {
 Text checked_read_path(const Text &root, const Text &given) {
     const char *outside = "Search path must stay inside the selected folder";
     Text path = root;
-    if (WINDOWS && (given.find(':') != NONE || given.find_first_of("/\\") == 0)) {
-        // A drive or a leading separator replaces part of the folder's own path; pathlib joins them.
-        const py::object pathlib = py::module_::import("pathlib").attr("Path");
-        const py::object relative = pathlib(text(given));
-        if (relative.attr("is_absolute")().cast<bool>() || relative.attr("parts").contains(".."))
+#ifdef _WIN32
+    // A drive or a leading separator replaces part of the folder's own path.
+    if (given.find(':') != NONE || given.find_first_of("/\\") == 0) {
+        if (!join_given(root, given, path))
             throw Failure::value(outside);
-        path = fs(pathlib(text(root)) / relative);
-    } else {
-        if (given.find('/') == 0)
+        check_item(root, path);
+        return path;
+    }
+#endif
+    if (given.find('/') == 0)
+        throw Failure::value(outside);
+    for (size_t start = 0, end = 0; end != given.size(); start = end + 1) {
+        end = std::min(given.find_first_of(WINDOWS ? "/\\" : "/", start), given.size());
+        const Text part = given.substr(start, end - start);
+        if (part.empty() || part == ".")
+            continue;
+        if (part == "..")
             throw Failure::value(outside);
-        for (size_t start = 0, end = 0; end != given.size(); start = end + 1) {
-            end = std::min(given.find_first_of(WINDOWS ? "/\\" : "/", start), given.size());
-            const Text part = given.substr(start, end - start);
-            if (part.empty() || part == ".")
-                continue;
-            if (part == "..")
-                throw Failure::value(outside);
-            path = joined(path, part);
-        }
+        path = joined(path, part);
     }
     check_item(root, path);
     return path;
@@ -262,7 +232,7 @@ Text checked_read_path(const Text &root, const Text &given) {
 
 WalkCheck::WalkCheck(const Text &root) {
     const Text folder = comparable(root);
-    for (const Text &location : protected_roots()) {
+    for (const Text &location : *protected_roots()) {
         if (!within(location, folder))
             continue;
         Text below = location.substr(folder.size());
@@ -285,7 +255,7 @@ bool WalkCheck::allowed(const Text &relative, const Text &path) const {
     }
     const Text folder = comparable(relative) + "/";
     for (const Text &prefix : prefixes)
-        if (folder.compare(0, prefix.size(), prefix) == 0)
+        if (starts_with(folder, prefix))
             return false;
     return !protected_filename(relative.substr(relative.rfind('/') + 1)) && (!WINDOWS || file_block_reason(path).empty());
 }
