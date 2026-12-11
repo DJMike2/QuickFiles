@@ -11,9 +11,7 @@
 
 // Whether the name can be a file's or folder's name on Windows and Linux alike.
 bool is_valid_filename(const Text &name);
-// The parts of a relative path, each a valid filename; either slash separates them.
-std::vector<Text> relative_parts(const Text &value);
-// "/".join(relative_parts(value))
+// A relative path with "/" between its parts, each a valid filename; either slash separates them as given.
 Text relative(const Text &value);
 
 // ---- protected locations (blocked_paths.cpp)

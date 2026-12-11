@@ -599,11 +599,6 @@ PYBIND11_MODULE(api, module) {
     for (const auto &[kind, extensions] : SEARCH_KINDS)
         search_kinds[text(kind)] = extension_set(extensions);
     module.attr("SEARCH_KINDS") = search_kinds;
-    module.attr("SHORTCUT_EXTENSIONS") = extension_set(SHORTCUT_EXTENSIONS);
-    module.attr("EXECUTABLE_EXTENSIONS") = extension_set(EXECUTABLE_EXTENSIONS);
-    module.attr("PARTIAL_DOWNLOAD_EXTENSIONS") = extension_set(PARTIAL_DOWNLOAD_EXTENSIONS);
-    module.attr("CONSERVATIVE_EXTENSIONS") = extension_set(CONSERVATIVE_EXTENSIONS);
-    module.attr("READABLE_EXTENSIONS") = extension_set(READABLE_EXTENSIONS);
 
     module.def("is_valid_filename", [](py::handle name) {
         if (PyUnicode_Check(name.ptr()))
@@ -612,14 +607,6 @@ PYBIND11_MODULE(api, module) {
             throw py::type_error("A filename must be a str");
         return false;
     }, py::arg("name"), "Whether the name can be a file's or folder's name on Windows and Linux alike.");
-    module.def("relative_parts", [](py::handle value) {
-        if (!PyUnicode_Check(value.ptr()))
-            throw py::type_error("A relative path must be a str");
-        py::list parts;
-        for (const Text &part : relative_parts(fs(value)))
-            parts.append(text(part));
-        return py::tuple(parts);
-    }, py::arg("value"), "The parts of a relative path, each a valid filename; either slash separates them.");
 
     module.def("resolve_safe", [](py::handle path) { return path_object(resolve_safe(fs(path))); }, py::arg("path"),
                "The path with the home folder written out and every link followed.");
@@ -635,8 +622,6 @@ PYBIND11_MODULE(api, module) {
         const auto [selectable, reason] = validate_root_selection(fs(root));
         return py::make_tuple(selectable, text(reason));
     }, py::arg("root"), "Whether the folder may be selected, and the reason when it may not.");
-    module.def("is_link", [](py::handle path) { return is_link(fs(path)); }, py::arg("path"),
-               "A symbolic link or, on Windows, a junction.");
 
     py::list standard_folders;
     for (const Text &name : STANDARD_FOLDERS)
@@ -647,11 +632,6 @@ PYBIND11_MODULE(api, module) {
         return folder.empty() ? py::object(py::none()) : path_object(folder);
     }, py::arg("name"), "The user's standard folder of that name as the operating system reports it, or None.");
 
-    module.def("checked_path", [](py::handle root, py::handle below) {
-        if (!PyUnicode_Check(below.ptr()))
-            throw py::type_error("A relative path must be a str");
-        return path_object(checked_path(fs(root), relative(fs(below))));
-    }, py::arg("root"), py::arg("relative"), "The item's path, once it is known to be one the organizer may move.");
     module.def("checked_read_path", [](py::handle root, py::handle below) {
         return path_object(checked_read_path(fs(root), fs(below)));
     }, py::arg("root"), py::arg("relative"),
@@ -711,14 +691,10 @@ PYBIND11_MODULE(api, module) {
                "items the one with the shortest name is kept (\"report.pdf\" over \"report (1).pdf\").\n"
                "hashed: content_hash, or a caller's version of it that remembers unchanged files.");
 
-    module.def("kind_of", [](py::handle extension) { return text(kind_of(fs(extension))); }, py::arg("extension"),
-               "The broad kind of the files with that extension, such as 'image'; 'unknown' for any other.");
     module.def("type_label", [](py::handle name, bool is_dir, bool executable) {
         return text(type_label(fs(name), is_dir, executable));
     }, py::arg("name"), py::kw_only(), py::arg("is_dir") = false, py::arg("executable") = false,
                "A specific type for people, such as \"PDF document\" or \"ZIP archive\", from the name alone.");
-    module.def("size_text", [](long long size) { return text(size_text(size)); }, py::arg("size"),
-               "A byte count as people read it: \"1.4 MB\".");
 
     module.def("compact", [](const py::str &words) { return text(compact(said(words))); }, py::arg("text"),
                "PDF typography (curly quotes, ligatures, dashes) as plain characters, every run of whitespace as one space.");
