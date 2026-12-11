@@ -121,7 +121,8 @@ add_library(quickfiles_core STATIC
   app/core/zip.cpp
 )
 target_include_directories(quickfiles_core PUBLIC app/core)
-target_compile_definitions(quickfiles_core PRIVATE QT_NO_CAST_FROM_ASCII)
+# NOMINMAX keeps windows.h, which PDFium includes, from replacing min and max with its own macros.
+target_compile_definitions(quickfiles_core PRIVATE QT_NO_CAST_FROM_ASCII NOMINMAX)
 set_target_properties(quickfiles_core PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
 target_link_libraries(quickfiles_core PUBLIC Qt6::Core PRIVATE sqlite ZLIB::ZLIBSTATIC pdfium)
 

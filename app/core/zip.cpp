@@ -3,6 +3,7 @@
 #include "text.h"
 
 #include <zlib.h>
+#undef WINDOWS  // zlib's own macro on Windows, which would hide the core's constant
 
 #include <algorithm>
 
