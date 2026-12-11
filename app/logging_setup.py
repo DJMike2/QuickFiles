@@ -1,14 +1,12 @@
 """Local logging with bounded disk usage."""
 from contextlib import contextmanager
 from contextvars import ContextVar
-from collections import Counter
 import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import time
 import uuid
 
-log = logging.getLogger(__name__)
 _run = ContextVar("log_run", default=None)
 
 
@@ -19,32 +17,12 @@ class _RunFilter(logging.Filter):
         return True
 
 
-class _PDFWarningFilter(logging.Filter):
-    def filter(self, record):
-        run = _run.get()
-        if run is None or record.levelno != logging.WARNING:
-            return True
-        message = record.getMessage()
-        if message.startswith("Ignoring wrong pointing object"):
-            kind = "invalid object pointers"
-        elif message.startswith("fontTools is required to fully parse"):
-            kind = "missing fontTools"
-        else:
-            return True
-        run["pdf_warnings"][kind] += 1
-        return run["pdf_warnings"][kind] == 1
-
-
 @contextmanager
 def log_run():
-    token = _run.set({"id": uuid.uuid4().hex[:8], "pdf_warnings": Counter()})
+    token = _run.set({"id": uuid.uuid4().hex[:8]})
     try:
         yield
     finally:
-        for kind, count in _run.get()["pdf_warnings"].items():
-            if count > 1:
-                log.warning("PDF parser: %s occurred %d times; first warning retained, %d repeats omitted",
-                            kind, count, count - 1)
         _run.reset(token)
 
 
@@ -83,10 +61,6 @@ def setup_logging(directory: Path):
         console.addFilter(_RunFilter())
         root.addHandler(console)
     root.setLevel(logging.INFO)
-    for name in ("pypdf._reader", "pypdf._cmap"):
-        logger = logging.getLogger(name)
-        if not any(isinstance(existing, _PDFWarningFilter) for existing in logger.filters):
-            logger.addFilter(_PDFWarningFilter())
 
 
 def log_unhandled_exception(exc_type, exc, traceback):

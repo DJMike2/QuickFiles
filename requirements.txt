@@ -1,6 +1,4 @@
-pypdf>=6.0
 numpy>=2.0
 # Photos, video frames and scanned PDF pages for image descriptions.
 pillow>=11.0
-pypdfium2>=4.30
 av>=14.0

@@ -1,12 +1,11 @@
-from dataclasses import asdict
 import logging
 from pathlib import Path
 import shutil
 import sys
+from types import SimpleNamespace
 
-from app.core.file_reading import ContentEvidence, extract_evidence
 from app.core.api import (
-    EXECUTABLE_EXTENSIONS, SEARCH_KINDS, SHORTCUT_EXTENSIONS, LocalCache, cache_key, checked_path, identity,
+    EXECUTABLE_EXTENSIONS, SEARCH_KINDS, SHORTCUT_EXTENSIONS, LocalCache, cache_key, checked_path, extract_evidence, identity,
 )
 from app.core.media_facts import media_facts
 
@@ -39,12 +38,12 @@ class Preparation:
         if (not path.is_file() or Path(entry.abs_path).resolve() != path
                 or before[2] != entry.size_bytes or abs(path.stat().st_mtime - entry.modified_ts) > .001):
             raise ValueError('File changed since inventory; scan again')
-        key = cache_key('content-evidence-v4', str(root), entry.rel_path, before, self.readers)
+        key = cache_key('content-evidence-v5', str(root), entry.rel_path, before, self.readers)
         stored = self.cache.get(key)
         cached = isinstance(stored, dict) and stored.get('status') in CACHED and set(stored) == {'status', 'text'} and all(
             isinstance(value, str) for value in stored.values())
         if cached:
-            evidence = ContentEvidence(**stored)
+            evidence = SimpleNamespace(**stored)
             self.cache_hits += 1
         else:
             evidence = extract_evidence(entry, cancelled=self.cancelled)
@@ -53,7 +52,7 @@ class Preparation:
         if identity(path.stat()) != before:
             raise ValueError('File changed during reading; scan again')
         if not cached and evidence.status in CACHED:
-            self.cache.put(key, asdict(evidence))
+            self.cache.put(key, {'status': evidence.status, 'text': evidence.text})
         return evidence, before
 
     def prepare(self, inventory, only_files=None):

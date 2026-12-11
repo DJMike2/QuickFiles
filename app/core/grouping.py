@@ -47,9 +47,8 @@ import logging
 import os
 import re
 
-from app.core.file_reading import compact
 from app.ai.llm_server import LLMServerError
-from app.core.api import SEARCH_KINDS, is_valid_filename
+from app.core.api import SEARCH_KINDS, compact, is_valid_filename
 
 log = logging.getLogger(__name__)
 

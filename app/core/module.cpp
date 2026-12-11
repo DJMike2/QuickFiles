@@ -8,7 +8,9 @@
 #include "duplicates.h"
 #include "executor.h"
 #include "file_kinds.h"
+#include "file_reading.h"
 #include "location.h"
+#include "pdf.h"
 #include "scanner.h"
 #include "undo.h"
 
@@ -141,6 +143,16 @@ std::vector<Text> texts_of(py::handle values) {
 template <typename... Fields>
 py::object named(Fields &&...fields) {
     return py::module_::import("types").attr("SimpleNamespace")(std::forward<Fields>(fields)...);
+}
+
+// The file to read: an entry of an inventory, or anything else with its path and extension.
+FileEntry file_of(py::handle entry) {
+    FileEntry file;
+    file.abs_path = fs(entry.attr("abs_path"));
+    file.extension = fs(entry.attr("extension"));
+    if (py::hasattr(entry, "size_bytes"))
+        file.size_bytes = entry.attr("size_bytes").cast<long long>();
+    return file;
 }
 
 // ---- plans
@@ -493,6 +505,64 @@ PYBIND11_MODULE(api, module) {
                "A specific type for people, such as \"PDF document\" or \"ZIP archive\", from the name alone.");
     module.def("size_text", [](long long size) { return text(size_text(size)); }, py::arg("size"),
                "A byte count as people read it: \"1.4 MB\".");
+
+    module.def("compact", [](const py::str &words) {
+        // Half a surrogate pair, which only a model's reply can hold, is read as "?".
+        Py_ssize_t size = 0;
+        if (const char *data = PyUnicode_AsUTF8AndSize(words.ptr(), &size))
+            return text(compact({data, static_cast<size_t>(size)}));
+        PyErr_Clear();
+        return text(compact(py::reinterpret_steal<py::bytes>(PyUnicode_AsEncodedString(words.ptr(), "utf-8", "replace"))));
+    }, py::arg("text"),
+               "PDF typography (curly quotes, ligatures, dashes) as plain characters, every run of whitespace as one space.");
+    module.def("read_content", [](py::handle entry, long long read_limit, size_t max_chars, py::object cancelled) {
+        const FileEntry file = file_of(entry);
+        const Cancelled stopped = cancelled_of(cancelled);
+        Text excerpt;
+        {
+            const py::gil_scoped_release release;
+            excerpt = read_content(file, read_limit, max_chars, stopped);
+        }
+        return text(excerpt);
+    }, py::arg("entry"), py::arg("read_limit") = 1200, py::kw_only(), py::arg("max_chars") = 180, py::arg("cancelled") = py::none(),
+               "A short excerpt for search: three PDF pages, every slide, a document's text or archive names.");
+    module.def("extract_evidence", [](py::handle entry, py::object cancelled) {
+        const FileEntry file = file_of(entry);
+        const Cancelled stopped = cancelled_of(cancelled);
+        ContentEvidence evidence;
+        {
+            const py::gil_scoped_release release;
+            evidence = extract_evidence(file, stopped);
+        }
+        return named(py::arg("status") = text(evidence.status), py::arg("text") = text(evidence.text));
+    }, py::arg("entry"), py::kw_only(), py::arg("cancelled") = py::none(),
+               "What a file says, bounded, for the organizer to describe it from.\n"
+               "status: content, archive_listing, no_text, unsupported or unreadable.");
+    module.def("pdf_layout", [](py::handle path, py::object cancelled) {
+        const Text file = fs(path);
+        const Cancelled stopped = cancelled_of(cancelled);
+        PdfLayout layout;
+        {
+            const py::gil_scoped_release release;
+            layout = pdf_layout(file, stopped);
+        }
+        py::dict found;
+        found["images"] = layout.images;
+        found["shapes"] = layout.shapes;
+        found["image_coverage"] = layout.image_coverage;
+        return found;
+    }, py::arg("path"), py::kw_only(), py::arg("cancelled") = py::none(),
+               "What the first three pages of a PDF hold besides text, without rendering them.");
+    module.def("pdf_page_picture", [](py::handle path, int side) {
+        const Text file = fs(path);
+        Picture picture;
+        {
+            const py::gil_scoped_release release;
+            picture = pdf_page_picture(file, side);
+        }
+        return py::make_tuple(picture.width, picture.height, py::bytes(picture.rgb));
+    }, py::arg("path"), py::arg("side"),
+               "The first page of a PDF drawn on white, its longer side that many pixels: (width, height, RGB bytes).");
 
     module.def("scanner_binary", [] { return path_object(scanner_binary()); },
                "The scanner program; packaged apps must include core/win32/bin.");
