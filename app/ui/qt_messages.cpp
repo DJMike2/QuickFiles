@@ -3,20 +3,13 @@
 #include <pybind11/embed.h>
 #pragma pop_macro("slots")
 
-#include "host_services.h"
+#include "qt_messages.h"
 
-#include <QFile>
 #include <QString>
 
 namespace py = pybind11;
 
 namespace {
-bool moveToTrash(const std::string &path) {
-    // Moving a large folder can take a while; other backend threads keep running meanwhile.
-    py::gil_scoped_release release;
-    return QFile::moveToTrash(QString::fromStdString(path));
-}
-
 py::object *logQtMessage = nullptr;
 
 void handleQtMessage(QtMsgType type, const QMessageLogContext &context, const QString &message) {
@@ -35,10 +28,8 @@ void handleQtMessage(QtMsgType type, const QMessageLogContext &context, const QS
 }
 }  // namespace
 
-void provideHostServices() {
-    py::module_::import("app.host").attr("provide")(py::arg("trash") = py::cpp_function(moveToTrash));
-    logQtMessage = new py::object(py::module_::import("app.logging_setup").attr("log_qt_message"));
-    logQtMessagesToBackend();
+void logQtMessagesToBackend() {
+    if (!logQtMessage)
+        logQtMessage = new py::object(py::module_::import("app.logging_setup").attr("log_qt_message"));
+    qInstallMessageHandler(handleQtMessage);
 }
-
-void logQtMessagesToBackend() { qInstallMessageHandler(handleQtMessage); }

@@ -5,10 +5,12 @@
 #include "checks.h"
 #include "constants.h"
 #include "database.h"
+#include "duplicates.h"
 #include "hash.h"
 #include "location.h"
 
 #include <cstring>
+#include <unordered_map>
 
 namespace {
 
@@ -18,6 +20,8 @@ py::object exception_of(const Failure &failure) {
     const py::str message = text(failure.message);
     switch (failure.kind) {
     case Failure::Os:
+        if (!failure.error)
+            return py::handle(PyExc_OSError)(message);
         // OSError chooses its own subclass from the number: FileNotFoundError, PermissionError, ...
         return py::handle(PyExc_OSError)(failure.error, std::strerror(failure.error), message);
     case Failure::Runtime:
@@ -229,6 +233,8 @@ py::str text(const Text &value) {
 }
 
 void fail(py::error_already_set &error) {
+    if (error.matches(PyExc_InterruptedError))
+        throw Interrupted(fs(py::str(error.value())));
     for (const auto &[type, kind] : {std::pair{PyExc_OSError, Failure::Os}, std::pair{PyExc_RuntimeError, Failure::Runtime},
                                      std::pair{PyExc_ValueError, Failure::Value}})
         if (error.matches(type)) {
@@ -415,6 +421,56 @@ PYBIND11_MODULE(api, module) {
         const py::gil_scoped_release release;
         return file_hash(file, stopped);
     }, py::arg("path"), py::arg("cancelled") = py::none(), "SHA-256 of a file's bytes.");
+
+    module.def("content_hash", [](py::handle path, py::object cancelled) {
+        const Text item = fs(path);
+        const Cancelled stopped = cancelled_of(cancelled);
+        const py::gil_scoped_release release;
+        return content_hash(item, stopped);
+    }, py::arg("path"), py::arg("cancelled") = py::none(),
+               "SHA-256 of a file, or of a folder's relative paths and file hashes.");
+    module.def("find_duplicates", [](py::handle paths, py::object cancelled, py::object hashed) {
+        std::vector<Text> items;
+        std::unordered_map<Text, py::object> given;  // the caller's own path objects
+        for (const py::handle path : paths) {
+            items.push_back(fs(path));
+            given.emplace(items.back(), py::reinterpret_borrow<py::object>(path));
+        }
+        const Cancelled stopped = cancelled_of(cancelled);
+        ContentHash hasher = content_hash;
+        if (!hashed.is_none())
+            hasher = [&](const Text &path, const Cancelled &) {
+                const py::gil_scoped_acquire python;
+                try {
+                    return fs(hashed(given.at(path), cancelled));
+                } catch (py::error_already_set &error) {
+                    fail(error);
+                }
+            };
+        std::vector<std::pair<Text, Text>> found;
+        {
+            const py::gil_scoped_release release;
+            found = find_duplicates(items, stopped, hasher);
+        }
+        py::dict duplicates;
+        for (const auto &[copy, kept] : found)
+            duplicates[given.at(copy)] = given.at(kept);
+        return duplicates;
+    }, py::arg("paths"), py::arg("cancelled") = py::none(), py::arg("hashed") = py::none(),
+               "{duplicate path: the path kept in its place} among the given files and folders. Of equal\n"
+               "items the one with the shortest name is kept (\"report.pdf\" over \"report (1).pdf\").\n"
+               "hashed: content_hash, or a caller's version of it that remembers unchanged files.");
+    module.def("move_to_trash", [](py::handle path) {
+        const Text item = fs(path);
+        // Moving a large folder can take a while; other threads keep running meanwhile.
+        const py::gil_scoped_release release;
+        move_to_trash(item);
+    }, py::arg("path"), "Send a file or folder to the system Trash / Recycle Bin.");
+    module.def("restore_copy", [](py::handle kept, py::handle original) {
+        const Text source = fs(kept), destination = fs(original);
+        const py::gil_scoped_release release;
+        restore_copy(source, destination);
+    }, py::arg("kept"), py::arg("original"), "Copy a trashed duplicate back from the item kept in its place.");
 
     py::class_<LocalCache>(module, "LocalCache")
         .def(py::init([](py::handle path) { return LocalCache(PyObject_IsTrue(path.ptr()) == 1 ? fs(path) : ""); }),

@@ -5,7 +5,7 @@
    that hold files are the existing destinations.
 2. Describe: one model call per loose file reads its name, type, size, date, the beginning of its
    text (or a picture of it: an image, or the first page of a PDF without text) and the names next to it, and answers what it is, the named things it is about and its
-   general category. Exact duplicates are found first (see duplicates) and offered for the Trash
+   general category. Exact duplicates are found first (see duplicates.h) and offered for the Trash
    instead of being described; answers are cached between scans.
 3. Group (Grouping): the labels become folders.
 4. Validate: paths, collisions and file and folder snapshots are checked before a preview."""
@@ -22,10 +22,10 @@ from app.ai.llm_server import LLMServerError
 from app.ai.prompts import FILE_PROMPT, ORGANIZER_PROMPTS
 from app.core.plan import OrganizationPlan, PlanAction
 from app.core.api import (
-    SEARCH_KINDS, LocalCache, Validator, cache_key, checked_path, identity, is_valid_filename,
+    SEARCH_KINDS, LocalCache, Validator, cache_key, checked_path, content_hash, find_duplicates, identity,
+    is_valid_filename,
 )
 from app.core.file_kinds import size_text, type_label
-from app.core import duplicates
 from app.core.folder_policy import FolderPolicy
 from app.core import grouping
 from app.core.grouping import Grouping, folder_name, label_key, series_of
@@ -89,15 +89,15 @@ class Planner:
                 if os.path.normcase(path).replace('\\', '/') in inventory.authorization and path not in inventory.dumps]
 
     def _content_hash(self, path, cancelled):
-        """duplicates.content_hash, remembered for an unchanged file: two large equal files are
+        """content_hash, remembered for an unchanged file: two large equal files are
         read once, not on every scan. Apply always compares the contents again."""
         if path.is_dir():
-            return duplicates.content_hash(path, cancelled)
+            return content_hash(path, cancelled)
         cache = LocalCache(self.cache_path)
         key = cache_key('content-hash-v1', str(path), identity(path.stat()))
         stored = cache.get(key)
         if not isinstance(stored, str):
-            stored = duplicates.content_hash(path, cancelled)
+            stored = content_hash(path, cancelled)
             cache.put(key, stored)
         return stored
 
@@ -106,7 +106,7 @@ class Planner:
         the selected folder: only those can be offered for the Trash."""
         by_path = {checked_path(root, row['rel_path']): row['id'] for row in files if '/' not in row['rel_path']}
         return {by_path[copy]: by_path[kept]
-                for copy, kept in duplicates.find(by_path, self.cancelled, self._content_hash).items()}
+                for copy, kept in find_duplicates(by_path, self.cancelled, self._content_hash).items()}
 
     def _trash(self, root, inventory, files, copies):
         """Trash actions for the exact duplicates directly inside the selected folder: loose files,
@@ -120,7 +120,7 @@ class Planner:
         folders = [root / name for name in inventory.directories + inventory.protected_directories
                    if name != '.' and '/' not in name]
         actions += [PlanAction('trash', copy.name, kept.name, category='', reason=f'Exact copy of the folder {kept.name}')
-                    for copy, kept in sorted(duplicates.find(folders, self.cancelled).items())]
+                    for copy, kept in sorted(find_duplicates(folders, self.cancelled).items())]
         return actions
 
     @staticmethod

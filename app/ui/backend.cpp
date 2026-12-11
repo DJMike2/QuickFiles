@@ -10,7 +10,7 @@
 #include <QJsonDocument>
 #include <thread>
 
-#include "host_services.h"
+#include "qt_messages.h"
 
 namespace py = pybind11;
 
@@ -103,7 +103,7 @@ void Backend::start() {
             if (!options.sitePackages.isEmpty())
                 py::module_::import("site").attr("addsitedir")(options.sitePackages.toStdString());
             py::module_::import("app.platforms").attr("require_supported_platform")();
-            provideHostServices();
+            logQtMessagesToBackend();
             objects = new Objects;
             objects->path = py::module_::import("pathlib").attr("Path");
             if (options.contextFactory.isEmpty()) {

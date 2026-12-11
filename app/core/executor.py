@@ -10,8 +10,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.core.plan import OrganizationPlan
-from app.core import duplicates
-from app.core.api import FolderAuthorization, Validator, checked_path, file_hash, identity, resolve_safe
+from app.core.api import (
+    FolderAuthorization, Validator, checked_path, content_hash, file_hash, identity, move_to_trash, resolve_safe,
+)
 from app.journal import JournalOp
 
 log = logging.getLogger(__name__)
@@ -108,8 +109,8 @@ class Executor:
         """Send a duplicate to the Trash once it is shown, now, to equal the item that stays.
         The journal keeps the content hash and the kept item, from which undo restores it."""
         source, kept = checked_path(self.root, action.src_rel), checked_path(self.root, action.dst_rel)
-        checksum = duplicates.content_hash(source, self.cancelled)
-        if duplicates.content_hash(kept, self.cancelled) != checksum:
+        checksum = content_hash(source, self.cancelled)
+        if content_hash(kept, self.cancelled) != checksum:
             raise ValueError('The two items are no longer identical; nothing was removed')
         if identity(source.stat()) != action.source_identity:
             raise ValueError('Source changed while preparing to remove; scan again')
@@ -118,7 +119,7 @@ class Executor:
         op_id = self._record(batch_id, 'trash', source, kept, checksum)
         try:
             self._folders.check(source)
-            duplicates.move_to_trash(source)
+            move_to_trash(source)
             self._folders.removed(source)
         except Exception as exc:
             self.journal.mark_op_failed(op_id, str(exc))

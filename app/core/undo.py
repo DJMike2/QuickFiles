@@ -3,8 +3,9 @@ from dataclasses import dataclass, field
 import logging
 from pathlib import Path
 
-from app.core import duplicates
-from app.core.api import FolderAuthorization, checked_path, file_hash, identity, resolve_safe
+from app.core.api import (
+    FolderAuthorization, checked_path, content_hash, file_hash, identity, resolve_safe, restore_copy,
+)
 from app.core.executor import safe_move
 
 log = logging.getLogger(__name__)
@@ -95,8 +96,8 @@ class UndoEngine:
             self._folders.check(original, fresh=False)
         if original.exists() or original.is_symlink():
             raise FileExistsError(f"Original location is occupied: {original}")
-        if not kept.exists() or duplicates.content_hash(kept) != operation.sha256:
+        if not kept.exists() or content_hash(kept) != operation.sha256:
             raise ValueError(f'{kept.name} changed since apply; restore {original.name} from the Trash instead')
-        duplicates.restore_copy(kept, original)
-        if duplicates.content_hash(original) != operation.sha256:
+        restore_copy(kept, original)
+        if content_hash(original) != operation.sha256:
             raise OSError(f'Undo verification failed at {original}')
