@@ -7,9 +7,10 @@
 
 namespace py = pybind11;
 
-// A str or path object as Text, and back as a str or a pathlib.Path.
+// A str or path object as Text, and back as a str, a list of them or a pathlib.Path.
 Text fs(py::handle path);
 py::str text(const Text &value);
+py::list texts(const std::vector<Text> &values);
 py::object path_object(const Text &path);
 // Words that did not come from the file system, such as a model's answer. Half a surrogate pair,
 // which no text can hold, is read as "?".

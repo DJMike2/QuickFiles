@@ -134,18 +134,16 @@ Included included_of(const py::object &callable) {
     };
 }
 
-py::list texts(const std::vector<Text> &values) {
-    py::list items;
-    for (const Text &value : values)
-        items.append(text(value));
-    return items;
-}
-
 std::vector<Text> texts_of(py::handle values) {
     std::vector<Text> items;
     for (const py::handle value : values)
         items.push_back(fs(value));
     return items;
+}
+
+// The names a scan or search passes over; none for None.
+std::vector<Text> patterns_of(const py::object &patterns) {
+    return patterns.is_none() ? std::vector<Text>() : texts_of(patterns);
 }
 
 // A result with named fields.
@@ -512,6 +510,13 @@ py::str text(const Text &value) {
     return py::reinterpret_steal<py::str>(decoded);
 }
 
+py::list texts(const std::vector<Text> &values) {
+    py::list items;
+    for (const Text &value : values)
+        items.append(text(value));
+    return items;
+}
+
 py::object path_object(const Text &path) {
     return py::module_::import("pathlib").attr("Path")(text(path));
 }
@@ -623,10 +628,7 @@ PYBIND11_MODULE(api, module) {
         return py::make_tuple(selectable, text(reason));
     }, py::arg("root"), "Whether the folder may be selected, and the reason when it may not.");
 
-    py::list standard_folders;
-    for (const Text &name : STANDARD_FOLDERS)
-        standard_folders.append(text(name));
-    module.attr("STANDARD_FOLDERS") = py::tuple(standard_folders);
+    module.attr("STANDARD_FOLDERS") = py::tuple(texts(STANDARD_FOLDERS));
     module.def("standard_folder", [](py::handle name) -> py::object {
         const Text folder = standard_folder(fs(name));
         return folder.empty() ? py::object(py::none()) : path_object(folder);
@@ -766,8 +768,7 @@ PYBIND11_MODULE(api, module) {
         .def(py::init([](py::handle root, const py::object &exclude_patterns, const py::object &progress_cb,
                          const py::object &cancelled, int threads, const py::object &filing_folders) {
             return std::make_unique<Scanner>(
-                fs(root), scanner_binary(), exclude_patterns.is_none() ? std::vector<Text>() : texts_of(exclude_patterns),
-                progress_of(progress_cb), cancelled_of(cancelled), threads,
+                fs(root), scanner_binary(), patterns_of(exclude_patterns), progress_of(progress_cb), cancelled_of(cancelled), threads,
                 filing_folders.is_none() ? std::nullopt : std::optional(texts_of(filing_folders)));
         }), py::arg("root"), py::kw_only(), py::arg("exclude_patterns") = py::none(), py::arg("progress_cb") = py::none(),
              py::arg("cancelled") = py::none(), py::arg("threads") = 0, py::arg("filing_folders") = py::none())
@@ -813,7 +814,7 @@ PYBIND11_MODULE(api, module) {
              "and dump says a collection holds unrelated files that were only put aside.")
         .def("scan", [](Asking<FolderPolicy> &self, py::handle root, const py::object &exclude_patterns, const py::object &progress_cb) {
             const Text folder = fs(root);
-            const std::vector<Text> patterns = exclude_patterns.is_none() ? std::vector<Text>() : texts_of(exclude_patterns);
+            const std::vector<Text> patterns = patterns_of(exclude_patterns);
             const Progress progress = progress_of(progress_cb);
             return object_of(self.run([&](FolderPolicy &policy) { return policy.scan(folder, patterns, progress); }));
         }, py::arg("root"), py::kw_only(), py::arg("exclude_patterns") = py::none(), py::arg("progress_cb") = py::none(),
@@ -858,7 +859,7 @@ PYBIND11_MODULE(api, module) {
         .def("scan", [](Asking<Planner> &self, py::handle root, const py::object &exclude_patterns, const py::object &progress_cb,
                         const py::object &only_files, bool existing_only) {
             const Text folder = fs(root);
-            const std::vector<Text> patterns = exclude_patterns.is_none() ? std::vector<Text>() : texts_of(exclude_patterns);
+            const std::vector<Text> patterns = patterns_of(exclude_patterns);
             const Progress progress = progress_of(progress_cb);
             const std::optional<std::unordered_set<Text>> only = only_of(only_files);
             const std::pair<ScanInventory, OrganizationPlan> found = self.run([&](Planner &planner) {
@@ -880,8 +881,8 @@ PYBIND11_MODULE(api, module) {
     py::class_<Searching>(module, "FileSearch", "Read-only file search: plan the request, update a local file map, retrieve, report.")
         .def(py::init([](py::handle database_path, py::object runtime, py::object embeddings, const py::object &exclude_patterns,
                          size_t excerpt_chars, py::object vision) {
-            return Searching{fs(database_path), std::move(runtime), std::move(embeddings), std::move(vision),
-                             exclude_patterns.is_none() ? std::vector<Text>() : texts_of(exclude_patterns), excerpt_chars};
+            return Searching{fs(database_path), std::move(runtime), std::move(embeddings), std::move(vision), patterns_of(exclude_patterns),
+                             excerpt_chars};
         }), py::arg("database_path"), py::arg("runtime"), py::arg("embeddings"), py::arg("exclude_patterns") = py::none(),
              py::arg("excerpt_chars") = 2000, py::arg("vision") = py::none())
         .def_readwrite("vision", &Searching::vision)
