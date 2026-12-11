@@ -2,6 +2,7 @@
 #pragma once
 
 #include <exception>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -39,6 +40,23 @@ struct Failure : std::exception {
     Text text() const;
     const char *what() const noexcept override { return message.c_str(); }
 };
+
+// The user stopped the operation. Not a Failure, so no error handling swallows it.
+struct Interrupted : std::exception {
+    Text message;
+    explicit Interrupted(Text message) : message(std::move(message)) {}
+    const char *what() const noexcept override { return message.c_str(); }
+};
+
+// What a running operation is given: whether the user stopped it, and how far it is.
+using Cancelled = std::function<bool()>;
+using Progress = std::function<void(size_t current, size_t total, const Text &name)>;
+
+// One line for the application log, under the name of the part that writes it.
+enum class Level { Debug = 10, Info = 20, Warning = 30, Error = 40 };
+void log(Level level, const char *part, const Text &message);
+// Where the lines go; nowhere until the program says.
+void write_log_to(std::function<void(Level, const char *, const Text &)> writer);
 
 // Seconds on a clock that only moves forward.
 double monotonic();

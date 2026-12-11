@@ -11,8 +11,7 @@ from pathlib import Path
 
 from app.core.plan import OrganizationPlan
 from app.core import duplicates
-from app.core.api import FolderAuthorization, Validator, checked_path, resolve_safe
-from app.core.file_state import file_hash, identity
+from app.core.api import FolderAuthorization, Validator, checked_path, file_hash, identity, resolve_safe
 from app.journal import JournalOp
 
 log = logging.getLogger(__name__)

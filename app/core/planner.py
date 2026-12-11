@@ -21,14 +21,14 @@ from app.ai import media
 from app.ai.llm_server import LLMServerError
 from app.ai.prompts import FILE_PROMPT, ORGANIZER_PROMPTS
 from app.core.plan import OrganizationPlan, PlanAction
-from app.core.api import SEARCH_KINDS, Validator, checked_path, is_valid_filename
+from app.core.api import (
+    SEARCH_KINDS, LocalCache, Validator, cache_key, checked_path, identity, is_valid_filename,
+)
 from app.core.file_kinds import size_text, type_label
 from app.core import duplicates
-from app.core.file_state import identity
 from app.core.folder_policy import FolderPolicy
 from app.core import grouping
 from app.core.grouping import Grouping, folder_name, label_key, series_of
-from app.core.cache import LocalCache, cache_key
 from app.core.preparation import Preparation
 from app.logging_setup import log_stage
 

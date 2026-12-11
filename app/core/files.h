@@ -26,6 +26,8 @@ Text resolve(const Text &path);
 // os.listdir(path), and each entry with its own facts as os.scandir reports them.
 std::vector<Text> list_names(const Text &path);
 std::vector<std::pair<Text, Info>> list_entries(const Text &path);
+// Path(path).mkdir(parents=True, exist_ok=True)
+void make_folders(const Text &path);
 // Path.home() and Path(path).expanduser()
 Text home();
 Text expand_user(const Text &path);
@@ -38,6 +40,21 @@ Text normcase(const Text &value);
 // when the given path is absolute or holds "..".
 bool join_given(const Text &root, const Text &given, Text &path);
 #endif
+
+// A file opened to be read; it closes itself.
+class Reader {
+public:
+    explicit Reader(const Text &path);
+    ~Reader();
+    Reader(const Reader &) = delete;
+    Reader &operator=(const Reader &) = delete;
+    // The next bytes, up to size of them; 0 at the end of the file.
+    size_t read(char *buffer, size_t size);
+
+private:
+    Text path;
+    int handle;
+};
 
 // ---- paths as text (paths.cpp)
 

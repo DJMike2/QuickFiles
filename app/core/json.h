@@ -1,4 +1,4 @@
-// A JSON value, as the plan and the journal hold one.
+// A JSON value, read and written exactly as Python's json module does.
 #pragma once
 
 #include "core.h"
@@ -46,7 +46,15 @@ struct Json {
         return value;
     }
 
+    // json.loads(text); a Failure when the text is not JSON.
+    static Json parse(const Text &text);
+    // json.dumps(value): ensure_ascii writes every other character as \uXXXX, sort_keys writes an
+    // object's members by name.
+    Text dump(bool ensure_ascii = true, bool sort_keys = false) const;
+
     bool null() const { return type == Null; }
+    // An object's member of that name, or nothing.
+    const Json *get(const Text &name) const;
     // As Python compares the lists and dicts json.loads gives; an object's members in any order.
     bool operator==(const Json &other) const;
     bool operator!=(const Json &other) const { return !(*this == other); }

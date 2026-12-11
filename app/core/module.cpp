@@ -1,8 +1,11 @@
 // app.core.api: the C++ core as the Python code sees it. Python imports it like any other module
 // of app/core; tools/build_ui.py builds it.
 #include "binding.h"
+#include "cache.h"
 #include "checks.h"
 #include "constants.h"
+#include "database.h"
+#include "hash.h"
 
 #include <cstring>
 
@@ -51,8 +54,10 @@ Json json_of(py::handle value) {
         return fs(value);
     if (PyDict_Check(value.ptr())) {
         Json object = Json::object();
+        // A name that is not a str is written as json.dumps writes it: 1, 1.5, true, null.
         for (const auto &member : py::reinterpret_borrow<py::dict>(value))
-            object.members.emplace_back(fs(member.first), json_of(member.second));
+            object.members.emplace_back(PyUnicode_Check(member.first.ptr()) ? fs(member.first) : json_of(member.first).dump(),
+                                        json_of(member.second));
         return object;
     }
     if (!PyList_Check(value.ptr()) && !PyTuple_Check(value.ptr()))
@@ -88,6 +93,16 @@ py::object object_of(const Json &value) {
     default:
         return py::none();
     }
+}
+
+// Whether the user stopped the operation, asked of the Python callable given; never when none is.
+Cancelled cancelled_of(const py::object &callable) {
+    if (callable.is_none())
+        return nullptr;
+    return [callable] {
+        const py::gil_scoped_acquire python;
+        return callable().cast<bool>();
+    };
 }
 
 // ---- plans
@@ -256,7 +271,15 @@ PYBIND11_MODULE(api, module) {
         } catch (const Failure &failure) {
             const py::object exception = exception_of(failure);
             PyErr_SetObject(py::type::handle_of(exception).ptr(), exception.ptr());
+        } catch (const Interrupted &stopped) {
+            PyErr_SetString(PyExc_InterruptedError, stopped.what());
+        } catch (const DatabaseError &error) {
+            PyErr_SetString(py::module_::import("sqlite3").attr("OperationalError").ptr(), error.what());
         }
+    });
+    write_log_to([](Level level, const char *part, const Text &message) {
+        const py::gil_scoped_acquire python;
+        py::module_::import("logging").attr("getLogger")(part).attr("log")(static_cast<int>(level), text(message));
     });
 
     module.attr("APP_DATA_DIR_NAME") = APP_DATA_DIR_NAME;
@@ -367,6 +390,44 @@ PYBIND11_MODULE(api, module) {
         .def("moved", [](FolderAuthorization &self, py::handle source, py::handle destination) {
             self.moved(fs(source), fs(destination));
         }, py::arg("source"), py::arg("destination"));
+
+    module.def("identity", [](py::handle info) {
+        py::list values;
+        for (const char *field : {"st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns"})
+            values.append(info.attr(field));
+        return values;
+    }, py::arg("info"), "What a plan remembers of a source, from its os.stat result.");
+    module.def("file_hash", [](py::handle path, py::object cancelled) {
+        const Text file = fs(path);
+        const Cancelled stopped = cancelled_of(cancelled);
+        const py::gil_scoped_release release;
+        return file_hash(file, stopped);
+    }, py::arg("path"), py::arg("cancelled") = py::none(), "SHA-256 of a file's bytes.");
+
+    py::class_<LocalCache>(module, "LocalCache")
+        .def(py::init([](py::handle path) { return LocalCache(PyObject_IsTrue(path.ptr()) == 1 ? fs(path) : ""); }),
+             py::arg("path") = py::none())
+        .def("get", [](const LocalCache &self, py::handle key) {
+            const Text name = fs(key);
+            Json value;
+            {
+                const py::gil_scoped_release release;
+                value = self.get(name);
+            }
+            return object_of(value);
+        }, py::arg("key"))
+        .def("put", [](const LocalCache &self, py::handle key, py::handle value) {
+            const Text name = fs(key);
+            const Json converted = json_of(value);
+            const py::gil_scoped_release release;
+            self.put(name, converted);
+        }, py::arg("key"), py::arg("value"));
+    module.def("close_caches", [] {
+        const py::gil_scoped_release release;
+        close_caches();
+    }, "Close every cache file once an operation ends, so nothing stays open between operations.");
+    module.def("cache_key", [](const py::args &values) { return cache_key(json_of(values)); },
+               "The key for what was made from these values.");
 
     py::class_<Validator>(module, "Validator")
         .def(py::init([](py::handle root, bool shortcuts_movable, bool executables_movable) {

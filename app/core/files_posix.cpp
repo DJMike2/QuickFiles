@@ -234,6 +234,20 @@ std::vector<std::pair<Text, Info>> list_entries(const Text &path) {
     return entries;
 }
 
+void make_folders(const Text &path) {
+    if (::mkdir(path.c_str(), 0777) == 0)
+        return;
+    if (errno == ENOENT && parent_of(path) != path) {
+        make_folders(parent_of(path));
+        if (::mkdir(path.c_str(), 0777) == 0)
+            return;
+    }
+    const int error = errno;
+    Info info;
+    if (!find(path, info) || !info.directory())
+        throw Failure::os(error, path);
+}
+
 Text home() {
     return expand_user("~");
 }
@@ -261,4 +275,23 @@ Text environment(const char *name) {
 
 Text normcase(const Text &value) {
     return value;
+}
+
+Reader::Reader(const Text &path) : path(path), handle(has_null(path) ? -1 : ::open(path.c_str(), O_RDONLY | O_CLOEXEC)) {
+    if (has_null(path))
+        throw Failure::value("embedded null byte");
+    if (handle < 0)
+        throw Failure::os(errno, path);
+}
+
+Reader::~Reader() {
+    ::close(handle);
+}
+
+size_t Reader::read(char *buffer, size_t size) {
+    ssize_t count;
+    while ((count = ::read(handle, buffer, size)) < 0)
+        if (errno != EINTR)
+            throw Failure::os(errno, path);
+    return static_cast<size_t>(count);
 }
