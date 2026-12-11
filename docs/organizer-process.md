@@ -87,7 +87,7 @@ arrivals into existing folders only, each confirmed file by file.
 | File contents | The first 1,500 characters of text; pictures at up to 1,024 px; a text-less PDF's first page at up to 1,280 px. Videos and audio are judged by name. |
 | Model answers | Small JSON objects with fixed fields; a folder name is one valid path component. Any answer outside its form leaves that file in place. |
 
-[Folder checks](../app/core/folder_policy.py) · [Path and plan checks](../app/core/checks.h) · [Evidence](../app/core/preparation.cpp) ·
+[Folder checks](../app/core/folder_policy.cpp) · [Path and plan checks](../app/core/checks.h) · [Evidence](../app/core/preparation.cpp) ·
 [Duplicates](../app/core/duplicates.cpp) · [Planning](../app/core/planner.py) · [Grouping](../app/core/grouping.py) · [Apply](../app/core/executor.cpp) ·
 [Undo](../app/core/undo.cpp)
 

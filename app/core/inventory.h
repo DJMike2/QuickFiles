@@ -1,7 +1,9 @@
 // Metadata collected without changing the scanned files.
 #pragma once
 
-#include "core.h"
+#include "json.h"
+
+#include <map>
 
 struct FileEntry {
     Text rel_path, extension, abs_path;
@@ -23,6 +25,11 @@ struct ScanInventory {
     std::vector<FileEntry> entries;
     std::vector<Text> directories, protected_directories;
     long long skipped_count = 0, error_count = 0;
+    // What each folder that may be entered held when it was judged, by its key: the proof a plan
+    // is checked against. An object of directory_state values.
+    Json authorization = Json::object();
+    // The survey's short description of each judged folder, by relative path.
+    std::map<Text, Text> folder_notes;
     // Collections the survey found to be dumps of unrelated files: their own files are filed like
     // the loose ones, and nothing is filed into them.
     std::vector<Text> dumps;
