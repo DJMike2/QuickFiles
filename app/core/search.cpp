@@ -1,6 +1,6 @@
 #include "search.h"
 
-#include "checks.h"
+#include "checks/checks.h"
 #include "constants.h"
 #include "parallel.h"
 #include "reading/file_reading.h"

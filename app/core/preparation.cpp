@@ -1,6 +1,6 @@
 #include "preparation.h"
 
-#include "checks.h"
+#include "checks/checks.h"
 #include "constants.h"
 #include "filesystem/file_kinds.h"
 #include "filesystem/files.h"

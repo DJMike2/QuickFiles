@@ -1,6 +1,6 @@
 #include "scan/folder_policy.h"
 
-#include "checks.h"
+#include "checks/checks.h"
 #include "collections.h"
 #include "filesystem/file_kinds.h"
 #include "filesystem/location.h"

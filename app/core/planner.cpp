@@ -1,6 +1,6 @@
 #include "planner.h"
 
-#include "checks.h"
+#include "checks/checks.h"
 #include "duplicates.h"
 #include "filesystem/file_kinds.h"
 #include "parallel.h"

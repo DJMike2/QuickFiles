@@ -1,5 +1,5 @@
 // The protected locations, and which folder may be selected.
-#include "checks.h"
+#include "checks/checks.h"
 #include "constants.h"
 #include "text.h"
 

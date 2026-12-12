@@ -2,7 +2,7 @@
 // of app/core; tools/build_ui.py builds it.
 #include "arrival.h"
 #include "binding.h"
-#include "checks.h"
+#include "checks/checks.h"
 #include "constants.h"
 #include "duplicates.h"
 #include "executor.h"

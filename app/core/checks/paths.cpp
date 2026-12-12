@@ -1,5 +1,5 @@
 // Canonical path checks shared by scanning, applying, and undo.
-#include "checks.h"
+#include "checks/checks.h"
 #include "text.h"
 
 #include <algorithm>

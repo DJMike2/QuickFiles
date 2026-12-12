@@ -1,5 +1,5 @@
 // Proof at apply time that the folders a plan was made for have not changed.
-#include "checks.h"
+#include "checks/checks.h"
 #include "text.h"
 
 #include <algorithm>

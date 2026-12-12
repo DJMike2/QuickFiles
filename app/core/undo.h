@@ -1,7 +1,7 @@
 // Reverse successful journal entries, retaining conflicts for a later retry.
 #pragma once
 
-#include "checks.h"
+#include "checks/checks.h"
 #include "journal.h"
 
 struct UndoResult {

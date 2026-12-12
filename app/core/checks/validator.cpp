@@ -1,5 +1,5 @@
 // Validate a complete plan before showing or executing its changes.
-#include "checks.h"
+#include "checks/checks.h"
 #include "constants.h"
 #include "text.h"
 

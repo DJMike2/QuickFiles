@@ -1,7 +1,7 @@
 // Apply the approved map with source snapshots, checksums and a persistent undo journal.
 #pragma once
 
-#include "checks.h"
+#include "checks/checks.h"
 #include "journal.h"
 
 struct ExecutionResult {

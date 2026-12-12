@@ -1,6 +1,6 @@
 #include "grouping.h"
 
-#include "checks.h"
+#include "checks/checks.h"
 #include "filesystem/file_kinds.h"
 #include "parallel.h"
 #include "reading/file_reading.h"

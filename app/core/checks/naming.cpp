@@ -1,5 +1,5 @@
 // One set of portable filename rules for validation and inline editing.
-#include "checks.h"
+#include "checks/checks.h"
 #include "text.h"
 
 #include <algorithm>

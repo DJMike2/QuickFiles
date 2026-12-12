@@ -1,6 +1,6 @@
 #include "search_scope.h"
 
-#include "checks.h"
+#include "checks/checks.h"
 #include "collections.h"
 #include "filesystem/file_kinds.h"
 #include "parallel.h"
