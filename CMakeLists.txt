@@ -96,41 +96,41 @@ find_package(PDFium REQUIRED PATHS ${pdfium_SOURCE_DIR} NO_DEFAULT_PATH)
 
 # The core: plain C++ that takes its text functions from QtCore and knows nothing of Python.
 add_library(quickfiles_core STATIC
-  app/core/arrival.cpp
-  app/core/blocked_paths.cpp
-  app/core/cache.cpp
+  app/core/apply/executor.cpp
+  app/core/apply/journal.cpp
+  app/core/apply/undo.cpp
+  app/core/checks/blocked_paths.cpp
+  app/core/checks/folders.cpp
+  app/core/checks/naming.cpp
+  app/core/checks/paths.cpp
+  app/core/checks/validator.cpp
   app/core/core.cpp
-  app/core/database.cpp
-  app/core/duplicates.cpp
-  app/core/executor.cpp
-  app/core/file_kinds.cpp
-  app/core/file_reading.cpp
-  app/core/folder_policy.cpp
-  app/core/folders.cpp
-  app/core/grouping.cpp
-  app/core/hash.cpp
-  app/core/journal.cpp
+  app/core/filesystem/file_kinds.cpp
+  app/core/filesystem/hash.cpp
+  app/core/filesystem/location.cpp
   app/core/json.cpp
-  app/core/location.cpp
-  app/core/media_facts.cpp
-  app/core/naming.cpp
-  app/core/paths.cpp
-  app/core/pdf.cpp
-  app/core/planner.cpp
-  app/core/preparation.cpp
-  app/core/scanner.cpp
-  app/core/search.cpp
-  app/core/search_scope.cpp
+  app/core/organizer/arrival.cpp
+  app/core/organizer/duplicates.cpp
+  app/core/organizer/grouping.cpp
+  app/core/organizer/planner.cpp
+  app/core/organizer/preparation.cpp
+  app/core/reading/file_reading.cpp
+  app/core/reading/media_facts.cpp
+  app/core/reading/pdf.cpp
+  app/core/reading/zip.cpp
+  app/core/scan/folder_policy.cpp
+  app/core/scan/scanner.cpp
+  app/core/search/search.cpp
+  app/core/search/search_scope.cpp
+  app/core/storage/cache.cpp
+  app/core/storage/database.cpp
   app/core/text.cpp
-  app/core/undo.cpp
-  app/core/validator.cpp
-  app/core/zip.cpp
 )
 # The file system, by each system's own calls.
 if(WIN32)
-  target_sources(quickfiles_core PRIVATE app/core/files_windows.cpp)
+  target_sources(quickfiles_core PRIVATE app/core/filesystem/files_windows.cpp)
 else()
-  target_sources(quickfiles_core PRIVATE app/core/files_posix.cpp)
+  target_sources(quickfiles_core PRIVATE app/core/filesystem/files_posix.cpp)
 endif()
 target_include_directories(quickfiles_core PUBLIC app/core)
 # NOMINMAX keeps windows.h, which PDFium includes, from replacing min and max with its own macros;
@@ -140,7 +140,7 @@ set_target_properties(quickfiles_core PROPERTIES AUTOMOC OFF POSITION_INDEPENDEN
 target_link_libraries(quickfiles_core PUBLIC Qt6::Core PRIVATE sqlite ZLIB::ZLIBSTATIC pdfium)
 
 # The core as the Python module app.core.api, built into app/core where the backend imports it.
-pybind11_add_module(api MODULE app/core/module.cpp app/core/python_model.cpp)
+pybind11_add_module(api MODULE app/core/binding/module.cpp app/core/binding/python_model.cpp)
 target_link_libraries(api PRIVATE quickfiles_core)
 set_target_properties(api PROPERTIES AUTOMOC OFF LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/app/core)
 foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)

@@ -30,7 +30,7 @@ def copy_backend():
     (DIST / "app" / "core").mkdir(parents=True, exist_ok=True)
     for name in ("api" + sysconfig.get_config_var("EXT_SUFFIX"), "pdfium.dll" if WINDOWS else "libpdfium.so"):
         shutil.copy2(ROOT / "app" / "core" / name, DIST / "app" / "core" / name)
-    scanner = ROOT / "app" / "core" / "win32" / "bin" / ("fastscan.exe" if WINDOWS else "fastscan")
+    scanner = ROOT / "app" / "core" / "scan" / "bin" / ("fastscan.exe" if WINDOWS else "fastscan")
     (DIST / scanner.relative_to(ROOT)).parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(scanner, DIST / scanner.relative_to(ROOT))
     (DIST / "models").mkdir()
