@@ -1,9 +1,10 @@
 // app.core.api: the C++ core as the Python code sees it. Python imports it like any other module
 // of app/core; tools/build_ui.py builds it.
+#include "apply/executor.h"
+#include "apply/undo.h"
 #include "binding.h"
 #include "checks/checks.h"
 #include "constants.h"
-#include "executor.h"
 #include "filesystem/file_kinds.h"
 #include "filesystem/location.h"
 #include "organizer/arrival.h"
@@ -20,7 +21,6 @@
 #include "search_scope.h"
 #include "storage/cache.h"
 #include "storage/database.h"
-#include "undo.h"
 
 #include <cstring>
 #include <unordered_map>
