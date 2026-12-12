@@ -1,8 +1,8 @@
-#include "planner.h"
+#include "organizer/planner.h"
 
 #include "checks/checks.h"
-#include "duplicates.h"
 #include "filesystem/file_kinds.h"
+#include "organizer/duplicates.h"
 #include "parallel.h"
 #include "scan/folder_policy.h"
 #include "text.h"

@@ -1,7 +1,7 @@
 #include "executor.h"
 
-#include "duplicates.h"
 #include "filesystem/hash.h"
+#include "organizer/duplicates.h"
 
 #include <cerrno>
 

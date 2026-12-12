@@ -1,8 +1,8 @@
 #include "undo.h"
 
-#include "duplicates.h"
 #include "executor.h"
 #include "filesystem/hash.h"
+#include "organizer/duplicates.h"
 
 namespace {
 constexpr const char *LOG = "app.core.undo";

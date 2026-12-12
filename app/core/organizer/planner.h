@@ -12,8 +12,8 @@
 // 4. Validate: paths, collisions and file and folder snapshots are checked before a preview.
 #pragma once
 
-#include "grouping.h"
-#include "plan.h"
+#include "organizer/grouping.h"
+#include "organizer/plan.h"
 #include "reading/media_facts.h"
 #include "storage/cache.h"
 

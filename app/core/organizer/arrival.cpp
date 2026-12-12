@@ -1,4 +1,4 @@
-#include "arrival.h"
+#include "organizer/arrival.h"
 
 #include "constants.h"
 #include "filesystem/files.h"

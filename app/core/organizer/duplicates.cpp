@@ -1,4 +1,4 @@
-#include "duplicates.h"
+#include "organizer/duplicates.h"
 
 #include "filesystem/files.h"
 #include "filesystem/hash.h"

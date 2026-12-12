@@ -96,23 +96,23 @@ find_package(PDFium REQUIRED PATHS ${pdfium_SOURCE_DIR} NO_DEFAULT_PATH)
 
 # The core: plain C++ that takes its text functions from QtCore and knows nothing of Python.
 add_library(quickfiles_core STATIC
-  app/core/arrival.cpp
   app/core/checks/blocked_paths.cpp
   app/core/checks/folders.cpp
   app/core/checks/naming.cpp
   app/core/checks/paths.cpp
   app/core/checks/validator.cpp
   app/core/core.cpp
-  app/core/duplicates.cpp
   app/core/executor.cpp
   app/core/filesystem/file_kinds.cpp
   app/core/filesystem/hash.cpp
   app/core/filesystem/location.cpp
-  app/core/grouping.cpp
   app/core/journal.cpp
   app/core/json.cpp
-  app/core/planner.cpp
-  app/core/preparation.cpp
+  app/core/organizer/arrival.cpp
+  app/core/organizer/duplicates.cpp
+  app/core/organizer/grouping.cpp
+  app/core/organizer/planner.cpp
+  app/core/organizer/preparation.cpp
   app/core/reading/file_reading.cpp
   app/core/reading/media_facts.cpp
   app/core/reading/pdf.cpp
