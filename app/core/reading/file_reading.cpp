@@ -1,12 +1,12 @@
-#include "file_reading.h"
+#include "reading/file_reading.h"
 
 #include "collections.h"
 #include "constants.h"
 #include "filesystem/files.h"
-#include "pdf.h"
 #include "program.h"
+#include "reading/pdf.h"
+#include "reading/zip.h"
 #include "text.h"
-#include "zip.h"
 
 #include <QStandardPaths>
 

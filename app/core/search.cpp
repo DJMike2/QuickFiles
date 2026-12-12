@@ -2,8 +2,8 @@
 
 #include "checks.h"
 #include "constants.h"
-#include "file_reading.h"
 #include "parallel.h"
+#include "reading/file_reading.h"
 #include "search_scope.h"
 #include "storage/database.h"
 #include "text.h"

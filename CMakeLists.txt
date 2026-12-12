@@ -101,7 +101,6 @@ add_library(quickfiles_core STATIC
   app/core/core.cpp
   app/core/duplicates.cpp
   app/core/executor.cpp
-  app/core/file_reading.cpp
   app/core/filesystem/file_kinds.cpp
   app/core/filesystem/hash.cpp
   app/core/filesystem/location.cpp
@@ -110,12 +109,14 @@ add_library(quickfiles_core STATIC
   app/core/grouping.cpp
   app/core/journal.cpp
   app/core/json.cpp
-  app/core/media_facts.cpp
   app/core/naming.cpp
   app/core/paths.cpp
-  app/core/pdf.cpp
   app/core/planner.cpp
   app/core/preparation.cpp
+  app/core/reading/file_reading.cpp
+  app/core/reading/media_facts.cpp
+  app/core/reading/pdf.cpp
+  app/core/reading/zip.cpp
   app/core/scanner.cpp
   app/core/search.cpp
   app/core/search_scope.cpp
@@ -124,7 +125,6 @@ add_library(quickfiles_core STATIC
   app/core/text.cpp
   app/core/undo.cpp
   app/core/validator.cpp
-  app/core/zip.cpp
 )
 # The file system, by each system's own calls.
 if(WIN32)

@@ -1,9 +1,9 @@
 #include "grouping.h"
 
 #include "checks.h"
-#include "file_reading.h"
 #include "filesystem/file_kinds.h"
 #include "parallel.h"
+#include "reading/file_reading.h"
 #include "text.h"
 
 #include <iterator>

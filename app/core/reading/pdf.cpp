@@ -1,4 +1,4 @@
-#include "pdf.h"
+#include "reading/pdf.h"
 
 #include "text.h"
 
