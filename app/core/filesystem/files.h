@@ -1,5 +1,5 @@
 // Files and folders as the core reads them: system calls answered the way Python's os and pathlib
-// answer (files_posix.cpp, files_windows.cpp), and paths as text (paths.cpp).
+// answer (files_posix.cpp, files_windows.cpp), and paths as text (checks/paths.cpp).
 #pragma once
 
 #include "core.h"
@@ -95,7 +95,7 @@ private:
     int handle;
 };
 
-// ---- paths as text (paths.cpp)
+// ---- paths as text (checks/paths.cpp)
 
 // str(Path(path)): one separator between the names, none at the end, no "." names.
 Text clean(const Text &path);
