@@ -98,9 +98,7 @@ find_package(PDFium REQUIRED PATHS ${pdfium_SOURCE_DIR} NO_DEFAULT_PATH)
 add_library(quickfiles_core STATIC
   app/core/arrival.cpp
   app/core/blocked_paths.cpp
-  app/core/cache.cpp
   app/core/core.cpp
-  app/core/database.cpp
   app/core/duplicates.cpp
   app/core/executor.cpp
   app/core/file_reading.cpp
@@ -121,6 +119,8 @@ add_library(quickfiles_core STATIC
   app/core/scanner.cpp
   app/core/search.cpp
   app/core/search_scope.cpp
+  app/core/storage/cache.cpp
+  app/core/storage/database.cpp
   app/core/text.cpp
   app/core/undo.cpp
   app/core/validator.cpp

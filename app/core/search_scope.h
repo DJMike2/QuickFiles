@@ -1,9 +1,9 @@
 // Decide which folders a search enters: generated trees (builds, caches, packages) are skipped.
 #pragma once
 
-#include "cache.h"
 #include "filesystem/files.h"
 #include "model.h"
+#include "storage/cache.h"
 
 #include <mutex>
 

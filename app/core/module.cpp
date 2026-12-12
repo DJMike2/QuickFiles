@@ -2,10 +2,8 @@
 // of app/core; tools/build_ui.py builds it.
 #include "arrival.h"
 #include "binding.h"
-#include "cache.h"
 #include "checks.h"
 #include "constants.h"
-#include "database.h"
 #include "duplicates.h"
 #include "executor.h"
 #include "file_reading.h"
@@ -20,6 +18,8 @@
 #include "scanner.h"
 #include "search.h"
 #include "search_scope.h"
+#include "storage/cache.h"
+#include "storage/database.h"
 #include "undo.h"
 
 #include <cstring>

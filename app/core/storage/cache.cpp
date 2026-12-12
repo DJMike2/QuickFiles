@@ -1,8 +1,8 @@
-#include "cache.h"
+#include "storage/cache.h"
 
-#include "database.h"
 #include "filesystem/files.h"
 #include "filesystem/hash.h"
+#include "storage/database.h"
 
 #include <map>
 #include <mutex>

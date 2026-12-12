@@ -1,10 +1,10 @@
 // Which folders the organizer may enter. checks proves at apply time that they have not changed.
 #pragma once
 
-#include "cache.h"
 #include "filesystem/files.h"
 #include "inventory.h"
 #include "model.h"
+#include "storage/cache.h"
 
 // One model judgment per folder, level by level from the top. A collection of thousands of
 // subfolders (a photo library by day) must not turn a scan into hours, and the grouping step cannot

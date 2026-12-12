@@ -1,9 +1,9 @@
 // The files of an inventory that may be organized, each with what was read from it.
 #pragma once
 
-#include "cache.h"
 #include "file_reading.h"
 #include "media_facts.h"
+#include "storage/cache.h"
 
 #include <unordered_set>
 

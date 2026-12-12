@@ -2,10 +2,10 @@
 
 #include "checks.h"
 #include "constants.h"
-#include "database.h"
 #include "file_reading.h"
 #include "parallel.h"
 #include "search_scope.h"
+#include "storage/database.h"
 #include "text.h"
 
 #include <QRegularExpression>

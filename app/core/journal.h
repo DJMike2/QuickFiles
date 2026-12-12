@@ -2,8 +2,8 @@
 // undo and recovery can rely on it.
 #pragma once
 
-#include "database.h"
 #include "json.h"
+#include "storage/database.h"
 
 #include <mutex>
 
