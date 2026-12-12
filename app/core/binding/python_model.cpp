@@ -1,5 +1,5 @@
 // The local models as the core asks them: every request goes to an object of app.ai.
-#include "binding.h"
+#include "binding/binding.h"
 
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>

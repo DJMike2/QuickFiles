@@ -2,7 +2,7 @@
 // of app/core; tools/build_ui.py builds it.
 #include "apply/executor.h"
 #include "apply/undo.h"
-#include "binding.h"
+#include "binding/binding.h"
 #include "checks/checks.h"
 #include "constants.h"
 #include "filesystem/file_kinds.h"
