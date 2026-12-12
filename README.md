@@ -153,6 +153,20 @@ python tools/build_ui.py
 The module is built for the Python that runs `tools/build_ui.py`; the backend imports it as
 `app.core.api` and does not start without it.
 
+| Folder of `app/core` | What is in it |
+| --- | --- |
+| `filesystem` | Files and folders by each system's own calls, hashes, file kinds, where a folder is |
+| `storage` | The SQLite database and the cache kept in it |
+| `reading` | What a file says: text, PDFs, archives, media facts |
+| `scan` | The scanner program, the inventory it gives, and which folders may be entered |
+| `checks` | The checks every path, folder and plan passes before anything is read or moved |
+| `organizer` | Planning: what was read of each file, grouping, duplicates, new files in a watched folder |
+| `apply` | Applying a plan, undo, and the journal both rely on |
+| `search` | Search and the folders it enters |
+| `binding` | The Python module `app.core.api` |
+
+The files directly in `app/core` are what every folder shares: text, JSON, the model interface.
+
 </details>
 
 <details>
