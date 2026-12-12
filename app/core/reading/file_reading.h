@@ -4,7 +4,7 @@
 // describes a file from (extract_evidence); PDFs are read by pdf.cpp, archives by zip.cpp.
 #pragma once
 
-#include "inventory.h"
+#include "scan/inventory.h"
 
 // PDF typography (curly quotes, ligatures, dashes) as plain characters, without control
 // characters, every run of whitespace as one space.

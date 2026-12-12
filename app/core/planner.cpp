@@ -3,8 +3,8 @@
 #include "checks.h"
 #include "duplicates.h"
 #include "filesystem/file_kinds.h"
-#include "folder_policy.h"
 #include "parallel.h"
+#include "scan/folder_policy.h"
 #include "text.h"
 
 namespace {

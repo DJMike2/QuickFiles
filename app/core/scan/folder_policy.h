@@ -2,8 +2,8 @@
 #pragma once
 
 #include "filesystem/files.h"
-#include "inventory.h"
 #include "model.h"
+#include "scan/inventory.h"
 #include "storage/cache.h"
 
 // One model judgment per folder, level by level from the top. A collection of thousands of

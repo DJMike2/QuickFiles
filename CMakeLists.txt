@@ -104,7 +104,6 @@ add_library(quickfiles_core STATIC
   app/core/filesystem/file_kinds.cpp
   app/core/filesystem/hash.cpp
   app/core/filesystem/location.cpp
-  app/core/folder_policy.cpp
   app/core/folders.cpp
   app/core/grouping.cpp
   app/core/journal.cpp
@@ -117,7 +116,8 @@ add_library(quickfiles_core STATIC
   app/core/reading/media_facts.cpp
   app/core/reading/pdf.cpp
   app/core/reading/zip.cpp
-  app/core/scanner.cpp
+  app/core/scan/folder_policy.cpp
+  app/core/scan/scanner.cpp
   app/core/search.cpp
   app/core/search_scope.cpp
   app/core/storage/cache.cpp

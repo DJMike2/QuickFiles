@@ -1,5 +1,5 @@
 // Adapt the scanner program's JSONL stream to the app's inventory.
-#include "scanner.h"
+#include "scan/scanner.h"
 
 #include "checks.h"
 #include "constants.h"
