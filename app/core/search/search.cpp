@@ -1,10 +1,10 @@
-#include "search.h"
+#include "search/search.h"
 
 #include "checks/checks.h"
 #include "constants.h"
 #include "parallel.h"
 #include "reading/file_reading.h"
-#include "search_scope.h"
+#include "search/search_scope.h"
 #include "storage/database.h"
 #include "text.h"
 

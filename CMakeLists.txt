@@ -120,8 +120,8 @@ add_library(quickfiles_core STATIC
   app/core/reading/zip.cpp
   app/core/scan/folder_policy.cpp
   app/core/scan/scanner.cpp
-  app/core/search.cpp
-  app/core/search_scope.cpp
+  app/core/search/search.cpp
+  app/core/search/search_scope.cpp
   app/core/storage/cache.cpp
   app/core/storage/database.cpp
   app/core/text.cpp

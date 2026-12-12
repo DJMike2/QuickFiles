@@ -1,4 +1,4 @@
-#include "search_scope.h"
+#include "search/search_scope.h"
 
 #include "checks/checks.h"
 #include "collections.h"

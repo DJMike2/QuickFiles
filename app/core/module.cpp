@@ -17,8 +17,8 @@
 #include "reading/pdf.h"
 #include "scan/folder_policy.h"
 #include "scan/scanner.h"
-#include "search.h"
-#include "search_scope.h"
+#include "search/search.h"
+#include "search/search_scope.h"
 #include "storage/cache.h"
 #include "storage/database.h"
 
