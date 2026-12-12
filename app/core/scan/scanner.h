@@ -1,4 +1,4 @@
-// The files below a folder, as the scanner program (win32/fastscan_mt.cpp) lists them.
+// The files below a folder, as the scanner program (fastscan_mt.cpp) lists them.
 #pragma once
 
 #include "json.h"

@@ -333,10 +333,10 @@ py::object object_of(const std::optional<JournalBatch> &found) {
 
 // ---- the inventory
 
-// The scanner program: win32/bin beside this module.
+// The scanner program: scan/bin beside this module.
 Text scanner_binary() {
     const Text folder = parent_of(resolve(fs(py::module_::import("app.core.api").attr("__file__"))));
-    return joined(joined(joined(folder, "win32"), "bin"), WINDOWS ? "fastscan.exe" : "fastscan");
+    return joined(joined(joined(folder, "scan"), "bin"), WINDOWS ? "fastscan.exe" : "fastscan");
 }
 
 py::object object_of(const ScanInventory &inventory) {
@@ -763,7 +763,7 @@ PYBIND11_MODULE(api, module) {
                "recording_facts(path, video) reads the video and sound files.");
 
     module.def("scanner_binary", [] { return path_object(scanner_binary()); },
-               "The scanner program; packaged apps must include core/win32/bin.");
+               "The scanner program; packaged apps must include core/scan/bin.");
     py::class_<Scanner>(module, "Scanner", "The files below a folder, as the scanner program lists them.")
         .def(py::init([](py::handle root, const py::object &exclude_patterns, const py::object &progress_cb,
                          const py::object &cancelled, int threads, const py::object &filing_folders) {

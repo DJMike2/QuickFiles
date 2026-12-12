@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "app/core/win32/fastscan_mt.cpp"
+SOURCE = ROOT / "app/core/scan/fastscan_mt.cpp"
 
 
 def main():
