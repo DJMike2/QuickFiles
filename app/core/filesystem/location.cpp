@@ -3,9 +3,9 @@
 #include <windows.h>
 #endif
 
-#include "location.h"
+#include "filesystem/location.h"
 
-#include "files.h"
+#include "filesystem/files.h"
 #include "text.h"
 
 #include <QStandardPaths>

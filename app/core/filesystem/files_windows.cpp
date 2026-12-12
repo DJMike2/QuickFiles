@@ -1,6 +1,6 @@
 // The file system on Windows: system calls, answered the way Python's os and pathlib answer.
 // A file's identity is the one os.stat gives, which the journals written so far hold.
-#include "files.h"
+#include "filesystem/files.h"
 #include "text.h"
 
 #define WIN32_LEAN_AND_MEAN

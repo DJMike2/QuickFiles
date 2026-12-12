@@ -2,7 +2,7 @@
 
 #include "checks.h"
 #include "duplicates.h"
-#include "file_kinds.h"
+#include "filesystem/file_kinds.h"
 #include "folder_policy.h"
 #include "parallel.h"
 #include "text.h"

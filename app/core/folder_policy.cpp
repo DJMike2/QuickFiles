@@ -2,8 +2,8 @@
 
 #include "checks.h"
 #include "collections.h"
-#include "file_kinds.h"
-#include "location.h"
+#include "filesystem/file_kinds.h"
+#include "filesystem/location.h"
 #include "parallel.h"
 #include "scanner.h"
 #include "text.h"

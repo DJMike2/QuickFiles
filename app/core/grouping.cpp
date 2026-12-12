@@ -1,8 +1,8 @@
 #include "grouping.h"
 
 #include "checks.h"
-#include "file_kinds.h"
 #include "file_reading.h"
+#include "filesystem/file_kinds.h"
 #include "parallel.h"
 #include "text.h"
 

@@ -2,7 +2,7 @@
 
 #include "checks.h"
 #include "collections.h"
-#include "file_kinds.h"
+#include "filesystem/file_kinds.h"
 #include "parallel.h"
 #include "text.h"
 

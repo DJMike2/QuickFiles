@@ -1,6 +1,6 @@
-#include "hash.h"
+#include "filesystem/hash.h"
 
-#include "files.h"
+#include "filesystem/files.h"
 
 #include <algorithm>
 #include <cstring>

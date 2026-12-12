@@ -1,6 +1,6 @@
-#include "file_kinds.h"
+#include "filesystem/file_kinds.h"
 
-#include "files.h"
+#include "filesystem/files.h"
 #include "text.h"
 
 #include <cstdio>

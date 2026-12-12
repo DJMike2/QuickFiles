@@ -103,15 +103,15 @@ add_library(quickfiles_core STATIC
   app/core/database.cpp
   app/core/duplicates.cpp
   app/core/executor.cpp
-  app/core/file_kinds.cpp
   app/core/file_reading.cpp
+  app/core/filesystem/file_kinds.cpp
+  app/core/filesystem/hash.cpp
+  app/core/filesystem/location.cpp
   app/core/folder_policy.cpp
   app/core/folders.cpp
   app/core/grouping.cpp
-  app/core/hash.cpp
   app/core/journal.cpp
   app/core/json.cpp
-  app/core/location.cpp
   app/core/media_facts.cpp
   app/core/naming.cpp
   app/core/paths.cpp
@@ -128,9 +128,9 @@ add_library(quickfiles_core STATIC
 )
 # The file system, by each system's own calls.
 if(WIN32)
-  target_sources(quickfiles_core PRIVATE app/core/files_windows.cpp)
+  target_sources(quickfiles_core PRIVATE app/core/filesystem/files_windows.cpp)
 else()
-  target_sources(quickfiles_core PRIVATE app/core/files_posix.cpp)
+  target_sources(quickfiles_core PRIVATE app/core/filesystem/files_posix.cpp)
 endif()
 target_include_directories(quickfiles_core PUBLIC app/core)
 # NOMINMAX keeps windows.h, which PDFium includes, from replacing min and max with its own macros;

@@ -1,7 +1,7 @@
 #include "duplicates.h"
 
-#include "files.h"
-#include "hash.h"
+#include "filesystem/files.h"
+#include "filesystem/hash.h"
 #include "text.h"
 
 #include <QFile>

@@ -2,7 +2,7 @@
 // them. Nothing is ever unpacked to disk.
 #pragma once
 
-#include "files.h"
+#include "filesystem/files.h"
 
 struct ZipMember {
     Text name;      // with "/" between its folders

@@ -1,6 +1,6 @@
 #include "journal.h"
 
-#include "files.h"
+#include "filesystem/files.h"
 
 #include <QUuid>
 

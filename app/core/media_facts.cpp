@@ -1,7 +1,7 @@
 #include "media_facts.h"
 
-#include "file_kinds.h"
-#include "files.h"
+#include "filesystem/file_kinds.h"
+#include "filesystem/files.h"
 #include "text.h"
 
 #include <algorithm>

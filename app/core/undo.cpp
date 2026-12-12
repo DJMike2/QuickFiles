@@ -2,7 +2,7 @@
 
 #include "duplicates.h"
 #include "executor.h"
-#include "hash.h"
+#include "filesystem/hash.h"
 
 namespace {
 constexpr const char *LOG = "app.core.undo";
