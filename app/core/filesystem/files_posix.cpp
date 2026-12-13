@@ -418,9 +418,11 @@ Text normcase(const Text &value) {
     return value;
 }
 
-Reader::Reader(const Text &path) : path(path), handle(::open(system_path(path), O_RDONLY | O_CLOEXEC)) {
+Reader::Reader(const Text &path, bool sequential) : path(path), handle(::open(system_path(path), O_RDONLY | O_CLOEXEC)) {
     if (handle < 0)
         throw Failure::os(errno, path);
+    if (sequential)
+        ::posix_fadvise(handle, 0, 0, POSIX_FADV_SEQUENTIAL);
 }
 
 Reader::~Reader() {

@@ -138,6 +138,24 @@ void accept(DescribedFile &file, const FileAnswer &answer) {
     file.name_new = clear_name(file, answer);
 }
 
+// The groups of equal files as they were remembered for these files, when they are such groups.
+std::optional<std::vector<std::vector<Text>>> equal_groups(const Json &stored, const std::vector<Text> &alike) {
+    if (stored.type != Json::Array)
+        return std::nullopt;
+    std::vector<std::vector<Text>> groups;
+    for (const Json &same : stored.items) {
+        if (same.type != Json::Array)
+            return std::nullopt;
+        groups.emplace_back();
+        for (const Json &path : same.items) {
+            if (path.type != Json::String || std::find(alike.begin(), alike.end(), path.text) == alike.end())
+                return std::nullopt;
+            groups.back().push_back(path.text);
+        }
+    }
+    return groups;
+}
+
 // A description as it was remembered, when it is one.
 std::optional<FileAnswer> remembered(const Json &stored) {
     const Json *what = stored.get("what"), *things = stored.get("things"), *category = stored.get("category"), *name = stored.get("name");
@@ -212,18 +230,21 @@ std::pair<ScanInventory, OrganizationPlan> Planner::scan(const Text &selected, c
     return {std::move(inventory), std::move(made)};
 }
 
-// content_hash, remembered for an unchanged file: two large equal files are read once, not on
-// every scan. Apply always compares the contents again.
-Text Planner::remembered_hash(const Text &path, const Cancelled &stopped) const {
-    if (is_folder(path))
-        return content_hash(path, stopped);
-    const Text key = cache_key(Json::array({"content-hash-v1", path, identity(info_of(path))}));
-    const Json stored = cache.get(key);
-    if (stored.type == Json::String)
-        return stored.text;
-    const Text hash = content_hash(path, stopped);
-    cache.put(key, hash);
-    return hash;
+// equal_items, remembered while none of the files changes: large equal files are compared once,
+// not on every scan. Apply always compares the contents again.
+std::vector<std::vector<Text>> Planner::remembered_equal(const std::vector<Text> &alike, const Cancelled &stopped) const {
+    Json unchanged = Json::array();
+    for (const Text &path : alike)
+        unchanged.items.push_back(Json::array({path, identity(info_of(path))}));
+    const Text key = cache_key(Json::array({"equal-files-v1", unchanged}));
+    if (const auto groups = equal_groups(cache.get(key), alike))
+        return *groups;
+    const std::vector<std::vector<Text>> groups = equal_items(alike, stopped);
+    Json kept = Json::array();
+    for (const std::vector<Text> &same : groups)
+        kept.items.push_back(listed(same));
+    cache.put(key, kept);
+    return groups;
 }
 
 // The extra copies among the files directly inside the selected folder: only those can be
@@ -237,8 +258,8 @@ Planner::Copies Planner::copies(const Text &root, const std::vector<DescribedFil
             ids[paths.back()] = file.id;
         }
     Copies found;
-    for (const auto &[copy, kept] : find_duplicates(paths, cancelled, [&](const Text &path, const Cancelled &stopped) {
-             return remembered_hash(path, stopped);
+    for (const auto &[copy, kept] : find_duplicates(paths, cancelled, [&](const std::vector<Text> &alike, const Cancelled &stopped) {
+             return remembered_equal(alike, stopped);
          }))
         found.emplace_back(ids.at(copy), ids.at(kept));
     return found;

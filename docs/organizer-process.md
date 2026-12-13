@@ -27,7 +27,7 @@ flowchart LR
 | --- | --- |
 | **Check the location** | Resolve the selected folder and skip system paths, exclusions and links. The model is told where it is (your Downloads folder, the top of a removable drive). |
 | **Understand folders** | Your home and standard folders are yours by definition. Any other folder is judged from a bounded listing: a place where you keep files, or one unit (an app, project, dataset, backup). Units are never entered. |
-| **Set exact duplicates aside** | Files and whole subfolders with identical bytes (SHA-256) are offered for the Trash and never sent to the model. The shortest name stays. |
+| **Set exact duplicates aside** | Files and whole subfolders with identical bytes (compared byte for byte) are offered for the Trash and never sent to the model. The shortest name stays. |
 | **Read loose files** | Document text and ZIP member names are read. Pictures and PDFs without text are shown to the model as an image. |
 | **Describe each file** | One short model answer per file: what it is, up to four named things it is about, its kind, and a clear name. |
 | **Give vague names a real one** | `5038.jpg` or `scan0012.pdf` gets the clear name; `lab3 writeup.docx` keeps its own. See the rule below. |

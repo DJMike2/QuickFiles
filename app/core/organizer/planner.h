@@ -35,7 +35,7 @@ private:
 
     void check() const;
     void keep_cache_outside(const Text &root);
-    Text remembered_hash(const Text &path, const Cancelled &stopped) const;
+    std::vector<std::vector<Text>> remembered_equal(const std::vector<Text> &alike, const Cancelled &stopped) const;
     Copies copies(const Text &root, const std::vector<DescribedFile> &files) const;
     std::vector<PlanAction> trash(const Text &root, const ScanInventory &inventory, const std::vector<DescribedFile> &files,
                                   const Copies &copies) const;

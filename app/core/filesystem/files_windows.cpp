@@ -839,7 +839,9 @@ bool join_given(const Text &root, const Text &given, Text &path) {
     return true;
 }
 
-Reader::Reader(const Text &path) : path(path), handle(::_wopen(system_path(path).c_str(), _O_RDONLY | _O_BINARY | _O_NOINHERIT)) {
+Reader::Reader(const Text &path, bool sequential)
+    : path(path),
+      handle(::_wopen(system_path(path).c_str(), _O_RDONLY | _O_BINARY | _O_NOINHERIT | (sequential ? _O_SEQUENTIAL : 0))) {
     if (handle < 0)
         throw Failure::os(errno, path);
 }

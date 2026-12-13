@@ -66,7 +66,8 @@ bool join_given(const Text &root, const Text &given, Text &path);
 // A file opened to be read; it closes itself.
 class Reader {
 public:
-    explicit Reader(const Text &path);
+    // sequential: the file will be read from its start to its end, so the system reads ahead.
+    explicit Reader(const Text &path, bool sequential = false);
     ~Reader();
     Reader(const Reader &) = delete;
     Reader &operator=(const Reader &) = delete;

@@ -661,7 +661,7 @@ PYBIND11_MODULE(api, module) {
         return content_hash(item, stopped);
     }, py::arg("path"), py::arg("cancelled") = py::none(),
                "SHA-256 of a file, or of a folder's relative paths and file hashes.");
-    module.def("find_duplicates", [](py::handle paths, py::object cancelled, py::object hashed) {
+    module.def("find_duplicates", [](py::handle paths, py::object cancelled) {
         std::vector<Text> items;
         std::unordered_map<Text, py::object> given;  // the caller's own path objects
         for (const py::handle path : paths) {
@@ -669,29 +669,18 @@ PYBIND11_MODULE(api, module) {
             given.emplace(items.back(), py::reinterpret_borrow<py::object>(path));
         }
         const Cancelled stopped = cancelled_of(cancelled);
-        ContentHash hasher = content_hash;
-        if (!hashed.is_none())
-            hasher = [&](const Text &path, const Cancelled &) {
-                const py::gil_scoped_acquire python;
-                try {
-                    return fs(hashed(given.at(path), cancelled));
-                } catch (py::error_already_set &error) {
-                    fail(error);
-                }
-            };
         std::vector<std::pair<Text, Text>> found;
         {
             const py::gil_scoped_release release;
-            found = find_duplicates(items, stopped, hasher);
+            found = find_duplicates(items, stopped);
         }
         py::dict duplicates;
         for (const auto &[copy, kept] : found)
             duplicates[given.at(copy)] = given.at(kept);
         return duplicates;
-    }, py::arg("paths"), py::arg("cancelled") = py::none(), py::arg("hashed") = py::none(),
+    }, py::arg("paths"), py::arg("cancelled") = py::none(),
                "{duplicate path: the path kept in its place} among the given files and folders. Of equal\n"
-               "items the one with the shortest name is kept (\"report.pdf\" over \"report (1).pdf\").\n"
-               "hashed: content_hash, or a caller's version of it that remembers unchanged files.");
+               "items the one with the shortest name is kept (\"report.pdf\" over \"report (1).pdf\").");
 
     module.def("type_label", [](py::handle name, bool is_dir, bool executable) {
         return text(type_label(fs(name), is_dir, executable));

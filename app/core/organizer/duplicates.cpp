@@ -7,6 +7,8 @@
 #include <QFile>
 
 #include <algorithm>
+#include <numeric>
+#include <string_view>
 #include <unordered_map>
 
 namespace {
@@ -16,6 +18,12 @@ constexpr const char *LOG = "app.core.duplicates";
 // however large a software tree or dataset is.
 constexpr size_t FOLDER_ENTRIES = 20000;
 constexpr long long FOLDER = -1;
+// The bytes read of an item at a time. Reads of this size keep a file that is not in memory yet
+// coming at the speed of the disk; larger ones are slower.
+constexpr size_t CHUNK = 256 * 1024;
+// The most items read side by side, each with one open file and one chunk in memory. A larger
+// group is compared by hash, one item at a time.
+constexpr size_t SIDE_BY_SIDE = 64;
 
 struct Entry {
     Text relative;   // below the folder, with forward slashes
@@ -54,8 +62,20 @@ std::optional<std::vector<Entry>> walk(const Text &folder) {
     return entries;
 }
 
-// What must match before contents are read: a file's size, a folder's paths and sizes. Empty for
-// an item that is never a duplicate (empty, a link, not comparable).
+// A folder's layout: the relative path and size of every entry below it.
+Text layout_of(const std::vector<Entry> &entries) {
+    Text layout = "folder";
+    for (const Entry &entry : entries) {
+        layout += '\0';
+        layout += entry.relative;
+        layout += '\0';
+        layout += std::to_string(entry.size);
+    }
+    return layout;
+}
+
+// What must match before contents are read: a file's size, a folder's layout. Empty for an item
+// that is never a duplicate (empty, a link, not comparable).
 Text shape(const Text &path) {
     if (is_link(path))
         return "";
@@ -65,14 +85,7 @@ Text shape(const Text &path) {
     const auto entries = walk(path);
     if (!entries || entries->empty())
         return "";
-    Text layout = "folder";
-    for (const Entry &entry : *entries) {
-        layout += '\0';
-        layout += entry.relative;
-        layout += '\0';
-        layout += std::to_string(entry.size);
-    }
-    return layout;
+    return layout_of(*entries);
 }
 
 // Paths in groups of those added under the same key; groups and paths in the order first added.
@@ -87,6 +100,78 @@ struct Groups {
     std::vector<std::vector<Text>> groups;
     std::unordered_map<Text, size_t> index;
 };
+
+// What an item is compared by, a chunk at a time: a file's bytes; a folder's layout and then the
+// bytes of its files in path order. Two items are equal when all their chunks are.
+class Content {
+public:
+    explicit Content(const Text &path) {
+        if (!is_folder(path)) {
+            files.emplace_back(path, info_of(path).size);
+            return;
+        }
+        const auto entries = walk(path);
+        if (!entries)
+            throw Failure::value("Folder cannot be compared: " + name_of(path));
+        chunk = layout_of(*entries);
+        for (const Entry &entry : *entries)
+            if (entry.size != FOLDER)
+                files.emplace_back(item_path(path, entry.relative), entry.size);
+    }
+
+    // The next chunk; empty at the end.
+    std::string_view next() {
+        if (!started) {
+            started = true;
+            if (!chunk.empty())
+                return chunk;  // a folder's layout
+        }
+        chunk.resize(CHUNK);
+        size_t filled = 0;
+        while (filled < CHUNK && current < files.size()) {
+            const auto &[path, size] = files[current];
+            if (!file) {
+                file.emplace(path, true);
+                taken = 0;
+            }
+            const size_t count = file->read(chunk.data() + filled, CHUNK - filled);
+            filled += count, taken += count;
+            if (count)
+                continue;
+            // A file ends where its listed size says, so the files of equal items stay in step.
+            if (taken != size)
+                throw Failure::value("File changed while it was compared: " + path);
+            file.reset();
+            ++current;
+        }
+        return std::string_view(chunk.data(), filled);
+    }
+
+private:
+    std::vector<std::pair<Text, long long>> files;  // each file to read, with its listed size
+    size_t current = 0;                             // the file being read
+    std::optional<Reader> file;
+    long long taken = 0;                            // bytes read of it
+    Text chunk;
+    bool started = false;
+};
+
+// equal_items by hash: each item is read on its own, so any number of them can be compared.
+std::vector<std::vector<Text>> equal_by_hash(const std::vector<Text> &alike, const Cancelled &cancelled) {
+    Groups by_hash;
+    for (const Text &path : alike) {
+        try {
+            by_hash.add(content_hash(path, cancelled), path);
+        } catch (const Failure &failure) {
+            log(Level::Debug, LOG, "Item could not be compared: " + path + ": " + failure.text());
+        }
+    }
+    std::vector<std::vector<Text>> equal;
+    for (std::vector<Text> &same : by_hash.groups)
+        if (same.size() > 1)
+            equal.push_back(std::move(same));
+    return equal;
+}
 
 // shutil.copytree(source, destination), for a folder of plain files and folders.
 void copy_tree(const Text &source, const Text &destination) {
@@ -120,8 +205,62 @@ Text content_hash(const Text &path, const Cancelled &cancelled) {
     return digest.hexdigest();
 }
 
+std::vector<std::vector<Text>> equal_items(const std::vector<Text> &alike, const Cancelled &cancelled) {
+    if (alike.size() > SIDE_BY_SIDE)
+        return equal_by_hash(alike, cancelled);
+    std::vector<std::optional<Content>> contents(alike.size());
+    // An item's next chunk, or nothing once the item cannot be read.
+    const auto next_chunk = [&](size_t item) -> std::optional<std::string_view> {
+        try {
+            if (!contents[item])
+                contents[item].emplace(alike[item]);
+            return contents[item]->next();
+        } catch (const Failure &failure) {
+            log(Level::Debug, LOG, "Item could not be compared: " + alike[item] + ": " + failure.text());
+            return std::nullopt;
+        }
+    };
+    // Items, by their place in alike, in groups: those equal as far as they are read, and those
+    // equal to their end.
+    std::vector<std::vector<size_t>> reading(1, std::vector<size_t>(alike.size())), equal;
+    std::iota(reading.front().begin(), reading.front().end(), size_t(0));
+    while (!reading.empty()) {
+        if (cancelled && cancelled())
+            throw Interrupted("File verification stopped");
+        std::vector<std::vector<size_t>> still_equal;
+        for (const std::vector<size_t> &group : reading) {
+            // The items of the group by their next chunk.
+            std::vector<std::pair<std::string_view, std::vector<size_t>>> parts;
+            for (const size_t item : group) {
+                const std::optional<std::string_view> chunk = next_chunk(item);
+                if (!chunk)
+                    continue;
+                const auto same = std::find_if(parts.begin(), parts.end(), [&](const auto &part) { return part.first == *chunk; });
+                if (same == parts.end())
+                    parts.push_back({*chunk, {item}});
+                else
+                    same->second.push_back(item);
+            }
+            // An item that differs from every other is read no further; items that end together
+            // are equal.
+            for (auto &[chunk, items] : parts)
+                if (items.size() > 1)
+                    (chunk.empty() ? equal : still_equal).push_back(std::move(items));
+        }
+        reading = std::move(still_equal);
+    }
+    std::sort(equal.begin(), equal.end());  // by the first item of each group
+    std::vector<std::vector<Text>> groups;
+    for (const std::vector<size_t> &items : equal) {
+        groups.emplace_back();
+        for (const size_t item : items)
+            groups.back().push_back(alike[item]);
+    }
+    return groups;
+}
+
 std::vector<std::pair<Text, Text>> find_duplicates(const std::vector<Text> &paths, const Cancelled &cancelled,
-                                                   const ContentHash &hashed) {
+                                                   const EqualItems &equal) {
     Groups by_shape;
     for (const Text &path : paths) {
         try {
@@ -136,15 +275,13 @@ std::vector<std::pair<Text, Text>> find_duplicates(const std::vector<Text> &path
     for (const std::vector<Text> &alike : by_shape.groups) {
         if (alike.size() < 2)
             continue;
-        Groups by_content;
-        for (const Text &path : alike) {
-            try {
-                by_content.add(hashed(path, cancelled), path);
-            } catch (const Failure &failure) {
-                log(Level::Debug, LOG, "Item could not be compared: " + path + ": " + failure.text());
-            }
+        std::vector<std::vector<Text>> groups;
+        try {
+            groups = equal(alike, cancelled);
+        } catch (const Failure &failure) {
+            log(Level::Debug, LOG, "Items could not be compared: " + failure.text());
         }
-        for (const std::vector<Text> &same : by_content.groups) {
+        for (const std::vector<Text> &same : groups) {
             const Text &kept = *std::min_element(same.begin(), same.end(), [](const Text &first, const Text &second) {
                 const Text one = name_of(first), other = name_of(second);
                 return std::pair(length(one), one) < std::pair(length(other), other);
