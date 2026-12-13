@@ -241,7 +241,8 @@ std::vector<std::vector<Text>> equal_items(const std::vector<Text> &alike, const
                 else
                     same->second.push_back(item);
             }
-            // An item that differs from every other is read no further; items that end together are equal.
+            // An item that differs from every other is read no further; items that end together
+            // are equal.
             for (auto &[chunk, items] : parts)
                 if (items.size() > 1)
                     (chunk.empty() ? equal : still_equal).push_back(std::move(items));
@@ -259,7 +260,7 @@ std::vector<std::vector<Text>> equal_items(const std::vector<Text> &alike, const
 }
 
 std::vector<std::pair<Text, Text>> find_duplicates(const std::vector<Text> &paths, const Cancelled &cancelled,
-                                                   const ContentHash &hashed) {
+                                                   const EqualItems &equal) {
     Groups by_shape;
     for (const Text &path : paths) {
         try {
@@ -274,15 +275,13 @@ std::vector<std::pair<Text, Text>> find_duplicates(const std::vector<Text> &path
     for (const std::vector<Text> &alike : by_shape.groups) {
         if (alike.size() < 2)
             continue;
-        Groups by_content;
-        for (const Text &path : alike) {
-            try {
-                by_content.add(hashed(path, cancelled), path);
-            } catch (const Failure &failure) {
-                log(Level::Debug, LOG, "Item could not be compared: " + path + ": " + failure.text());
-            }
+        std::vector<std::vector<Text>> groups;
+        try {
+            groups = equal(alike, cancelled);
+        } catch (const Failure &failure) {
+            log(Level::Debug, LOG, "Items could not be compared: " + failure.text());
         }
-        for (const std::vector<Text> &same : by_content.groups) {
+        for (const std::vector<Text> &same : groups) {
             const Text &kept = *std::min_element(same.begin(), same.end(), [](const Text &first, const Text &second) {
                 const Text one = name_of(first), other = name_of(second);
                 return std::pair(length(one), one) < std::pair(length(other), other);
