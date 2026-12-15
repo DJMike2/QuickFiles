@@ -15,7 +15,7 @@ endif()
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
 find_package(pybind11 CONFIG REQUIRED)
 
-# Every program lands directly in the build folder, whichever generator builds it.
+# Put the window in the build folder with both single- and multi-configuration generators.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
   set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${config} ${CMAKE_BINARY_DIR})
@@ -78,7 +78,24 @@ FetchContent_Declare(zlib
 FetchContent_MakeAvailable(zlib)
 set_target_properties(zlibstatic PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
 
-# PDFium reads PDFs. It comes built, as a library that is shipped beside the core's module.
+# Keep the exact source and notices alongside the standalone InkSkim worker for packaging.
+set(inkskim_archive "${CMAKE_BINARY_DIR}/inkskim/source.tar.gz")
+file(DOWNLOAD https://codeload.github.com/DJMike2/inkskim/tar.gz/8ec3b737ab2d3b7aa81460de5fe6aac6ed3f2ed7
+  "${inkskim_archive}"
+  EXPECTED_HASH SHA256=3ddce19871ef281b6d82ba8acd0be04a404dacd7581bae6fe4eab87ca06d8d5f
+  TLS_VERIFY ON)
+FetchContent_Declare(inkskim URL "${inkskim_archive}" DOWNLOAD_EXTRACT_TIMESTAMP ON)
+FetchContent_MakeAvailable(inkskim)
+file(COPY "${inkskim_SOURCE_DIR}/LICENSE" "${inkskim_SOURCE_DIR}/NOTICE.md" "${inkskim_SOURCE_DIR}/licenses"
+  DESTINATION "${CMAKE_BINARY_DIR}/inkskim")
+set_target_properties(inkskim-poppler inkskim-deflate pdftotext-batch PROPERTIES AUTOMOC OFF)
+set_target_properties(pdftotext-batch PROPERTIES OUTPUT_NAME inkskim-worker
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/app/core/scan/bin")
+foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+  set_target_properties(pdftotext-batch PROPERTIES RUNTIME_OUTPUT_DIRECTORY_${config} "${CMAKE_SOURCE_DIR}/app/core/scan/bin")
+endforeach()
+
+# PDFium renders scans and supplies a fallback for text extraction.
 if(WIN32)
   set(pdfium_build win-x64)
   set(pdfium_hash 808d36da9bc5a3104315fb307c80998121f565ee53953633bf33e80d7429e5ac)
@@ -115,6 +132,7 @@ add_library(quickfiles_core STATIC
   app/core/organizer/planner.cpp
   app/core/organizer/preparation.cpp
   app/core/reading/file_reading.cpp
+  app/core/reading/inkskim.cpp
   app/core/reading/media_facts.cpp
   app/core/reading/pdf.cpp
   app/core/reading/zip.cpp
@@ -141,6 +159,7 @@ target_link_libraries(quickfiles_core PUBLIC Qt6::Core PRIVATE sqlite ZLIB::ZLIB
 
 # The core as the Python module app.core.api, built into app/core where the backend imports it.
 pybind11_add_module(api MODULE app/core/binding/module.cpp app/core/binding/python_model.cpp)
+add_dependencies(api pdftotext-batch)
 target_link_libraries(api PRIVATE quickfiles_core)
 set_target_properties(api PROPERTIES AUTOMOC OFF LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/app/core)
 foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)

@@ -30,9 +30,12 @@ def copy_backend():
     (DIST / "app" / "core").mkdir(parents=True, exist_ok=True)
     for name in ("api" + sysconfig.get_config_var("EXT_SUFFIX"), "pdfium.dll" if WINDOWS else "libpdfium.so"):
         shutil.copy2(ROOT / "app" / "core" / name, DIST / "app" / "core" / name)
-    scanner = ROOT / "app" / "core" / "scan" / "bin" / ("fastscan.exe" if WINDOWS else "fastscan")
-    (DIST / scanner.relative_to(ROOT)).parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(scanner, DIST / scanner.relative_to(ROOT))
+    tools = Path("app/core/scan/bin")
+    (DIST / tools).mkdir(parents=True, exist_ok=True)
+    for name in ("fastscan", "inkskim-worker"):
+        binary = tools / (name + (".exe" if WINDOWS else ""))
+        shutil.copy2(ROOT / binary, DIST / binary)
+    shutil.copytree(ROOT / "build" / "ui" / "inkskim", DIST / "inkskim")
     (DIST / "models").mkdir()
     shutil.copy2(ROOT / "models" / "settings.json", DIST / "models" / "settings.json")
     (DIST / "release").mkdir()

@@ -4,6 +4,7 @@
 #include "constants.h"
 #include "filesystem/files.h"
 #include "program.h"
+#include "reading/inkskim.h"
 #include "reading/pdf.h"
 #include "reading/zip.h"
 #include "text.h"
@@ -19,7 +20,7 @@ constexpr const char *LOG = "app.core.file_reading";
 // How much of one file is read: plain text, the XML inside an Office file, and the text kept.
 constexpr size_t TEXT_BYTES = 32 * 1024, OFFICE_BYTES = 256 * 1024, TEXT_CHARS = 12000;
 constexpr size_t OFFICE_MEMBERS = 60;
-// The bundled PDF reader takes a file whole; larger ones are left to the installed tool.
+// Limit the size of files passed to the in-process PDFium fallback.
 constexpr long long PDF_BYTES = 50LL * 1024 * 1024;
 constexpr int PDF_TOOL_SECONDS_PER_PAGE = 4, WAIT_MILLISECONDS = 50;
 // An archive's own index is parsed whole, so only one of bounded size is.
@@ -340,14 +341,13 @@ QString pdf_tool() {
 
 // What the installed PDF text tool reads from the first pages; "" when it is not installed, fails
 // or finds nothing.
-Text pdf_tool_text(const Text &path, int pages, const Cancelled &cancelled) {
+Text pdf_tool_text(const Text &path, int pages, double deadline, const Cancelled &cancelled) {
     const QString tool = pdf_tool();
     if (tool.isEmpty())
         return "";
     Program process;
     process.start(tool, {QStringLiteral("-f"), QStringLiteral("1"), QStringLiteral("-l"), QString::number(pages),
                          QStringLiteral("-nopgbrk"), QString::fromStdString(path), QStringLiteral("-")});
-    const double deadline = monotonic() + PDF_TOOL_SECONDS_PER_PAGE * pages;
     do {
         stop_if(cancelled);
         if (monotonic() >= deadline)
@@ -364,12 +364,20 @@ Text pdf_tool_text(const Text &path, int pages, const Cancelled &cancelled) {
     return strip(text).empty() ? "" : text;
 }
 
-Text pdf_words(const Text &path, int pages, const Cancelled &cancelled) {
+Text pdf_words(const Text &path, const Cancelled &cancelled, InkSkim *pdfs) {
+    constexpr int pages = 3;
     stop_if(cancelled);
-    const Text text = pdf_tool_text(path, pages, cancelled);
-    if (!text.empty())
-        return text;
-    // The bundled reader also opens what the tool cannot: encrypted PDFs, or any PDF without the tool.
+    const double deadline = monotonic() + PDF_TOOL_SECONDS_PER_PAGE * pages;
+    const auto preview = pdfs ? pdfs->read(path, deadline, cancelled) : std::nullopt;
+    if (preview) {
+        if (preview->drawings_only || !strip(preview->text).empty())
+            return preview->text;
+    } else {
+        const Text text = pdf_tool_text(path, pages, deadline, cancelled);
+        if (!text.empty())
+            return text;
+    }
+    // PDFium can recover text from some encrypted documents and empty previews.
     if (info_of(path).size <= PDF_BYTES) {
         try {
             return pdf_text(path, pages, cancelled);
@@ -584,7 +592,7 @@ Text compact(const Text &text) {
     return squeezed(utf8(plain));
 }
 
-Text read_content(const FileEntry &entry, long long read_limit, size_t max_chars, const Cancelled &cancelled) {
+Text read_content(const FileEntry &entry, long long read_limit, size_t max_chars, const Cancelled &cancelled, InkSkim *pdfs) {
     stop_if(cancelled);
     if (read_limit <= 0)
         return "";
@@ -592,7 +600,7 @@ Text read_content(const FileEntry &entry, long long read_limit, size_t max_chars
     Text text;
     try {
         if (extension == ".pdf") {
-            text = pdf_words(path, 3, cancelled);
+            text = pdf_words(path, cancelled, pdfs);
         } else if (extension == ".pptx") {
             ZipArchive archive(path);
             Text xml;
@@ -621,7 +629,7 @@ Text read_content(const FileEntry &entry, long long read_limit, size_t max_chars
     return first(squeezed(text), max_chars);
 }
 
-ContentEvidence extract_evidence(const FileEntry &entry, const Cancelled &cancelled) {
+ContentEvidence extract_evidence(const FileEntry &entry, const Cancelled &cancelled, InkSkim *pdfs) {
     static const Extensions office = extensions(".docx .pptx .xlsx .odt .ods .odp");
     // A file without an extension is tried as text; the decoding check rejects binary data.
     static const Extensions plain = merged({READABLE_EXTENSIONS, extensions(".m .tex .tsv .ipynb"), Extensions{""}});
@@ -630,7 +638,7 @@ ContentEvidence extract_evidence(const FileEntry &entry, const Cancelled &cancel
     Text text, status = "content";
     try {
         if (extension == ".pdf") {
-            text = pdf_words(path, 3, cancelled);
+            text = pdf_words(path, cancelled, pdfs);
         } else if (office.count(extension)) {
             text = office_text(path, extension, cancelled);
         } else if (extension == ".zip") {

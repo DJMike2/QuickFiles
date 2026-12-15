@@ -5,6 +5,7 @@
 #include "reading/media_facts.h"
 #include "storage/cache.h"
 
+#include <atomic>
 #include <unordered_set>
 
 struct PreparedFile {
@@ -20,23 +21,24 @@ struct PreparedFile {
 class Preparation {
 public:
     Preparation(Status progress, Cancelled cancelled, const Text &cache_path = "", bool shortcuts_movable = false,
-                bool executables_movable = false, RecordingFacts recording_facts = nullptr);
+                bool executables_movable = false, RecordingFacts recording_facts = nullptr, Text pdf_binary = "");
     // The loose files and the files put aside in a dump, without those that are held back; only
     // the files named when a set is given.
     std::vector<PreparedFile> prepare(const ScanInventory &inventory, const std::unordered_set<Text> *only_files = nullptr);
 
-    int cache_hits = 0;
+    std::atomic<int> cache_hits{0};
 
 private:
     void check() const;
+    std::optional<PreparedFile> prepare_file(const Text &root, const FileEntry &entry, InkSkim *pdfs);
     // What the file says, and its identity while it was read.
-    std::pair<ContentEvidence, Json> read(const Text &root, const FileEntry &entry);
+    std::pair<ContentEvidence, Json> read(const Text &root, const FileEntry &entry, InkSkim *pdfs);
 
     Status progress;
     Cancelled cancelled;
     LocalCache cache;
     bool shortcuts_movable, executables_movable;
     RecordingFacts recording_facts;
-    // An installed PDF text tool can read what the bundled reader could not; it is part of the key.
-    bool readers;
+    Text pdf_binary;
+    bool has_pdftotext;
 };

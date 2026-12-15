@@ -4,6 +4,7 @@
 #include "filesystem/file_kinds.h"
 #include "organizer/duplicates.h"
 #include "parallel.h"
+#include "reading/inkskim.h"
 #include "scan/folder_policy.h"
 #include "text.h"
 
@@ -436,7 +437,8 @@ OrganizationPlan Planner::plan(const ScanInventory &inventory, const std::unorde
     }
     std::vector<DescribedFile> files;
     staged(LOG, "Content preparation", [&] {
-        Preparation preparation(progress, cancelled, cache_path, shortcuts_movable, executables_movable, recording_facts);
+        Preparation preparation(progress, cancelled, cache_path, shortcuts_movable, executables_movable, recording_facts,
+                                inkskim_binary(scanner));
         for (PreparedFile &file : preparation.prepare(inventory, only_files))
             files.push_back({std::move(file)});
     });

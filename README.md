@@ -42,6 +42,11 @@ Qt 6 development files (Qt 6.12 is the last series that supports Windows 10).
 The window is a C++ program built with Qt. The organizer and search are C++ as well: the files of
 `app/core`, which `tools/build_ui.py` builds together with the window as the Python module `app.core.api`.
 The model code in `app/ai` runs in Python inside the window.
+The same build fetches and builds [InkSkim](https://github.com/DJMike2/inkskim) for PDF text.
+The organizer and search read the first three pages using up to half the available logical CPUs
+(one to eight workers). If InkSkim cannot read a PDF, QuickFiles can try an installed
+`pdftotext` and the bundled PDFium library. PDFium also renders scanned pages for vision.
+
 If Qt is not installed system-wide, `python tools/install_qt.py` downloads it (needs `pip install py7zr`)
 and prints its folder. Set `CMAKE_PREFIX_PATH` to that folder before building; on Windows also add
 its `bin` folder to `PATH` before running the program.
@@ -200,6 +205,8 @@ Sharing must be free of charge and for noncommercial purposes; selling copies or
 charging others for hosted access requires separate permission.
 
 Third-party dependencies and model weights retain their respective licenses.
+The standalone InkSkim worker is distributed under GPL v2 or v3 with MIT-licensed components.
+Release packages include its matching source archive, license and notices in `inkskim/`.
 
 ---
 
