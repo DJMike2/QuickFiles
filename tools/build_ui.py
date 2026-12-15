@@ -21,7 +21,9 @@ def main():
                  f"-Dpybind11_DIR={pybind11.get_cmake_dir()}", "-DPYBIND11_FINDPYTHON=ON",
                  f"-DPython_EXECUTABLE={sys.executable}"]
     subprocess.run(configure, check=True)
-    subprocess.run(["cmake", "--build", str(BUILD), "--config", "Release", "--parallel", str(os.cpu_count() or 2)], check=True)
+    # Bound simultaneous C++ compilations now that the build includes InkSkim's PDF engine.
+    jobs = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL") or str(min(os.cpu_count() or 2, 4))
+    subprocess.run(["cmake", "--build", str(BUILD), "--config", "Release", "--parallel", jobs], check=True)
     print(BUILD / ("quickfiles.exe" if sys.platform == "win32" else "quickfiles"))
 
 

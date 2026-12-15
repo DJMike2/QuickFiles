@@ -34,7 +34,7 @@ public:
     // vision: nothing when photos, videos and scans are not described. exclude_patterns: names the
     // search passes over. excerpt_chars: how much of a file's text the index keeps.
     FileSearch(Model &model, Embedder &embedder, Vision *vision, Text database_path, std::vector<Text> exclude_patterns = {},
-               size_t excerpt_chars = 2000, Status status = nullptr, Cancelled cancelled = nullptr);
+               size_t excerpt_chars = 2000, Status status = nullptr, Cancelled cancelled = nullptr, Text pdf_binary = "");
     SearchReport search(const Text &root, const Text &query) const;
 
     Model &model;
@@ -45,4 +45,5 @@ public:
     size_t excerpt_chars;
     Status status;
     Cancelled cancelled;
+    Text pdf_binary;
 };

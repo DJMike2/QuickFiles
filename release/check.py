@@ -36,7 +36,7 @@ def _run_checks(engine):
     from app.ai.media import image_frame, recording_facts, scanned_page
     from app.bootstrap import AppContext
     from app.config import AppConfig
-    from app.core.api import Preparation, Scanner, media_facts, pdf_layout, read_content
+    from app.core.api import Preparation, Scanner, media_facts, pdf_layout, read_content, scanner_binary
     from app.logging_setup import setup_logging
     from app.platforms import glibc_version, require_supported_platform
 
@@ -49,7 +49,16 @@ def _run_checks(engine):
         files = root / "files"
         files.mkdir()
         (files / "notes.txt").write_text("QuickFiles compatibility check", encoding="utf-8")
-        (files / "document.pdf").write_bytes(_pdf("QuickFiles compatibility check"))
+        # Exercise the standalone worker directly so the text fallback cannot mask a broken package.
+        worker = scanner_binary().with_name("inkskim-worker.exe" if sys.platform == "win32" else "inkskim-worker")
+        document_path = files / "document.pdf"
+        document_path.write_bytes(_pdf("QuickFiles compatibility check"))
+        second = root / "café.pdf"
+        second.write_bytes(_pdf("Second"))
+        request = b"".join(str(path).encode("utf-8") + b"\0" for path in (document_path, second))
+        output = subprocess.check_output([str(worker)], input=request, timeout=15,
+                                         creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
+        assert output == b"PDF1 32\nQuickFiles compatibility check\n\nPDF1 8\nSecond\n\n"
         assert pdf_layout(files / "document.pdf") == {"images": 0, "shapes": 0, "image_coverage": 0}
         Image.new("RGB", (32, 32), "white").save(files / "picture.png")
         assert image_frame(files / "picture.png").startswith(b"\xff\xd8")

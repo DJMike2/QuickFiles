@@ -4,6 +4,7 @@
 #include "constants.h"
 #include "parallel.h"
 #include "reading/file_reading.h"
+#include "reading/inkskim.h"
 #include "search/search_scope.h"
 #include "storage/database.h"
 #include "text.h"
@@ -11,6 +12,7 @@
 #include <QRegularExpression>
 #include <QString>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -26,7 +28,7 @@ constexpr const char *LOG = "app.core.search";
 // Bump when the indexed document format changes so cached vectors are rebuilt.
 const Text INDEX_FORMAT = "map3";
 // Refresh PDF text and routing after changes without rebuilding other file types.
-const Text PDF_TEXT_VERSION = "+pdf2";
+const Text PDF_TEXT_VERSION = "+pdf3";
 // The final review sees this much of each file's text, a few files at a time.
 constexpr size_t REVIEW_EXCERPT = 600, REVIEW_BATCH = 5;
 // New files are read this many at a time (a PDF's text can come from a slow program), in chunks of
@@ -712,13 +714,18 @@ private:
         for (const Walked &item : walked)
             if (!item.path.empty())
                 unread.push_back(&item);
-        InOrder<Text> texts(unread.size(), READERS, [&](size_t index) {
-            FileEntry entry;
-            entry.rel_path = unread[index]->file.path;
-            entry.extension = extension_of(entry.rel_path);
-            entry.abs_path = unread[index]->path;
-            entry.size_bytes = unread[index]->file.size;
-            return read_content(entry, 64 * 1024, search.excerpt_chars, search.cancelled);
+        const bool has_pdfs = std::any_of(unread.begin(), unread.end(), [](const Walked *item) {
+            return extension_of(item->file.path) == ".pdf";
+        });
+        InOrder<Text> texts(unread.size(), has_pdfs ? pdf_workers() : READERS, [&] {
+            return [&, pdfs = InkSkim(search.pdf_binary)](size_t index) mutable {
+                FileEntry entry;
+                entry.rel_path = unread[index]->file.path;
+                entry.extension = extension_of(entry.rel_path);
+                entry.abs_path = unread[index]->path;
+                entry.size_bytes = unread[index]->file.size;
+                return read_content(entry, 64 * 1024, search.excerpt_chars, search.cancelled, &pdfs);
+            };
         });
         for (Walked &item : walked) {
             stop_if(search.cancelled);
@@ -792,8 +799,10 @@ private:
         size_t done = 0;
         try {
             // Keep one decoded image waiting beside the active shared-model requests.
-            InOrder<Text> descriptions(visual.size(), vision->slots() + 1, [&](size_t index) {
-                return vision->describe(item_path(root, visual[index].file.path), visual[index].kind);
+            InOrder<Text> descriptions(visual.size(), vision->slots() + 1, [&] {
+                return [&](size_t index) {
+                    return vision->describe(item_path(root, visual[index].file.path), visual[index].kind);
+                };
             });
             while (done < visual.size()) {
                 stop_if(search.cancelled);
@@ -861,9 +870,10 @@ bool keyword_found(const Text &keyword, const Text &text) {
 }
 
 FileSearch::FileSearch(Model &model, Embedder &embedder, Vision *vision, Text database_path, std::vector<Text> exclude_patterns,
-                       size_t excerpt_chars, Status status, Cancelled cancelled)
+                       size_t excerpt_chars, Status status, Cancelled cancelled, Text pdf_binary)
     : model(model), embedder(embedder), vision(vision), database_path(std::move(database_path)),
-      exclude_patterns(std::move(exclude_patterns)), excerpt_chars(excerpt_chars), status(std::move(status)), cancelled(std::move(cancelled)) {}
+      exclude_patterns(std::move(exclude_patterns)), excerpt_chars(excerpt_chars), status(std::move(status)),
+      cancelled(std::move(cancelled)), pdf_binary(std::move(pdf_binary)) {}
 
 SearchReport FileSearch::search(const Text &selected, const Text &typed) const {
     stop_if(cancelled);

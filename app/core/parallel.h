@@ -7,6 +7,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include <system_error>
 #include <thread>
 
 // work(index) for every index below a count, on that many threads. When one fails, those not yet
@@ -54,26 +55,34 @@ template <typename Item, typename Work> auto in_parallel(const std::vector<Item>
     return ordered;
 }
 
-// ThreadPoolExecutor.map: work(index) for every index below a count, on that many threads, each
-// result handed over in order as soon as it is there. Work that has not begun when the results are
-// dropped is never begun.
+// Each thread makes its own worker and calls it with successive indices. Results arrive in
+// input order. Dropping the queue stops work that has not begun.
 template <typename Result> class InOrder {
 public:
-    template <typename Work> InOrder(size_t count, int threads, Work work) : slots(count) {
-        for (size_t thread = 0; thread < std::min<size_t>(std::max(threads, 1), count); ++thread)
-            pool.emplace_back([this, work] {
-                for (size_t index; (index = claim()) < slots.size();) {
-                    Slot &slot = slots[index];
-                    try {
-                        slot.result = work(index);
-                    } catch (...) {
-                        slot.error = std::current_exception();
+    template <typename Factory> InOrder(size_t count, int threads, Factory make_worker) : slots(count) {
+        const size_t workers = std::min<size_t>(std::max(threads, 1), count);
+        pool.reserve(workers);
+        for (size_t thread = 0; thread < workers; ++thread) {
+            try {
+                pool.emplace_back([this, work = make_worker()]() mutable {
+                    for (size_t index; (index = claim()) < slots.size();) {
+                        Slot &slot = slots[index];
+                        try {
+                            slot.result = work(index);
+                        } catch (...) {
+                            slot.error = std::current_exception();
+                        }
+                        const std::lock_guard<std::mutex> guard(lock);
+                        slot.done = true;
+                        ready.notify_all();
                     }
-                    const std::lock_guard<std::mutex> guard(lock);
-                    slot.done = true;
-                    ready.notify_all();
-                }
-            });
+                });
+            } catch (const std::system_error &) {
+                if (pool.empty())
+                    throw;
+                break;  // The running threads can finish the queue.
+            }
+        }
     }
     ~InOrder() {
         {

@@ -13,6 +13,7 @@
 #include "organizer/planner.h"
 #include "organizer/preparation.h"
 #include "reading/file_reading.h"
+#include "reading/inkskim.h"
 #include "reading/media_facts.h"
 #include "reading/pdf.h"
 #include "scan/folder_policy.h"
@@ -21,6 +22,7 @@
 #include "search/search_scope.h"
 #include "storage/cache.h"
 #include "storage/database.h"
+#include "text.h"
 
 #include <cstring>
 #include <unordered_map>
@@ -691,22 +693,24 @@ PYBIND11_MODULE(api, module) {
                "PDF typography (curly quotes, ligatures, dashes) as plain characters, every run of whitespace as one space.");
     module.def("read_content", [](py::handle entry, long long read_limit, size_t max_chars, py::object cancelled) {
         const FileEntry file = file_of(entry);
+        InkSkim pdfs(lower(file.extension) == ".pdf" ? inkskim_binary(scanner_binary()) : "");
         const Cancelled stopped = cancelled_of(cancelled);
         Text excerpt;
         {
             const py::gil_scoped_release release;
-            excerpt = read_content(file, read_limit, max_chars, stopped);
+            excerpt = read_content(file, read_limit, max_chars, stopped, &pdfs);
         }
         return text(excerpt);
     }, py::arg("entry"), py::arg("read_limit") = 1200, py::kw_only(), py::arg("max_chars") = 180, py::arg("cancelled") = py::none(),
                "A short excerpt for search: three PDF pages, every slide, a document's text or archive names.");
     module.def("extract_evidence", [](py::handle entry, py::object cancelled) {
         const FileEntry file = file_of(entry);
+        InkSkim pdfs(lower(file.extension) == ".pdf" ? inkskim_binary(scanner_binary()) : "");
         const Cancelled stopped = cancelled_of(cancelled);
         ContentEvidence evidence;
         {
             const py::gil_scoped_release release;
-            evidence = extract_evidence(file, stopped);
+            evidence = extract_evidence(file, stopped, &pdfs);
         }
         return named(py::arg("status") = text(evidence.status), py::arg("text") = text(evidence.text));
     }, py::arg("entry"), py::kw_only(), py::arg("cancelled") = py::none(),
@@ -881,7 +885,7 @@ PYBIND11_MODULE(api, module) {
             const std::unique_ptr<Embedder> embedder = python_embedder(self.embeddings, status_cb, progress_cb, cancelled);
             const std::unique_ptr<Vision> vision = self.vision.is_none() ? nullptr : python_vision(self.vision, status_cb, cancelled);
             const FileSearch search(*model, *embedder, vision.get(), self.database_path, self.exclude_patterns, self.excerpt_chars,
-                                    status_of(status_cb), cancelled_of(cancelled));
+                                    status_of(status_cb), cancelled_of(cancelled), inkskim_binary(scanner_binary()));
             const Text folder = fs(root), typed = said(query);
             SearchReport report;
             {
@@ -934,10 +938,11 @@ PYBIND11_MODULE(api, module) {
         .def(py::init([](const py::object &progress_cb, const py::object &cancelled, py::handle cache_path, bool shortcuts_movable,
                          bool executables_movable, const py::object &recording_facts) {
             return std::make_unique<Preparation>(status_of(progress_cb), cancelled_of(cancelled), optional_path(cache_path),
-                                                 shortcuts_movable, executables_movable, recording_facts_of(recording_facts));
+                                                 shortcuts_movable, executables_movable, recording_facts_of(recording_facts),
+                                                 inkskim_binary(scanner_binary()));
         }), py::arg("progress_cb") = py::none(), py::arg("cancelled") = py::none(), py::kw_only(), py::arg("cache_path") = py::none(),
              py::arg("shortcuts_movable") = false, py::arg("executables_movable") = false, py::arg("recording_facts") = py::none())
-        .def_readonly("cache_hits", &Preparation::cache_hits)
+        .def_property_readonly("cache_hits", [](const Preparation &self) { return self.cache_hits.load(); })
         .def("prepare", [](Preparation &self, py::handle inventory, const py::object &only_files) {
             const ScanInventory listed = inventory_of(inventory);
             const std::optional<std::unordered_set<Text>> only = only_of(only_files);
