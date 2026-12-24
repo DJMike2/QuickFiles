@@ -279,9 +279,11 @@ std::vector<PlanAction> Planner::trash(const Text &root, const ScanInventory &in
         actions.push_back({"trash", by_id.at(copy)->rel_path, by_id.at(kept)->rel_path, "", "Exact copy of " + by_id.at(kept)->name,
                            by_id.at(copy)->source_identity});
     std::vector<Text> folders;
+    // A protected folder can also appear in the full directory list. Compare each path once.
+    std::set<Text> seen;
     for (const std::vector<Text> *names : {&inventory.directories, &inventory.protected_directories})
         for (const Text &name : *names)
-            if (name != "." && name.find('/') == NONE)
+            if (name != "." && name.find('/') == NONE && seen.insert(name).second)
                 folders.push_back(joined(root, name));
     std::vector<std::pair<Text, Text>> same = find_duplicates(folders, cancelled);
     sort_by(same, [](const std::pair<Text, Text> &pair) { return comparable(pair.first); });
