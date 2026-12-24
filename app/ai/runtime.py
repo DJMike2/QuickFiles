@@ -69,8 +69,17 @@ def _local_cuda_server(binaries, models):
             or not settings.get("n_gpu_layers") or binaries.hardware.backend != "cuda"):
         return None
     binary = Path(path)
-    if (not binary.is_absolute() or not binary.is_file() or not os.access(binary, os.X_OK)
-            or binary in (binaries.cpu_binary_path, binaries.gpu_binary_path)):
+    if not binary.is_absolute() or not os.access(binary, os.X_OK):
+        return None
+    try:
+        if not binary.is_file():
+            return None
+        # Never pass custom draft settings to an alias of an installed server.
+        for installed in (binaries.cpu_binary_path, binaries.gpu_binary_path):
+            if installed and installed.is_file() and binary.samefile(installed):
+                return None
+    except OSError:
+        # An inaccessible or disappearing override must leave normal startup available.
         return None
     return binary
 
