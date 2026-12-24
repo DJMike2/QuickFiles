@@ -73,17 +73,20 @@ public:
     Reader &operator=(const Reader &) = delete;
     // The next bytes, up to size of them; 0 at the end of the file.
     size_t read(char *buffer, size_t size);
-    // The next size bytes; fewer only where the file ends.
-    Text read(size_t size) {
-        Text bytes(size, '\0');
+    // The next size bytes, allowing partial reads. Only EOF can return fewer.
+    size_t read_fully(char *buffer, size_t size) {
         size_t filled = 0;
         while (filled < size) {
-            const size_t count = read(bytes.data() + filled, size - filled);
+            const size_t count = read(buffer + filled, size - filled);
             if (!count)
                 break;
             filled += count;
         }
-        bytes.resize(filled);
+        return filled;
+    }
+    Text read(size_t size) {
+        Text bytes(size, '\0');
+        bytes.resize(read_fully(bytes.data(), size));
         return bytes;
     }
     // The file's size in bytes.

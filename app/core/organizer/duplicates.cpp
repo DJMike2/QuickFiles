@@ -1,5 +1,6 @@
 #include "organizer/duplicates.h"
 
+#include "checks/checks.h"
 #include "filesystem/files.h"
 #include "filesystem/hash.h"
 #include "text.h"
@@ -21,6 +22,8 @@ constexpr long long FOLDER = -1;
 // The bytes read of an item at a time. Reads of this size keep a file that is not in memory yet
 // coming at the speed of the disk; larger ones are slower.
 constexpr size_t CHUNK = 256 * 1024;
+// Below this size a sequential comparison is cheaper than seeking to the tail and back.
+constexpr long long CHECK_TAIL = 8 * 1024 * 1024;
 // The most items read side by side, each with one open file and one chunk in memory. A larger
 // group is compared by hash, one item at a time.
 constexpr size_t SIDE_BY_SIDE = 64;
@@ -156,6 +159,50 @@ private:
     bool started = false;
 };
 
+// Compare a pair of files with two reusable buffers. Folder pairs use Content instead.
+std::optional<bool> equal_files(const Text &first, const Text &second, const Cancelled &cancelled) {
+    Info a, b;
+    if (!find(first, a, false) || !find(second, b, false))
+        return false;
+    if (a.directory() && b.directory())
+        return std::nullopt;
+    if (!a.regular() || !b.regular() || a.size <= 0 || a.size != b.size)
+        return false;
+
+    Reader left(first, true), right(second, true);
+    const size_t capacity = static_cast<size_t>(std::min<long long>(a.size, CHUNK));
+    Text one(capacity, '\0'), two(capacity, '\0');
+    const auto same_chunk = [&](size_t size) {
+        if (cancelled && cancelled())
+            throw Interrupted("File verification stopped");
+        if (left.read_fully(one.data(), size) != size || right.read_fully(two.data(), size) != size)
+            throw Failure::io("Short read during file comparison");
+        return one.compare(0, size, two, 0, size) == 0;
+    };
+    if (!same_chunk(capacity))
+        return false;
+    long long remaining = a.size - capacity;
+    // Large files often share a header. Check the tail early, then every byte in between.
+    if (a.size >= CHECK_TAIL) {
+        left.seek(a.size - CHUNK);
+        right.seek(b.size - CHUNK);
+        if (!same_chunk(CHUNK))
+            return false;
+        remaining -= CHUNK;
+        left.seek(CHUNK);
+        right.seek(CHUNK);
+    }
+    while (remaining > 0) {
+        const size_t size = static_cast<size_t>(std::min<long long>(remaining, CHUNK));
+        if (!same_chunk(size))
+            return false;
+        remaining -= size;
+    }
+    Info current;
+    return find(first, current, false) && identity(current) == identity(a) &&
+           find(second, current, false) && identity(current) == identity(b);
+}
+
 // equal_items by hash: each item is read on its own, so any number of them can be compared.
 std::vector<std::vector<Text>> equal_by_hash(const std::vector<Text> &alike, const Cancelled &cancelled) {
     Groups by_hash;
@@ -206,6 +253,13 @@ Text content_hash(const Text &path, const Cancelled &cancelled) {
 }
 
 std::vector<std::vector<Text>> equal_items(const std::vector<Text> &alike, const Cancelled &cancelled) {
+    if (alike.size() == 2) {
+        if (const auto same = equal_files(alike[0], alike[1], cancelled)) {
+            if (*same)
+                return {alike};
+            return {};
+        }
+    }
     if (alike.size() > SIDE_BY_SIDE)
         return equal_by_hash(alike, cancelled);
     std::vector<std::optional<Content>> contents(alike.size());
