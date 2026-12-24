@@ -117,6 +117,9 @@ The first search downloads a small embedding model (about 46 MB). The shared Qwe
 
 ## Development
 
+The [optional CUDA build](tools/llama/README.md) adds batched file drafts for Qwen3.5-4B on Linux.
+Setup AI continues to install the standard llama.cpp release.
+
 <details>
 <summary><strong>Native scanner builds</strong></summary>
 
