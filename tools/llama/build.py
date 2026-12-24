@@ -62,7 +62,8 @@ def main():
             "cmake", "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=Release",
             f"-DCMAKE_CUDA_ARCHITECTURES={args.arch}", "-DGGML_CUDA=ON", "-DGGML_CUDA_NCCL=OFF",
             "-DGGML_NATIVE=OFF", "-DLLAMA_BUILD_TESTS=OFF", "-DLLAMA_BUILD_EXAMPLES=OFF",
-            "-DLLAMA_BUILD_APP=OFF", "-DLLAMA_BUILD_UI=OFF", "-DLLAMA_OPENSSL=OFF",
+            "-DLLAMA_BUILD_APP=OFF", "-DLLAMA_BUILD_UI=OFF", "-DLLAMA_USE_PREBUILT_UI=OFF",
+            "-DLLAMA_OPENSSL=OFF",
             "-DLLAMA_BUILD_NUMBER=12911", "-DLLAMA_BUILD_COMMIT=30b900181",
             "-DCMAKE_BUILD_RPATH_USE_ORIGIN=ON",
         ], check=True)

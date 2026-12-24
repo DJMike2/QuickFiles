@@ -12,7 +12,9 @@ You need Python 3.12+, GNU patch, CMake 3.24+, a C++17 compiler and the CUDA too
 python tools/llama/build.py
 ```
 
-The script verifies the upstream archive and builds in a new directory under `build/llama/`. It prints the absolute server path. Use that path in the same shell as QuickFiles.
+The script verifies the upstream archive and builds in a new directory under `build/llama/`. The warning about missing web UI assets is expected. QuickFiles uses the local API, so the build skips the browser interface.
+
+Use the printed absolute server path in the shell that starts QuickFiles.
 
 ```sh
 export QUICKFILES_CUDA_SERVER="/absolute/path/to/bin/llama-server"
