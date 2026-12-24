@@ -133,11 +133,12 @@ class LLMServer:
             command += ["--embedding", "--pooling", self.settings["pooling"], "--parallel", "1",
                         "--batch-size", "2048", "--ubatch-size", "2048"]
         if self.mmproj:
-            # Slots share one context pool; a lone text request can still use the full budget.
+            # Keep the live KV pool shared. These independent requests don't need
+            # per-slot snapshots of the model and draft state.
             command += ["--mmproj", str(self.mmproj), "--parallel", str(self.settings["parallel"]),
                         "--kv-unified", "--kv-unified-per-slot", str(self.settings["context_tokens"]),
                         "--image-max-tokens", str(self.settings["image_max_tokens"]),
-                        "--cache-ram", "0", "--no-cache-idle-slots"]
+                        "--ctx-checkpoints", "0", "--cache-ram", "0", "--no-cache-idle-slots"]
         if not self.embedding and self.settings.get("speculative"):
             # The model's own multi-token-prediction layers draft tokens that are then verified.
             command += ["--spec-type", self.settings["speculative"]]
