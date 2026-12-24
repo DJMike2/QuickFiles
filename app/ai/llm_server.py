@@ -41,12 +41,13 @@ class IncompleteResponseError(LLMServerError):
 
 
 class LLMServer:
-    def __init__(self, binary_manager, model_path, settings, *, embedding=False, mmproj=None):
+    def __init__(self, binary_manager, model_path, settings, *, embedding=False, mmproj=None, cuda_server=None):
         self.binary_manager = binary_manager
         self.model_path = model_path
         self.settings = settings
         self.embedding = embedding
         self.mmproj = mmproj
+        self.cuda_server = cuda_server
         self._process = None
         self._output = None
         self._interrupted = threading.Event()
@@ -70,11 +71,15 @@ class LLMServer:
         if not manager.is_available or not self.model_path.is_file():
             raise LLMServerError("AI engine or model is missing")
         attempts = []
-        if manager.gpu_binary_path and self.settings["n_gpu_layers"]:
-            attempts.append((manager.gpu_binary_path, self.settings["n_gpu_layers"], manager.hardware.backend))
-        attempts.append((manager.cpu_binary_path, 0, "cpu"))
+        layers = self.settings["n_gpu_layers"]
+        gpu = manager.gpu_binary_path
+        if layers and self.cuda_server and manager.hardware.backend == "cuda" and not self.embedding:
+            attempts.append((self.cuda_server, layers, "cuda", ["--spec-draft-n-max", "8"]))
+        if layers and gpu:
+            attempts.append((gpu, layers, manager.hardware.backend, []))
+        attempts.append((manager.cpu_binary_path, 0, "cpu", []))
         errors = []
-        for binary, layers, backend in attempts:
+        for binary, layers, backend, options in attempts:
             if cancelled():
                 raise InterruptedError("Model loading stopped")
             try:
@@ -86,8 +91,10 @@ class LLMServer:
                     sock.bind(("127.0.0.1", 0))
                     self.port = sock.getsockname()[1]
                 self._output = tempfile.TemporaryFile()
+                if options:
+                    log.info("Using local CUDA build for file drafts")
                 self._process = subprocess.Popen(
-                    self._command(binary, layers),
+                    self._command(binary, layers) + options,
                     stdout=self._output, stderr=subprocess.STDOUT, cwd=binary.parent, env=engine_environment(binary),
                     creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
                 )

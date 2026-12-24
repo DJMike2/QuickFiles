@@ -1,6 +1,10 @@
 """One local model server for organization, search and image descriptions."""
 import json
+import os
+from pathlib import Path
+import sys
 
+from app.ai.binary_manager import ENGINE_RELEASE
 from app.ai.llm_server import ContextTooLargeError, IncompleteResponseError, LLMServer, LLMServerError
 from app.ai.model_runtime import ModelRuntime
 from app.ai.prompts import (BELONGS_PROMPT, CATEGORY_PROMPT, DISCOVER_PROMPT, FILE_PROMPT, FOLDER_NAME_PROMPT,
@@ -55,16 +59,33 @@ FILE_SCHEMA = _schema(what=_text(200, 1), things={'type': 'array', 'maxItems': 4
 FILE_TOKENS = 220
 
 
+def _local_cuda_server(binaries, models):
+    """An explicit path opts in to the file-draft build for this engine and model."""
+    path = os.environ.get("QUICKFILES_CUDA_SERVER")
+    if not path or sys.platform != "linux" or ENGINE_RELEASE != "b12911":
+        return None
+    settings = models.runtime_settings
+    if (models.model_info.get("label") != "Qwen3.5-4B Q6_K" or settings.get("speculative") != "draft-mtp"
+            or not settings.get("n_gpu_layers") or binaries.hardware.backend != "cuda"):
+        return None
+    binary = Path(path)
+    if (not binary.is_absolute() or not binary.is_file() or not os.access(binary, os.X_OK)
+            or binary in (binaries.cpu_binary_path, binaries.gpu_binary_path)):
+        return None
+    return binary
+
+
 class AIRuntime(ModelRuntime):
     def __init__(self, binary_manager, model_manager):
         super().__init__()
         self.binary_manager = binary_manager
         self.model_manager = model_manager
+        self.cuda_server = _local_cuda_server(binary_manager, model_manager)
 
     def _new_server(self):
         return LLMServer(self.binary_manager, self.model_manager.model_path,
                          {**self.model_manager.runtime_settings, 'parallel': self.slots},
-                         mmproj=self.model_manager.mmproj_path)
+                         mmproj=self.model_manager.mmproj_path, cuda_server=self.cuda_server)
 
     @property
     def slots(self):
@@ -105,8 +126,11 @@ class AIRuntime(ModelRuntime):
 
     @property
     def model_cache_key(self):
-        return json.dumps({'model': self.model_manager.model_info,
-                           'settings': self.model_manager.runtime_settings}, sort_keys=True)
+        key = {'model': self.model_manager.model_info, 'settings': self.model_manager.runtime_settings}
+        if self.cuda_server:
+            # Separate the optional build's answers from the installed engine's cache.
+            key['cuda_server'] = str(self.cuda_server)
+        return json.dumps(key, sort_keys=True)
 
     def _answer(self, system, user, schema, max_tokens, status_cb, cancelled, images=()):
         raw = self._generate(system, user, status_cb, cancelled, schema=schema, max_tokens=max_tokens, temperature=0,
