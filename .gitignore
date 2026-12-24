@@ -35,6 +35,7 @@ htmlcov/
 # Keep local verification tools and reports out of the public source tree.
 /tests/
 /metrics/
+/research/
 /benchmarks.md
 /comments.md
 /docs/accuracy-benchmark.md
@@ -44,3 +45,4 @@ htmlcov/
 !/tools/build_ui.py
 !/tools/install_qt.py
 !/tools/benchmark_llama.py
+!/tools/llama/

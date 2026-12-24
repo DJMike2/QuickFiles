@@ -1,0 +1,121 @@
+--- a/src/llama-vocab.cpp
++++ b/src/llama-vocab.cpp
+@@ -15,7 +15,9 @@
+ #include <cstdarg>
+ #include <cstring>
+ #include <cstdlib>
++#include <chrono>
+ #include <deque>
++#include <mutex>
+ #include <forward_list>
+ #include <limits>
+ #include <map>
+@@ -2105,6 +2107,47 @@
+ };
+
+ struct llama_vocab::impl {
++    // QuickFiles counts a prompt before submitting it. Reuse an exact text
++    // segment once, within this vocabulary. Never cache media or responses.
++    using clock = std::chrono::steady_clock;
++    struct segment {
++        clock::time_point expires;
++        bool special, parse;
++        std::string text;
++        std::vector<llama_token> ids;
++    };
++    std::mutex segment_mutex;
++    std::deque<segment> segments;
++
++    int reuse(const char * text, size_t size, llama_token * out, size_t capacity, bool special, bool parse) {
++        std::lock_guard<std::mutex> lock(segment_mutex);
++        const auto now = clock::now();
++        while (!segments.empty() && segments.front().expires <= now)
++            segments.pop_front();
++        for (auto it = segments.begin(); it != segments.end(); ++it) {
++            if (it->special == special && it->parse == parse && it->ids.size() <= capacity &&
++                    it->text.size() == size && std::memcmp(it->text.data(), text, size) == 0) {
++                const int n = it->ids.size();
++                std::copy(it->ids.begin(), it->ids.end(), out);
++                segments.erase(it);
++                return n;
++            }
++        }
++        return 0;
++    }
++
++    void remember(const char * text, size_t size, std::vector<llama_token> ids, bool special, bool parse) {
++        try {
++            std::lock_guard<std::mutex> lock(segment_mutex);
++            if (segments.size() == 8)
++                segments.pop_front();
++            segments.push_back({clock::now() + std::chrono::seconds(10), special, parse,
++                                std::string(text, size), std::move(ids)});
++        } catch (const std::bad_alloc &) {
++            // The caller already has the tokenized text.
++        }
++    }
++
+     uint32_t n_token_types = 0; // for BERT-style token types
+
+     std::string tokenizer_model;
+@@ -2290,7 +2333,17 @@
+
+         ml.get_key(LLM_KV_TOKENIZER_TOKEN_TYPE_COUNT, n_token_types, false);
+
+-        if (tokenizer_model == "no_vocab" || tokenizer_model == "none") {
++        // Qwen's sizing pass needs the two vocabulary dimensions, never the BPE tables.
++        // The separately allocated model still inspects the complete tokenizer metadata.
++        size_t estimate = 0;
++        if (ml.no_alloc && ml.get_arch() == LLM_ARCH_QWEN35 && ml.kv_overrides.empty()) {
++            const int key = gguf_find_key(ctx, kv(LLM_KV_TOKENIZER_LIST).c_str());
++            if (key >= 0 && gguf_get_kv_type(ctx, key) == GGUF_TYPE_ARRAY &&
++                    gguf_get_arr_type(ctx, key) == GGUF_TYPE_STRING && gguf_get_arr_n(ctx, key) == 248320) {
++                estimate = gguf_get_arr_n(ctx, key);
++            }
++        }
++        if (estimate || tokenizer_model == "no_vocab" || tokenizer_model == "none") {
+             type = LLAMA_VOCAB_TYPE_NONE;
+
+             // default special tokens
+@@ -2303,8 +2356,8 @@
+             linefeed_id     = LLAMA_TOKEN_NULL;
+
+             // read vocab size from metadata
+-            uint32_t n_tokens = 0;
+-            if (ml.get_key(LLM_KV_VOCAB_SIZE, n_tokens, false)) {
++            uint32_t n_tokens = estimate;
++            if (estimate || ml.get_key(LLM_KV_VOCAB_SIZE, n_tokens, false)) {
+                 LLAMA_LOG_WARN("%s: adding %u dummy tokens\n", __func__, n_tokens);
+                 id_to_token.resize(n_tokens);
+             }
+@@ -4655,6 +4708,12 @@
+                      int32_t   n_tokens_max,
+                         bool   add_special,
+                         bool   parse_special) const {
++    const bool cache = tokens && n_tokens_max > 0 && text_len >= 256 && text_len <= 32768;
++    if (cache) {
++        if (const int n = pimpl->reuse(text, text_len, tokens, n_tokens_max, add_special, parse_special)) {
++            return n;
++        }
++    }
+     auto res = tokenize(std::string(text, text_len), add_special, parse_special);
+     if (res.size() >= static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
+         LLAMA_LOG_ERROR("%s: tokenization result size %zu exceeds int32_t limit\n", __func__, res.size());
+@@ -4666,11 +4725,12 @@
+         return -((int) res.size());
+     }
+
+-    for (size_t i = 0; i < res.size(); i++) {
+-        tokens[i] = res[i];
+-    }
+-
+-    return res.size();
++    const int count = res.size();
++    std::copy(res.begin(), res.end(), tokens);
++    if (cache && count > 0 && count <= 32768) {
++        pimpl->remember(text, text_len, std::move(res), add_special, parse_special);
++    }
++    return count;
+ }
+
+ std::vector<llama_token> llama_vocab::tokenize(

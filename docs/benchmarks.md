@@ -2,11 +2,32 @@
 
 [Organizer guide](organizer-process.md) · [Setup](../README.md#get-started)
 
+## Downloads preview, 24 December 2026
+
+**10m 14s → 3m 39s** on 308 files, including 111 PDFs. The second build combined
+faster duplicate comparisons, disabled context snapshots and the
+[optional CUDA server](../tools/llama/README.md).
+
+| Stage | [Previous build](https://github.com/DJMike2/QuickFiles/commit/1b78842) | Combined build |
+| --- | ---: | ---: |
+| Duplicate detection | 9.62 s | 5.65 s |
+| File descriptions | 369.82 s | 139.44 s |
+| Grouping | 215.69 s | 63.71 s |
+| **Full preview** | **613.62 s** | **219.08 s** |
+
+Each build ran once with an empty organizer cache, four threads and four slots
+on an RTX 4070 Laptop GPU. GPU clocks varied. The totals include startup and
+file preparation. No changes were applied.
+
+Both runs processed the same 272 description inputs, including 66 images,
+and agreed on all 25 duplicates. Of the 259 files both runs proposed moving,
+207 had the same destination. There were no independent labels for placement quality.
+
 ## llama.cpp tuning, 1 December 2026
 
-QuickFiles now pins **b12911**, upgraded from b11869. The model remains Qwen3.5-4B
-Q6_K, with an 8,192-token context, four slots, and the existing three-token MTP
-draft. Prompts, sampling settings, model weights and quantization are unchanged.
+The upgrade from b11869 to **b12911** used Qwen3.5-4B Q6_K, an 8,192-token
+context, four slots and a three-token MTP draft. Both versions used the same
+prompts, sampling settings, model weights and quantization.
 
 ### Organizer on a real Downloads folder
 
@@ -45,7 +66,8 @@ returned the same answer in every round; it differed from b11869 on 5 of 32.
 
 ### Settings tested without a gain
 
-None of these is used. Each was compared against the app's flags on b12911:
+These experiments used the standard b12911 engine and its settings at the time.
+The optional CUDA build above also changes how the server drafts and verifies tokens.
 
 - FlashAttention on/off, and microbatches of 128, 256 and 512.
 - MTP draft lengths 1, 6, 8 and 12, and confidence-gated drafting (`--spec-draft-p-min 0.5`).
