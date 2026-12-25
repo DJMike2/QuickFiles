@@ -27,6 +27,35 @@ def _pdf(text):
     return data + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, table)
 
 
+def _check_mac_files(root):
+    from app.core import api
+
+    files = root / "Mac files"
+    files.mkdir()
+    for name in ("Demo.app", "Pictures.photoslibrary", "Library.bundle"):
+        package = files / name
+        package.mkdir()
+        (package / "inside.txt").write_text("Leave in place")
+        assert api.is_blocked(package)
+    assert api.is_blocked(Path.home() / "library")
+    (files / "cloud.icloud").touch()
+    source = files / "旅行.txt"
+    source.write_text("Travel")
+    inventory = api.Scanner(files).scan()
+    assert [entry.rel_path for entry in inventory.entries] == [source.name]
+    journal = api.Journal(root / "journal.db")
+    try:
+        action = api.PlanAction("move", source.name, "Travel/" + source.name, "Travel")
+        plan = api.OrganizationPlan(str(files), [action], authorization={".": api.directory_state(files)})
+        result = api.Executor(files, journal).apply(plan)
+        assert result.succeeded == 1 and not source.exists(), result.errors
+        assert (files / action.dst_rel).read_text() == "Travel"
+        undo = api.UndoEngine(files, journal).undo_batch(result.batch_id)
+        assert not undo.errors and source.read_text() == "Travel"
+    finally:
+        journal.close()
+
+
 def _run_checks(engine):
     import av
     import numpy as np
@@ -46,6 +75,8 @@ def _run_checks(engine):
     temporary_parent = Path.home() if sys.platform in {"win32", "darwin"} else None
     with tempfile.TemporaryDirectory(prefix="quickfiles-check-", dir=temporary_parent) as directory:
         root = Path(directory)
+        if sys.platform == "darwin":
+            _check_mac_files(root)
         files = root / "files"
         files.mkdir()
         (files / "notes.txt").write_text("QuickFiles compatibility check", encoding="utf-8")

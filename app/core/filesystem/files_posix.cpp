@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #ifdef __APPLE__
 #include <copyfile.h>
+#include <stdio.h>
 #else
 #include <sys/xattr.h>
 #endif
@@ -364,6 +365,11 @@ void remove_file(const Text &path) {
 }
 
 void move_file(const Text &source, const Text &destination) {
+#ifdef __APPLE__
+    // Refuse collisions atomically, including on volumes that do not support hard links.
+    if (::renamex_np(system_path(source), system_path(destination), RENAME_EXCL) != 0)
+        throw Failure::os(errno, source);
+#else
     // A rename would replace what is at the destination; a new link never does.
     if (::link(system_path(source), system_path(destination)) != 0)
         throw Failure::os(errno, source);
@@ -372,6 +378,7 @@ void move_file(const Text &source, const Text &destination) {
         ::unlink(destination.c_str());
         throw Failure::os(error, source);
     }
+#endif
 }
 
 void copy_file(const Text &source, const Text &destination) {

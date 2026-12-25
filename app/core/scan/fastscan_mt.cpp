@@ -113,7 +113,7 @@ static void read_policy(const std::string& filename) {
         if (key == "exclude") policy.exclude.emplace_back(wide(value), std::regex::ECMAScript | std::regex::optimize);
         else if (key == "blocked") {
             auto path = normalized_path(wide(value));
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
             path = folded(path);
 #endif
             policy.blocked.push_back(std::move(path));
@@ -165,7 +165,7 @@ static bool protected_name(const std::wstring& name) {
     return false;
 }
 static bool blocked(std::wstring path) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     path = folded(path);
 #endif
     for (const auto& base : policy.blocked)

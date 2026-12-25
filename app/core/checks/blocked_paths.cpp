@@ -23,7 +23,11 @@ Text system_drive() {
 }
 
 bool same(const Text &first, const Text &second) {
+#ifdef __APPLE__
+    return casefold(first) == casefold(second);
+#else
     return comparable(first) == comparable(second);
+#endif
 }
 
 // Where the program keeps its own data.
