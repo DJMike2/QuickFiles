@@ -36,11 +36,11 @@ private:
     void check() const;
     void keep_cache_outside(const Text &root);
     std::vector<std::vector<Text>> remembered_equal(const std::vector<Text> &alike, const Cancelled &stopped) const;
-    Copies copies(const Text &root, const std::vector<DescribedFile> &files) const;
+    Copies copies(OrganizationPlan &plan, std::vector<DescribedFile> &files) const;
     std::vector<PlanAction> trash(const Text &root, const ScanInventory &inventory, const std::vector<DescribedFile> &files,
                                   const Copies &copies) const;
-    void describe(const Text &root, std::vector<DescribedFile> &files, const Copies &copies);
-    std::map<int, Placement> group(const Text &root, const std::vector<DescribedFile> &files, const std::vector<ExistingFolder> &existing,
+    void describe(OrganizationPlan &plan, std::vector<DescribedFile> &files, const Copies &copies);
+    std::map<int, Placement> group(OrganizationPlan &plan, const std::vector<DescribedFile> &files, const std::vector<ExistingFolder> &existing,
                                    bool existing_only);
 
     Model &model;
