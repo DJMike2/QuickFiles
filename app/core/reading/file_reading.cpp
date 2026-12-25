@@ -339,12 +339,11 @@ QString pdf_tool() {
     return QStandardPaths::findExecutable(QStringLiteral("pdftotext"));
 }
 
-// What the installed PDF text tool reads from the first pages; "" when it is not installed, fails
-// or finds nothing.
-Text pdf_tool_text(const Text &path, int pages, double deadline, const Cancelled &cancelled) {
+// An empty result means the document opened but had no text. A failed reader returns no result.
+std::optional<Text> pdf_tool_text(const Text &path, int pages, double deadline, const Cancelled &cancelled) {
     const QString tool = pdf_tool();
     if (tool.isEmpty())
-        return "";
+        return std::nullopt;
     Program process;
     process.start(tool, {QStringLiteral("-f"), QStringLiteral("1"), QStringLiteral("-l"), QString::number(pages),
                          QStringLiteral("-nopgbrk"), QString::fromStdString(path), QStringLiteral("-")});
@@ -358,34 +357,35 @@ Text pdf_tool_text(const Text &path, int pages, double deadline, const Cancelled
     if (process.exitStatus() == QProcess::CrashExit || process.exitCode()) {
         log(Level::Warning, LOG, "PDF reader failed for " + path + " (exit " + std::to_string(process.exitCode()) + "): "
                                      + strip(decoded(process.readAllStandardError().left(2048).toStdString())));
-        return "";
+        return std::nullopt;
     }
     const Text text = decoded(process.readAllStandardOutput().left(static_cast<qsizetype>(PDF_PAGE_CHARS) * pages).toStdString());
     return strip(text).empty() ? "" : text;
 }
 
-Text pdf_words(const Text &path, const Cancelled &cancelled, InkSkim *pdfs) {
+ContentEvidence pdf_words(const Text &path, const Cancelled &cancelled, InkSkim *pdfs) {
     constexpr int pages = 3;
     stop_if(cancelled);
     const double deadline = monotonic() + PDF_TOOL_SECONDS_PER_PAGE * pages;
     const auto preview = pdfs ? pdfs->read(path, deadline, cancelled) : std::nullopt;
+    bool opened = preview.has_value();
     if (preview) {
         if (preview->drawings_only || !strip(preview->text).empty())
-            return preview->text;
-    } else {
-        const Text text = pdf_tool_text(path, pages, deadline, cancelled);
-        if (!text.empty())
-            return text;
+            return {"content", preview->text};
+    } else if (auto text = pdf_tool_text(path, pages, deadline, cancelled)) {
+        opened = true;
+        if (!text->empty())
+            return {"content", std::move(*text)};
     }
     // PDFium can recover text from some encrypted documents and empty previews.
-    if (info_of(path).size <= PDF_BYTES) {
-        try {
-            return pdf_text(path, pages, cancelled);
-        } catch (const Failure &error) {
-            log(Level::Warning, LOG, "PDF reader failed for " + path + ": " + error.text());
-        }
+    if (info_of(path).size > PDF_BYTES)
+        return {opened ? "no_text" : "unreadable", ""};
+    try {
+        return {"content", pdf_text(path, pages, cancelled)};
+    } catch (const Failure &error) {
+        log(Level::Warning, LOG, "PDF reader failed for " + path + ": " + error.text());
+        return {dynamic_cast<const PdfPasswordRequired *>(&error) ? "locked" : "unreadable", ""};
     }
-    return "";
 }
 
 // ---- Office files and archives
@@ -600,7 +600,7 @@ Text read_content(const FileEntry &entry, long long read_limit, size_t max_chars
     Text text;
     try {
         if (extension == ".pdf") {
-            text = pdf_words(path, cancelled, pdfs);
+            text = pdf_words(path, cancelled, pdfs).text;
         } else if (extension == ".pptx") {
             ZipArchive archive(path);
             Text xml;
@@ -638,7 +638,10 @@ ContentEvidence extract_evidence(const FileEntry &entry, const Cancelled &cancel
     Text text, status = "content";
     try {
         if (extension == ".pdf") {
-            text = pdf_words(path, cancelled, pdfs);
+            ContentEvidence preview = pdf_words(path, cancelled, pdfs);
+            if (preview.status != "content")
+                return preview;
+            text = std::move(preview.text);
         } else if (office.count(extension)) {
             text = office_text(path, extension, cancelled);
         } else if (extension == ".zip") {

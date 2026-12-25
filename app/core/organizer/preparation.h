@@ -26,7 +26,7 @@ public:
     // the files named when a set is given.
     std::vector<PreparedFile> prepare(const ScanInventory &inventory, const std::unordered_set<Text> *only_files = nullptr);
 
-    std::atomic<int> cache_hits{0};
+    std::atomic<int> cache_hits{0}, locked{0}, unreadable{0};
 
 private:
     void check() const;

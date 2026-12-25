@@ -48,7 +48,7 @@ std::pair<ContentEvidence, Json> Preparation::read(const Text &root, const FileE
     if (!unchanged)
         throw Failure::value("File changed since inventory; scan again");
     const Json identity_before = identity(before);
-    const char *version = pdfs && !pdf_binary.empty() ? "content-evidence-v5+inkskim" : "content-evidence-v5";
+    const char *version = !pdfs ? "content-evidence-v5" : pdf_binary.empty() ? "pdf-v6" : "pdf-v6+inkskim";
     const Text key = cache_key(Json::array({version, root, entry.rel_path, identity_before, has_pdftotext}));
     const Json stored = cache.get(key);
     const Json *status = stored.get("status"), *text = stored.get("text");
@@ -77,13 +77,16 @@ std::optional<PreparedFile> Preparation::prepare_file(const Text &root, const Fi
         if (!state.size || entry.extension == ".desktop" || (entry.is_conservative && !permitted) || runnable)
             return std::nullopt;
         // A file that cannot be opened cannot be compared, verified or safely moved.
-        try {
-            Reader opened(path);
-        } catch (const Failure &) {
-            return std::nullopt;
-        }
+        { Reader opened(path); }
         PreparedFile file;
         const auto [evidence, identity_before] = read(root, entry, pdfs);
+        if (evidence.status == "locked" || evidence.status == "unreadable") {
+            if (evidence.status == "locked")
+                ++locked;
+            else
+                ++unreadable;
+            return std::nullopt;
+        }
         const bool readable = evidence.status == "content" || evidence.status == "archive_listing";
         file.basis = readable ? evidence.status : "filename";
         // A file without text that can be looked at is shown to the model as a picture.
@@ -104,6 +107,7 @@ std::optional<PreparedFile> Preparation::prepare_file(const Text &root, const Fi
     } catch (const Failure &error) {
         if (error.kind != Failure::Os && error.kind != Failure::Value)
             throw;
+        ++unreadable;
         log(Level::Warning, LOG, "File could not be prepared: " + entry.rel_path + ": " + describe(error));
         return std::nullopt;
     }

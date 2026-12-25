@@ -444,6 +444,10 @@ OrganizationPlan Planner::plan(const ScanInventory &inventory, const std::unorde
                                 inkskim_binary(scanner));
         for (PreparedFile &file : preparation.prepare(inventory, only_files))
             files.push_back({std::move(file)});
+        if (const int count = preparation.locked.load())
+            plan.warnings.push_back("Skipped " + std::to_string(count) + " password-protected PDF" + plural(count) + ".");
+        if (const int count = preparation.unreadable.load())
+            plan.warnings.push_back("Could not read " + std::to_string(count) + " file" + plural(count) + ". Left in place.");
     });
     std::vector<ExistingFolder> existing = existing_folders(inventory);
     Copies same;
