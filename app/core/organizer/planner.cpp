@@ -504,7 +504,13 @@ OrganizationPlan Planner::plan(const ScanInventory &inventory, const std::unorde
         if (action.type != "move" || moves[action.category] >= 2 || kept_folder(action.category))
             plan.actions.push_back(action);
     plan.warnings = report.warnings;
-    plan.excluded_count = static_cast<long long>(inventory.entries.size()) - static_cast<long long>(plan.actions.size());
+    // A duplicate folder can contain many inventoried files, or none if it was protected.
+    std::unordered_set<Text> sources;
+    for (const PlanAction &action : plan.actions)
+        sources.insert(action.src_rel);
+    for (const FileEntry &entry : inventory.entries)
+        if (!sources.count(entry.rel_path) && !sources.count(entry.rel_path.substr(0, entry.rel_path.find('/'))))
+            ++plan.excluded_count;
     log(Level::Info, LOG, "Preview ready: moves=" + std::to_string(plan.actions.size()) + " held=" + std::to_string(plan.excluded_count)
                               + " warnings=" + std::to_string(plan.warnings.size()));
     return plan;

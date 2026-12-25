@@ -828,7 +828,9 @@ bool PreviewPanel::commit(QVector<PlanAction> actions, std::optional<Order> newO
     QSet<QString> sources;
     for (const PlanAction &action : checked)
         sources.insert(action.src);
-    candidate->excludedCount = inventory->totalFiles - sources.size();
+    for (const QString &path : inventory->entries)
+        if (!sources.contains(path) && !sources.contains(path.section('/', 0, 0)))
+            ++candidate->excludedCount;
     // Let Qt finish closing the editor before resetting its model.
     pendingEdit = true;
     QTimer::singleShot(0, this, [this, candidate, newOrder, newDisplaced] {
