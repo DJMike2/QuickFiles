@@ -28,7 +28,8 @@ public:
                                                     const std::unordered_set<Text> *only_files = nullptr, bool existing_only = false);
     // only_files: plan these relative paths alone. existing_only: file into existing folders only,
     // as for a watched arrival, which is applied without a preview.
-    OrganizationPlan plan(const ScanInventory &inventory, const std::unordered_set<Text> *only_files = nullptr, bool existing_only = false);
+    OrganizationPlan plan(const ScanInventory &inventory, const std::unordered_set<Text> *only_files = nullptr,
+                          bool existing_only = false, Json *preview = nullptr);
 
 private:
     using Copies = std::vector<std::pair<int, int>>;  // a file's id, and the id of the identical file kept in its place

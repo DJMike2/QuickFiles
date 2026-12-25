@@ -70,6 +70,9 @@ FolderRecord record_of(const Listing &listing);
 // The records as the journal holds them: {key: {"identity": [...], "entries": {name: [...]}}}.
 FolderRecords folder_records(const Json &authorization);
 
+// While building a preview only, omit files changed since the survey and retain unaffected actions.
+void refresh_preview(OrganizationPlan &plan, Json &authorization);
+
 class FolderAuthorization {
 public:
     // root is already resolved.

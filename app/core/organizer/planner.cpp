@@ -227,7 +227,7 @@ std::pair<ScanInventory, OrganizationPlan> Planner::scan(const Text &selected, c
     const Text root = resolve(selected);
     keep_cache_outside(root);
     ScanInventory inventory = FolderPolicy(model, scanner, progress, cancelled, cache_path).scan(root, exclude_patterns, scan_progress);
-    OrganizationPlan made = plan(inventory, only_files, existing_only);
+    OrganizationPlan made = plan(inventory, only_files, existing_only, existing_only ? nullptr : &inventory.authorization);
     return {std::move(inventory), std::move(made)};
 }
 
@@ -459,7 +459,7 @@ std::map<int, Placement> Planner::group(OrganizationPlan &plan, const std::vecto
     return {grouped.begin(), grouped.end()};
 }
 
-OrganizationPlan Planner::plan(const ScanInventory &inventory, const std::unordered_set<Text> *only_files, bool existing_only) {
+OrganizationPlan Planner::plan(const ScanInventory &inventory, const std::unordered_set<Text> *only_files, bool existing_only, Json *preview) {
     check();
     OrganizationPlan plan;
     plan.root = clean(inventory.root);
@@ -528,6 +528,8 @@ OrganizationPlan Planner::plan(const ScanInventory &inventory, const std::unorde
         }
     }
     check();
+    if (preview)
+        refresh_preview(plan, *preview);
     const ValidationReport report = Validator(root, shortcuts_movable, executables_movable).validate_plan(plan);
     // A rejected move can leave a new folder with a single file; that folder is not made.
     std::map<Text, int> moves;
