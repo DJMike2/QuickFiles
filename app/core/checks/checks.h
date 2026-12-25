@@ -22,7 +22,9 @@ Text relative(const Text &value);
 // Path(path).expanduser().resolve()
 Text resolve_safe(const Text &path);
 std::vector<Text> blocked_roots();
-// blocked_roots(), resolved and in their comparable form.
+// System locations ignore case on Mac and Windows. User path containment stays strict on Mac.
+Text protection_key(const Text &path);
+// blocked_roots(), resolved and converted to protection keys.
 std::shared_ptr<const std::vector<Text>> protected_roots();
 bool is_blocked(const Text &path);
 #ifdef __APPLE__

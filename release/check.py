@@ -69,13 +69,17 @@ def _check_mac_files(root):
     _check_mac_duplicates(root)
     files = root / "Mac files"
     files.mkdir()
+    can_read = api.walk_read_check(files)
     for name in ("Demo.app", "Pictures.photoslibrary", "Library.bundle", "Movie.MP4.download",
                  "Report.pages", "Budget.numbers", "Slides.key", "Backup.sparsebundle"):
         package = files / name
         package.mkdir()
         (package / "inside.txt").write_text("Leave in place")
         assert api.is_blocked(package) and api.is_blocked(package / "inside.txt")
-    assert api.is_blocked(Path.home() / "library")
+        assert not can_read(name, package)
+    home = Path.home().resolve()
+    assert api.is_blocked(home / "library")
+    assert not api.walk_read_check(home)("LiBrArY", home / "LiBrArY")
     backups = [root / "Backup", root / "Backup copy"]
     for backup in backups:
         package = backup / "Photos.photoslibrary"
@@ -85,7 +89,7 @@ def _check_mac_files(root):
     (files / "cloud.icloud").touch()
     document = files / "Single.pages"
     document.write_bytes(b"ordinary file")
-    assert not api.is_blocked(document)
+    assert not api.is_blocked(document) and can_read(document.name, document)
     source = files / "旅行.txt"
     source.write_text("Travel")
     inventory = api.Scanner(files).scan()

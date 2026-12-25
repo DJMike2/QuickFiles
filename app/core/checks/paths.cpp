@@ -5,6 +5,14 @@
 #include <algorithm>
 #include <mutex>
 
+Text protection_key(const Text &path) {
+#ifdef __APPLE__
+    return casefold(path);
+#else
+    return comparable(path);
+#endif
+}
+
 #ifdef __APPLE__
 bool protected_mac_path(const Text &path) {
     const Text folded = casefold(path);
@@ -76,12 +84,11 @@ bool blocked(const Text &canonical) {
     }
     const auto roots = protected_roots();
 #ifdef __APPLE__
-    // Protect system folders on case-insensitive volumes without folding user paths for containment checks.
-    const Text path = casefold(canonical);
-    return std::any_of(roots->begin(), roots->end(), [&](const Text &root) { return within(path, root); });
+    const Text path = protection_key(canonical);
 #else
-    return std::any_of(roots->begin(), roots->end(), [&](const Text &root) { return within(canonical, root); });
+    const Text &path = canonical;
 #endif
+    return std::any_of(roots->begin(), roots->end(), [&](const Text &root) { return within(path, root); });
 }
 
 struct Selected {
@@ -316,8 +323,9 @@ Text checked_read_path(const Text &root, const Text &given) {
 }
 
 WalkCheck::WalkCheck(const Text &root) {
-    const Text folder = comparable(root);
-    for (const Text &location : *protected_roots()) {
+    const Text folder = protection_key(root);
+    const auto roots = protected_roots();
+    for (const Text &location : *roots) {
         if (!within(location, folder))
             continue;
         Text below = location.substr(folder.size());
@@ -339,10 +347,10 @@ bool WalkCheck::allowed(const Text &relative, const Text &path) const {
         // An item that cannot be read is not known to be a link.
     }
 #ifdef __APPLE__
-    if (blocked(comparable(path)))
+    if (protected_mac_path(path))
         return false;
 #endif
-    const Text folder = comparable(relative) + "/";
+    const Text folder = protection_key(relative) + "/";
     for (const Text &prefix : prefixes)
         if (starts_with(folder, prefix))
             return false;

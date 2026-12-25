@@ -23,11 +23,7 @@ Text system_drive() {
 }
 
 bool same(const Text &first, const Text &second) {
-#ifdef __APPLE__
-    return casefold(first) == casefold(second);
-#else
-    return comparable(first) == comparable(second);
-#endif
+    return protection_key(first) == protection_key(second);
 }
 
 // Where the program keeps its own data.
@@ -137,13 +133,8 @@ std::shared_ptr<const std::vector<Text>> protected_roots() {
     const double now = monotonic();
     if (!resolved || roots != listed || now - read_at > RESOLVE_SECONDS) {
         std::vector<Text> fresh;
-        for (const Text &root : roots) {
-#ifdef __APPLE__
-            fresh.push_back(casefold(resolve_safe(root)));
-#else
-            fresh.push_back(comparable(resolve_safe(root)));
-#endif
-        }
+        for (const Text &root : roots)
+            fresh.push_back(protection_key(resolve_safe(root)));
         resolved = std::make_shared<const std::vector<Text>>(std::move(fresh));
         listed = roots;
         read_at = now;
