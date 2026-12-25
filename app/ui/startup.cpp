@@ -14,6 +14,11 @@ const char *APP_DATA_DIR_NAME = "DesktopOrganizerAI";
 
 QString findCodebase() {
     QDir folder(QCoreApplication::applicationDirPath());
+#ifdef Q_OS_MACOS
+    const QString resources = folder.absoluteFilePath("../Resources");
+    if (QFileInfo(resources + "/app/bootstrap.py").isFile())
+        return QDir::cleanPath(resources);
+#endif
     do {
         if (QFileInfo(folder.filePath("app/bootstrap.py")).isFile())
             return folder.absolutePath();
@@ -22,7 +27,11 @@ QString findCodebase() {
 }
 
 QString findPythonHome() {
+#ifdef Q_OS_MACOS
+    const QString home = findCodebase() + "/python";
+#else
     const QString home = QCoreApplication::applicationDirPath() + "/python";
+#endif
     return QFileInfo(home).isDir() ? home : QString();
 }
 
