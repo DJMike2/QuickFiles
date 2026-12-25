@@ -5,6 +5,16 @@
 #include <algorithm>
 #include <mutex>
 
+#ifdef __APPLE__
+bool protected_mac_path(const Text &path) {
+    const Text folded = casefold(path) + "/";
+    for (const char *suffix : {".app/", ".photoslibrary/", ".photolibrary/", ".bundle/", ".icloud/"})
+        if (folded.find(suffix) != NONE)
+            return true;
+    return false;
+}
+#endif
+
 namespace {
 
 const std::unordered_set<Text> SHELL_NAMES = {"desktop.ini", "thumbs.db", "ehthumbs.db"};
@@ -55,10 +65,8 @@ Text file_block_reason(const Text &path) {
 // Whether a resolved path, in its comparable form, is a protected location.
 bool blocked(const Text &canonical) {
 #ifdef __APPLE__
-    const Text path = casefold(canonical) + "/";
-    for (const Text suffix : {".app/", ".photoslibrary/", ".photolibrary/", ".bundle/", ".icloud/"})
-        if (path.find(suffix) != NONE)
-            return true;
+    if (protected_mac_path(canonical))
+        return true;
 #endif
     if (WINDOWS) {
         const size_t begin = names_begin(canonical);
@@ -68,7 +76,8 @@ bool blocked(const Text &canonical) {
     const auto roots = protected_roots();
 #ifdef __APPLE__
     // Protect system folders on case-insensitive volumes without folding user paths for containment checks.
-    return std::any_of(roots->begin(), roots->end(), [&](const Text &root) { return starts_with(path, casefold(root) + "/"); });
+    const Text path = casefold(canonical);
+    return std::any_of(roots->begin(), roots->end(), [&](const Text &root) { return within(path, root); });
 #else
     return std::any_of(roots->begin(), roots->end(), [&](const Text &root) { return within(canonical, root); });
 #endif

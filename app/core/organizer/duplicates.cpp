@@ -37,6 +37,10 @@ struct Entry {
 // entries, a link, a special file or an unreadable folder.
 std::optional<std::vector<Entry>> walk(const Text &folder) {
     std::vector<Entry> entries;
+#ifdef __APPLE__
+    if (protected_mac_path(folder))
+        return std::nullopt;
+#endif
     std::vector<std::pair<Text, Text>> pending = {{folder, ""}};  // each folder with the path its entries begin with
     while (!pending.empty()) {
         const auto [current, prefix] = pending.back();
@@ -48,6 +52,10 @@ std::optional<std::vector<Entry>> walk(const Text &folder) {
             return std::nullopt;
         }
         for (const auto &[name, info] : listing) {
+#ifdef __APPLE__
+            if (protected_mac_path(name))
+                return std::nullopt;
+#endif
             if (info.symlink() || info.junction || entries.size() >= FOLDER_ENTRIES)
                 return std::nullopt;
             if (info.directory()) {

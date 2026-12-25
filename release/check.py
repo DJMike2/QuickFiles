@@ -38,6 +38,12 @@ def _check_mac_files(root):
         (package / "inside.txt").write_text("Leave in place")
         assert api.is_blocked(package)
     assert api.is_blocked(Path.home() / "library")
+    backups = [root / "Backup", root / "Backup copy"]
+    for backup in backups:
+        package = backup / "Photos.photoslibrary"
+        package.mkdir(parents=True)
+        (package / "index").write_bytes(b"photos")
+    assert not api.find_duplicates(backups)
     (files / "cloud.icloud").touch()
     source = files / "旅行.txt"
     source.write_text("Travel")

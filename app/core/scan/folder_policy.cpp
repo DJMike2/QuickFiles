@@ -71,6 +71,10 @@ Totals walk(const Text &path, size_t budget, const Cancelled &cancelled) {
             ++totals.seen;
             if (totals.seen % 2048 == 0 && cancelled && cancelled())
                 throw Interrupted("Folder inspection stopped");
+#ifdef __APPLE__
+            if (protected_mac_path(name))
+                continue;
+#endif
             if (info.directory()) {
                 ++totals.folders;
                 totals.depth = std::max(totals.depth, level);

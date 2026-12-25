@@ -9,7 +9,7 @@
 
 // ---- names (naming.cpp)
 
-// Whether the name can be a file's or folder's name on Windows and Linux alike.
+// Whether a file or folder name is portable across supported systems.
 bool is_valid_filename(const Text &name);
 // A relative path with "/" between its parts, each a valid filename; either slash separates them as given.
 Text relative(const Text &value);
@@ -22,6 +22,10 @@ std::vector<Text> blocked_roots();
 // blocked_roots(), resolved and in their comparable form.
 std::shared_ptr<const std::vector<Text>> protected_roots();
 bool is_blocked(const Text &path);
+#ifdef __APPLE__
+// A package or placeholder, including when it appears inside a folder being compared.
+bool protected_mac_path(const Text &path);
+#endif
 // Whether the folder may be selected, and the reason when it may not.
 std::pair<bool, Text> validate_root_selection(const Text &root);
 

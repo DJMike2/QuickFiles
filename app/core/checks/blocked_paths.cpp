@@ -137,8 +137,13 @@ std::shared_ptr<const std::vector<Text>> protected_roots() {
     const double now = monotonic();
     if (!resolved || roots != listed || now - read_at > RESOLVE_SECONDS) {
         std::vector<Text> fresh;
-        for (const Text &root : roots)
+        for (const Text &root : roots) {
+#ifdef __APPLE__
+            fresh.push_back(casefold(resolve_safe(root)));
+#else
             fresh.push_back(comparable(resolve_safe(root)));
+#endif
+        }
         resolved = std::make_shared<const std::vector<Text>>(std::move(fresh));
         listed = roots;
         read_at = now;
