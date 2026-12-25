@@ -111,7 +111,7 @@ std::pair<Text, Text> split_extension(const Text &name);
 // first nor the last character.
 std::pair<Text, Text> stem_and_suffix(const Text &name);
 Text joined(const Text &folder, const Text &name);
-// Where the names of a path begin: after "/" on Linux, after "C:\" or "\\server\share\" on Windows.
+// Where the names of a path begin: after "/" on POSIX, after "C:\" or "\\server\share\" on Windows.
 size_t names_begin(const Text &path);
 // Whether a Windows drive names a server and a share, which pathlib takes to end in a root:
 // \\server\share, or \\?\UNC\server\share.
@@ -127,7 +127,7 @@ bool within(const Text &path, const Text &root);
 Text relative_to(const Text &path, const Text &root);
 // os.path.normcase(relative).replace("\\", "/"): the key of an item below the selected folder.
 Text item_key(const Text &relative);
-// The form in which resolved paths are compared: as written on Linux, without case on Windows.
+// The form in which resolved paths are compared: as written on POSIX, without case on Windows.
 Text comparable(const Text &path);
 // A symbolic link or, on Windows, a junction.
 bool is_link(const Text &path);

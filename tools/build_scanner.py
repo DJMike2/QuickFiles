@@ -27,7 +27,7 @@ def main():
                             else "x86_64-w64-mingw32-g++")
     compiler = args.cxx or os.environ.get("CXX") or default_compiler
     if not shutil.which(compiler):
-        parser.error(f"Compiler not found: {compiler}. Install g++ (MinGW-w64 POSIX threads for Windows).")
+        parser.error(f"Compiler not found: {compiler}. Install a C++17 compiler for {args.target} or pass --cxx.")
     triple = subprocess.check_output([compiler, "-dumpmachine"], text=True).strip()
     if ((args.target == "windows") != ("mingw" in triple) or
         (args.target == "macos" and "darwin" not in triple) or

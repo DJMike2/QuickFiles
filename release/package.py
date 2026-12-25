@@ -1,4 +1,4 @@
-"""Assemble dist/QuickFiles: the window, the Python backend with its own Python, and Qt.
+"""Assemble dist/QuickFiles or dist/QuickFiles.app: the window, the Python backend with its own Python, and Qt.
 
 usage: python release/package.py QT_FOLDER   (after tools/build_scanner.py and tools/build_ui.py)
 Run with the Python the window was built against; that Python is the one shipped."""

@@ -95,7 +95,7 @@ The Mac build is ad hoc signed. Downloaded builds may be blocked by Gatekeeper u
 Developer ID signing and notarization are in place. Allow access to the folders
 you choose when macOS asks.
 
-- QuickFiles skips Safari downloads, cloud-only placeholders and common Mac packages,
+- QuickFiles skips unfinished Safari downloads, cloud-only placeholders and common Mac packages,
   including Photos libraries and folders saved by Pages, Numbers and Keynote.
 - Finder view changes won't invalidate your preview. Changes to regular documents still trigger a recheck.
 - Files with Finder tags, comments or resource forks stay out of duplicate cleanup.
@@ -227,10 +227,12 @@ Preferences, logs, downloaded models, search caches, and the undo journal are st
 Public CI builds the Windows, Linux and Mac scanners. Models, caches, and
 generated binaries are excluded from version control.
 
-Release checks run the packaged app on Ubuntu 22.04, Ubuntu 24.04, and a Windows
-Server 2022 CI runner. The Mac checks unpack and launch the app on both macOS 15 architectures and exercise a file move and undo. They check GUI startup/shutdown, themes, file readers,
-the scanner, and CPU engine startup. Windows 10/11 are the desktop targets;
-the server runner is not a substitute for testing on those desktop systems.
+Release checks launch the packaged app on Ubuntu 22.04 and 24.04, Windows Server 2022,
+and macOS 15 on Intel and Apple silicon. They exercise the window, themes, file readers
+and scanner, and run the CPU engine's version command. Mac checks also cover Finder
+metadata, packages, filename conflicts, moving files and undo.
+
+Windows 10 and 11 are the desktop targets. CI uses Windows Server for compatibility checks.
 
 ## License
 

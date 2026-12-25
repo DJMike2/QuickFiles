@@ -1,7 +1,7 @@
 // QuickFiles native scanner, adapted from the supplied fastscan_mt.cpp.
 // Retains its Windows NtQueryDirectoryFile / relative NtOpenFile fast path,
 // shared directory queue and buffered, synchronized output. POSIX uses
-// readdir + fstatat + openat, never following links on either platform.
+// readdir + fstatat + openat, without following links.
 // Build through: python tools/build_scanner.py
 #if !defined(_WIN32) && !defined(__linux__) && !defined(__APPLE__)
 #error "QuickFiles supports Windows, Linux and macOS"
@@ -41,7 +41,6 @@
 #include <regex>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 #include <thread>
 #include <unordered_set>
 #include <vector>

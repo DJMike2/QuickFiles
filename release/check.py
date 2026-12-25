@@ -202,7 +202,7 @@ def _run_checks(engine):
                     logging.getLogger().removeHandler(handler)
     return {"passed": True, "platform": sys.platform,
             "glibc": glibc_version() if sys.platform == "linux" else None,
-            "checks": ["scanner", "folder authorization", "file preparation", "PDF text/image/video libraries", "themes", "backend services"] + (["CPU engine startup"] if engine else [])}
+            "checks": ["scanner", "folder authorization", "file preparation", "PDF text/image/video libraries", "themes", "backend services"] + (["CPU engine version"] if engine else [])}
 
 
 def check_package(report, engine=None):

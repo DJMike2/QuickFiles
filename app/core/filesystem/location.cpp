@@ -64,6 +64,7 @@ bool mount_point(const Text &path) {
     return own.device != above.device || own.inode == above.inode;
 }
 
+#ifndef __APPLE__
 Text read_all(const Text &path) {
     Reader file(path);
     Text all;
@@ -72,7 +73,6 @@ Text read_all(const Text &path) {
     return all;
 }
 
-#ifndef __APPLE__
 // The device mounted there, as the system's table of mounts names it.
 Text mounted_device(const Text &mount) {
     Text device;
@@ -154,7 +154,6 @@ Text standard_folder(const Text &name) {
     const auto known = std::find(STANDARD_FOLDERS.begin(), STANDARD_FOLDERS.end(), name);
     if (known == STANDARD_FOLDERS.end())
         return "";
-    // Qt reads Windows known-folder redirection and the Linux desktop settings.
     const QString folder = QStandardPaths::writableLocation(LOCATIONS[known - STANDARD_FOLDERS.begin()]);
     return folder.isEmpty() ? "" : clean(folder.toStdString());
 }

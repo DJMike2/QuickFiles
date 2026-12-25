@@ -282,7 +282,7 @@ Text utf16_decoded(std::string_view bytes, bool little_endian) {
 }
 
 Text locale_decoded(std::string_view bytes) {
-    // Linux text is UTF-8; Windows has a code page per language.
+    // Use the Windows code page or UTF-8 on POSIX.
     if (!WINDOWS)
         return decoded(bytes);
     QStringDecoder decoder(QStringDecoder::System);
