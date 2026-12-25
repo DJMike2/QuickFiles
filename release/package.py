@@ -100,12 +100,15 @@ def main():
     qt = Path(sys.argv[1]).resolve()
     shutil.rmtree(BUNDLE if MAC else DIST, ignore_errors=True)
     DIST.mkdir(parents=True)
+    if MAC:
+        # Let macdeployqt inspect the Qt executable before adding unrelated native extensions.
+        from macos import deploy_qt, package
+        deploy_qt(ROOT, DIST, qt)
     copy_backend()
     copy_python()
     if MAC:
-        from macos import package
         shutil.copy2(ROOT / "LICENSE", DIST / "LICENSE")
-        print(package(ROOT, DIST, qt))
+        print(package(DIST))
         return
     program = ROOT / "build" / "ui" / ("quickfiles.exe" if WINDOWS else "quickfiles")
     shutil.copy2(program, DIST / ("QuickFiles.exe" if WINDOWS else "QuickFiles"))

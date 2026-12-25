@@ -7,7 +7,7 @@ import sys
 import sysconfig
 
 
-def package(root, resources, qt):
+def deploy_qt(root, resources, qt):
     contents = resources.parent
     bundle = contents.parent
     executable = contents / "MacOS/QuickFiles"
@@ -33,6 +33,12 @@ def package(root, resources, qt):
         if not (plugins / plugin.name).exists():
             shutil.copy2(plugin, plugins)
 
+
+def package(resources):
+    contents = resources.parent
+    bundle = contents.parent
+    executable = contents / "MacOS/QuickFiles"
+    plugins = contents / "PlugIns/platforms"
     # The interpreter is embedded. Ship its dynamic library alongside the Qt frameworks.
     version = f"{sys.version_info.major}.{sys.version_info.minor}"
     library = Path(sys.base_prefix) / f"lib/libpython{version}.dylib"

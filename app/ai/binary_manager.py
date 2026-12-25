@@ -14,7 +14,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from app.ai.model_downloader import download_file
+from app.ai.model_downloader import download_file, open_download
 
 log = logging.getLogger(__name__)
 ENGINE_RELEASE = "b12911"
@@ -119,7 +119,7 @@ class BinaryManager:
             f"https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/{ENGINE_RELEASE}",
             headers={"User-Agent": "QuickFiles/1.0", "Accept": "application/vnd.github+json"},
         )
-        with urllib.request.urlopen(request, timeout=20) as response:
+        with open_download(request, timeout=20) as response:
             assets = json.load(response).get("assets", [])
 
         def find_asset(patterns):

@@ -306,21 +306,38 @@ jobs:
           qt=$(python tools/install_qt.py build/qt)
           CMAKE_PREFIX_PATH="$qt" python tools/build_ui.py
           python release/package.py "$qt"
+      - name: Install the native Mac engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PYTHON'
+          import json, platform, subprocess
+          from pathlib import Path
+          from app.ai.binary_manager import BinaryManager, ENGINE_RELEASE
+          from app.ai.hardware_probe import probe
+
+          arch = "arm64" if platform.machine() == "arm64" else "x64"
+          assert arch == "${{ matrix.arch }}"
+          manager = BinaryManager(Path("engine"), probe())
+          assert manager.hardware.backend == ("metal" if arch == "arm64" else "cpu")
+          metadata = subprocess.check_output(["gh", "api", f"repos/ggml-org/llama.cpp/releases/tags/{ENGINE_RELEASE}"])
+          name = f"llama-{ENGINE_RELEASE}-bin-macos-{arch}.tar.gz"
+          asset = next(asset for asset in json.loads(metadata)["assets"] if asset["name"] == name)
+          manager.bin_dir.mkdir(parents=True)
+          manager._install(asset, "cpu", None, lambda: False, lambda message: None)
+          assert manager.is_available
+          PYTHON
       - name: Verify the relocated application and native engine
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          version=$(python -c 'from app.ai.binary_manager import ENGINE_RELEASE; print(ENGINE_RELEASE)')
-          GH_TOKEN=${{ github.token }} gh release download "$version" -R ggml-org/llama.cpp -p "llama-$version-bin-macos-${{ matrix.arch }}.tar.gz" -O engine.tar.gz
-          mkdir engine
-          tar -xzf engine.tar.gz -C engine --strip-components=1
           archive="QuickFiles-macOS-${{ matrix.arch }}.zip"
           ditto -c -k --keepParent dist/QuickFiles.app "$archive"
           shasum -a 256 "$archive" > "$archive.sha256"
           ditto -x -k "$archive" "$RUNNER_TEMP/Test App"
           codesign --verify --deep --strict "$RUNNER_TEMP/Test App/QuickFiles.app"
           mv build/qt build/qt.disabled
-          "$RUNNER_TEMP/Test App/QuickFiles.app/Contents/MacOS/QuickFiles" --check "$PWD/check.json" "$PWD/engine/llama-server" || { cat check.json; exit 1; }
+          "$RUNNER_TEMP/Test App/QuickFiles.app/Contents/MacOS/QuickFiles" --check "$PWD/check.json" "$PWD/engine/bin/cpu/llama-server" || { cat check.json; exit 1; }
           cat check.json
       - uses: actions/upload-artifact@v4
         with:
