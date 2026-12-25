@@ -68,6 +68,12 @@ jobs:
           CMAKE_PREFIX_PATH: ${{ steps.qt.outputs.folder }}
         run: python tools/build_ui.py
 
+      - name: Check scan reliability
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install -r requirements.txt pypdf
+          python -m unittest release.test_scan
+
       - name: Package QuickFiles
         run: python release/package.py "${{ steps.qt.outputs.folder }}"
 
