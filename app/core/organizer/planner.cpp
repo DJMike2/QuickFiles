@@ -227,7 +227,7 @@ std::pair<ScanInventory, OrganizationPlan> Planner::scan(const Text &selected, c
     const Text root = resolve(selected);
     keep_cache_outside(root);
     ScanInventory inventory = FolderPolicy(model, scanner, progress, cancelled, cache_path).scan(root, exclude_patterns, scan_progress);
-    OrganizationPlan made = plan(inventory, only_files, existing_only);
+    OrganizationPlan made = plan(inventory, only_files, existing_only, existing_only ? nullptr : &inventory.authorization);
     return {std::move(inventory), std::move(made)};
 }
 
@@ -250,14 +250,27 @@ std::vector<std::vector<Text>> Planner::remembered_equal(const std::vector<Text>
 
 // The extra copies among the files directly inside the selected folder: only those can be
 // offered for the Trash.
-Planner::Copies Planner::copies(const Text &root, const std::vector<DescribedFile> &files) const {
+Planner::Copies Planner::copies(OrganizationPlan &plan, std::vector<DescribedFile> &files) const {
     std::vector<Text> paths;
     std::map<Text, int> ids;
-    for (const DescribedFile &file : files)
-        if (file.rel_path.find('/') == NONE) {
-            paths.push_back(checked_path(root, relative(file.rel_path)));
-            ids[paths.back()] = file.id;
+    const auto changed = [&](const DescribedFile &file) {
+        if (file.rel_path.find('/') != NONE)
+            return false;
+        try {
+            const Text path = checked_path(plan.root, relative(file.rel_path));
+            if (identity(info_of(path)) != file.source_identity)
+                return true;
+            paths.push_back(path);
+            ids[path] = file.id;
+            return false;
+        } catch (const Failure &) {
+            return true;
         }
+    };
+    const size_t before = files.size();
+    files.erase(std::remove_if(files.begin(), files.end(), changed), files.end());
+    if (before != files.size())
+        plan.warnings.push_back("Skipped files that changed or became inaccessible before comparison.");
     Copies found;
     for (const auto &[copy, kept] : find_duplicates(paths, cancelled, [&](const std::vector<Text> &alike, const Cancelled &stopped) {
              return remembered_equal(alike, stopped);
@@ -285,7 +298,8 @@ std::vector<PlanAction> Planner::trash(const Text &root, const ScanInventory &in
         for (const Text &name : *names)
             if (name != "." && name.find('/') == NONE && seen.insert(name).second)
                 folders.push_back(joined(root, name));
-    std::vector<std::pair<Text, Text>> same = find_duplicates(folders, cancelled);
+    const Included include = scan_filter(root, inventory.exclude_patterns);
+    std::vector<std::pair<Text, Text>> same = find_duplicates(folders, cancelled, equal_items, include);
     sort_by(same, [](const std::pair<Text, Text> &pair) { return comparable(pair.first); });
     for (const auto &[copy, kept] : same)
         actions.push_back({"trash", name_of(copy), name_of(kept), "", "Exact copy of the folder " + name_of(kept), Json()});
@@ -294,7 +308,7 @@ std::vector<PlanAction> Planner::trash(const Text &root, const ScanInventory &in
 
 // What the model says each file is: its description, named things, category and a clear name.
 // A file stays without them when the model gave no usable answer.
-void Planner::describe(const Text &root, std::vector<DescribedFile> &files, const Copies &copies) {
+void Planner::describe(OrganizationPlan &plan, std::vector<DescribedFile> &files, const Copies &copies) {
     // Names next to a file in its own folder, in name order.
     std::map<Text, std::vector<Text>> beside;
     FileRows rows;
@@ -318,8 +332,7 @@ void Planner::describe(const Text &root, std::vector<DescribedFile> &files, cons
     };
     struct Pending {
         DescribedFile *file;
-        Text request, key;  // no key: the answer is not kept
-        std::vector<Text> nearby;
+        Text request, key;
     };
     std::vector<Pending> pending;
     const Text model_key = model.cache_key();
@@ -338,36 +351,53 @@ void Planner::describe(const Text &root, std::vector<DescribedFile> &files, cons
         if (const std::optional<FileAnswer> answer = remembered(cache.get(key)))
             accept(file, *answer);
         else
-            pending.push_back({&file, request, key, nearby});
+            pending.push_back({&file, request, key});
     }
     if (!pending.empty() && progress)
         progress("Reading what each file is…");
+    std::atomic<int> failed_pictures{0}, failed_answers{0};
     each_in_parallel(pending.size(), model.slots(), [&](size_t index) {
         Pending &asked = pending[index];
         DescribedFile &file = *asked.file;
         Text picture;
         if (const auto side = PICTURE_SIDE.find(file.basis); side != PICTURE_SIDE.end()) {
-            if (pictures)
-                picture = pictures(checked_path(root, relative(file.rel_path)), file.basis, side->second);
-            if (picture.empty()) {
-                // It cannot be decoded after all: described from its name, and not kept.
-                file.basis = "filename";
-                asked.request = request_text(file, asked.nearby, series_of_file(file));
-                asked.key.clear();
+            try {
+                const Text path = checked_path(plan.root, relative(file.rel_path));
+                if (pictures && identity(info_of(path)) == file.source_identity)
+                    picture = pictures(path, file.basis, side->second);
+                if (picture.empty() || identity(info_of(checked_path(plan.root, relative(file.rel_path)))) != file.source_identity)
+                    throw Failure::value("File changed or could not be decoded");
+            } catch (const Failure &failure) {
+                ++failed_pictures;
+                log(Level::Warning, LOG, "Preview failed for " + file.rel_path + ": " + failure.text());
+                return;
             }
         }
         FileAnswer answer;
         try {
             answer = model.describe_file(asked.request, picture);
         } catch (const ModelFailure &failure) {
+            ++failed_answers;
             log(Level::Warning, LOG, "File description failed; the file stays: " + file.rel_path + ": " + failure.text());
             return;
         }
         accept(file, answer);
-        if (!asked.key.empty())
-            cache.put(asked.key, Json::object({{"what", answer.what}, {"things", listed(answer.things)}, {"category", answer.category},
-                                               {"name", answer.name}}));
+        cache.put(asked.key, Json::object({{"what", answer.what}, {"things", listed(answer.things)}, {"category", answer.category},
+                                           {"name", answer.name}}));
     });
+    if (const int count = failed_answers.load())
+        plan.warnings.push_back("Local AI could not describe " + std::to_string(count) + " file" + plural(count) + ". Left in place.");
+    // A broken picture can itself have copies. Keep them with the original if decoding failed.
+    if (const int count = failed_pictures.load()) {
+        plan.warnings.push_back("Could not preview " + std::to_string(count) + " media file" + plural(count) + ". Left in place.");
+        std::unordered_set<Text> held;
+        for (const DescribedFile &file : files)
+            if (file.what.empty() && PICTURE_SIDE.count(file.basis))
+                held.insert(file.rel_path);
+        plan.actions.erase(std::remove_if(plan.actions.begin(), plan.actions.end(), [&](const PlanAction &action) {
+                               return action.type == "trash" && held.count(action.dst_rel);
+                           }), plan.actions.end());
+    }
     for (const auto &[copy, original] : copies) {
         // A copy keeps its own name.
         by_id.at(copy)->what = by_id.at(original)->what;
@@ -384,9 +414,10 @@ void Planner::describe(const Text &root, std::vector<DescribedFile> &files, cons
 // Grouping depends only on these inputs, so an exact match of all of them (the folder, every
 // file's description, the existing folders, the prompts, the model and the grouping code version)
 // gives the same answer the model would give again.
-std::map<int, Placement> Planner::group(const Text &root, const std::vector<DescribedFile> &files, const std::vector<ExistingFolder> &existing,
+std::map<int, Placement> Planner::group(OrganizationPlan &plan, const std::vector<DescribedFile> &files, const std::vector<ExistingFolder> &existing,
                                         bool existing_only) {
     std::map<Text, int> ids;
+    const Text &root = plan.root;
     std::map<int, Text> paths;
     Json facts = Json::array(), folders = Json::array();
     for (const DescribedFile &file : files) {
@@ -416,7 +447,9 @@ std::map<int, Placement> Planner::group(const Text &root, const std::vector<Desc
     const Ordered<int, Placement> &grouped = grouping.place(files);
     // A run in which model calls failed (the engine was busy or still starting) is shown but
     // not remembered: the next scan asks again instead of repeating a thinner result.
-    if (!grouping.failures()) {
+    if (grouping.failures()) {
+        plan.warnings.push_back("Local AI could not finish grouping. Scan again to retry.");
+    } else {
         Json kept = Json::object();
         for (const auto &[id, placement] : grouped)
             kept.members.emplace_back(paths.at(id), Json::array({placement.folder, placement.reason}));
@@ -425,7 +458,7 @@ std::map<int, Placement> Planner::group(const Text &root, const std::vector<Desc
     return {grouped.begin(), grouped.end()};
 }
 
-OrganizationPlan Planner::plan(const ScanInventory &inventory, const std::unordered_set<Text> *only_files, bool existing_only) {
+OrganizationPlan Planner::plan(const ScanInventory &inventory, const std::unordered_set<Text> *only_files, bool existing_only, Json *preview) {
     check();
     OrganizationPlan plan;
     plan.root = clean(inventory.root);
@@ -443,11 +476,15 @@ OrganizationPlan Planner::plan(const ScanInventory &inventory, const std::unorde
                                 inkskim_binary(scanner));
         for (PreparedFile &file : preparation.prepare(inventory, only_files))
             files.push_back({std::move(file)});
+        if (const int count = preparation.locked.load())
+            plan.warnings.push_back("Skipped " + std::to_string(count) + " password-protected PDF" + plural(count) + ".");
+        if (const int count = preparation.unreadable.load())
+            plan.warnings.push_back("Could not read " + std::to_string(count) + " file" + plural(count) + ". Left in place.");
     });
     std::vector<ExistingFolder> existing = existing_folders(inventory);
     Copies same;
     staged(LOG, "Duplicates", [&] {
-        same = copies(root, files);
+        same = copies(plan, files);
         if (existing_only)
             return;
         // A full scan ends in a preview, so the extra copies are offered for the Trash and
@@ -457,19 +494,19 @@ OrganizationPlan Planner::plan(const ScanInventory &inventory, const std::unorde
         std::set<Text> gone;
         for (const PlanAction &action : plan.actions)
             gone.insert(action.src_rel);
-        files.erase(std::remove_if(files.begin(), files.end(), [&](const DescribedFile &file) { return gone.count(file.rel_path) > 0; }),
+        // A duplicate folder also covers any loose files the survey found inside it.
+        const auto trashed = [&](const Text &path) { return gone.count(path.substr(0, path.find('/'))) > 0; };
+        files.erase(std::remove_if(files.begin(), files.end(), [&](const DescribedFile &file) { return trashed(file.rel_path); }),
                     files.end());
-        existing.erase(std::remove_if(existing.begin(), existing.end(), [&](const ExistingFolder &folder) {
-                           return gone.count(folder.path.substr(0, folder.path.find('/'))) > 0;
-                       }),
+        existing.erase(std::remove_if(existing.begin(), existing.end(), [&](const ExistingFolder &folder) { return trashed(folder.path); }),
                        existing.end());
         same.clear();
         log(Level::Info, LOG, "Duplicates: " + std::to_string(gone.size()) + " offered for the Trash");
     });
     if (!files.empty() && (!existing.empty() || !existing_only)) {
-        staged(LOG, "File descriptions", [&] { describe(root, files, same); });
+        staged(LOG, "File descriptions", [&] { describe(plan, files, same); });
         std::map<int, Placement> placed;
-        staged(LOG, "Grouping", [&] { placed = group(root, files, existing, existing_only); });
+        staged(LOG, "Grouping", [&] { placed = group(plan, files, existing, existing_only); });
         // A watched arrival is applied without a preview, so it keeps its name.
         const std::map<int, Text> renamed = existing_only ? std::map<int, Text>() : new_names(root, files, placed);
         for (const DescribedFile &file : files) {
@@ -490,6 +527,8 @@ OrganizationPlan Planner::plan(const ScanInventory &inventory, const std::unorde
         }
     }
     check();
+    if (preview)
+        refresh_preview(plan, *preview);
     const ValidationReport report = Validator(root, shortcuts_movable, executables_movable).validate_plan(plan);
     // A rejected move can leave a new folder with a single file; that folder is not made.
     std::map<Text, int> moves;
@@ -503,7 +542,13 @@ OrganizationPlan Planner::plan(const ScanInventory &inventory, const std::unorde
         if (action.type != "move" || moves[action.category] >= 2 || kept_folder(action.category))
             plan.actions.push_back(action);
     plan.warnings = report.warnings;
-    plan.excluded_count = static_cast<long long>(inventory.entries.size()) - static_cast<long long>(plan.actions.size());
+    // A duplicate folder can contain many inventoried files, or none if it was protected.
+    std::unordered_set<Text> sources;
+    for (const PlanAction &action : plan.actions)
+        sources.insert(action.src_rel);
+    for (const FileEntry &entry : inventory.entries)
+        if (!sources.count(entry.rel_path) && !sources.count(entry.rel_path.substr(0, entry.rel_path.find('/'))))
+            ++plan.excluded_count;
     log(Level::Info, LOG, "Preview ready: moves=" + std::to_string(plan.actions.size()) + " held=" + std::to_string(plan.excluded_count)
                               + " warnings=" + std::to_string(plan.warnings.size()));
     return plan;

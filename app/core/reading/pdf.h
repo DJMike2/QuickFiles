@@ -6,6 +6,10 @@
 
 #include "core.h"
 
+struct PdfPasswordRequired : Failure {
+    PdfPasswordRequired() : Failure(Runtime, "Failed to load document (PDFium: Incorrect password error).") {}
+};
+
 // The most text kept from each PDF page read.
 constexpr size_t PDF_PAGE_CHARS = 12000;
 

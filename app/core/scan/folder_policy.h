@@ -11,6 +11,8 @@
 // show the model more destinations than this anyway; deeper folders past the limit stay unentered.
 constexpr size_t SURVEY_FOLDERS = 200;
 
+Included scan_filter(const Text &root, const std::vector<Text> &patterns);
+
 struct FolderEvidence {
     Text text;       // the layout facts as the model reads them
     Text signature;  // another one whenever the folder's direct entries change
@@ -26,7 +28,7 @@ FolderEvidence folder_evidence(const Text &path, const Cancelled &cancelled, con
 
 struct FolderJudgment {
     Text role;          // unit, collection or uncertain
-    Json state;         // directory_state of the folder as it was judged; null for an uncertain one
+    Json state;         // directory_state when surveyed, null if the survey failed
     Text what;          // a short description
     bool dump = false;  // a collection of unrelated files that were only put aside
 };
@@ -41,7 +43,8 @@ class FolderPolicy {
 public:
     // scanner: the scanner program.
     FolderPolicy(Model &model, Text scanner, Status progress = nullptr, Cancelled cancelled = nullptr, const Text &cache_path = "");
-    FolderJudgment classify(const Text &path, const Included &include = nullptr, const Text &heading = "", const Text &location = "");
+    FolderJudgment classify(const Text &path, const Included &include = nullptr, const Text &heading = "", const Text &location = "",
+                            bool required = false);
     // The files of the selected folder and of every collection below it, with what each of those
     // folders held when it was judged.
     ScanInventory scan(const Text &root, const std::vector<Text> &exclude_patterns = {}, const Progress &scan_progress = nullptr);

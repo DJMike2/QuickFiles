@@ -140,12 +140,15 @@ Listing read_directory(const Text &path) {
     return listing;
 }
 
-Json directory_state(const Text &path) {
-    const Listing listing = read_directory(path);
+static Json directory_state(const Listing &listing) {
     Json entries = Json::object();
     for (const auto &[name, info] : listing.entries)
         entries.members.emplace_back(name, recorded_state(info));
     return Json::object({{"identity", recorded_state(listing.info)}, {"entries", std::move(entries)}});
+}
+
+Json directory_state(const Text &path) {
+    return directory_state(read_directory(path));
 }
 
 FolderRecord record_of(const Listing &listing) {
@@ -175,6 +178,76 @@ FolderRecords folder_records(const Json &authorization) {
         records.emplace_back(record_key, std::move(record));
     }
     return records;
+}
+
+// Accept file churn in an already surveyed directory, never a new or replaced directory.
+// A link replacing a file stays visible in the snapshot but cannot participate in a move.
+static bool changed_files(const FolderRecord &before, const Listing &now, std::vector<Text> &changed) {
+    if (!before.complete || !before.state || *before.state != entry_state(now.info))
+        return false;
+    std::unordered_set<Text> present;
+    const auto regular = [](const std::optional<State> &state) {
+        return state && !state->empty() && Info{state->front()}.regular();
+    };
+    for (const auto &[name, info] : now.entries) {
+        present.insert(name);
+        const auto old = before.entries.find(name);
+        if (old != before.entries.end()) {
+            if (old->second == entry_state(info))
+                continue;
+            if (!regular(old->second))
+                return false;
+        }
+        if (!info.regular() && !(info.symlink() && old != before.entries.end()))
+            return false;
+        changed.push_back(name);
+    }
+    for (const auto &[name, state] : before.entries) {
+        if (present.count(name))
+            continue;
+        if (!regular(state))
+            return false;
+        changed.push_back(name);
+    }
+    return true;
+}
+
+void refresh_preview(OrganizationPlan &plan, Json &authorization) {
+    if (plan.actions.empty())
+        return;
+    std::unordered_set<Text> used{"."}, changed;
+    for (const PlanAction &action : plan.actions) {
+        for (const Text *path : {&action.src_rel, &action.dst_rel})
+            for (Text folder = folder_part(*path); !folder.empty(); folder = folder_part(folder))
+                used.insert(item_key(folder));
+    }
+    for (size_t i = 0; i < plan.authorization.size(); ++i) {
+        auto &[key, before] = plan.authorization[i];
+        if (!used.count(key))
+            continue;
+        try {
+            const Text path = key == "." ? plan.root : checked_path(plan.root, relative(key));
+            const Listing now = read_directory(path);
+            if (same_listing(now, before))
+                continue;
+            std::vector<Text> names;
+            if (!changed_files(before, now, names))
+                continue;
+            for (const Text &name : names)
+                changed.insert(key == "." ? item_key(name) : key + "/" + item_key(name));
+            before = record_of(now);
+            authorization.members[i].second = directory_state(now);
+        } catch (const Failure &) {
+            // Leave the original record for the validator to reject.
+        }
+    }
+    if (changed.empty())
+        return;
+    const auto affected = [&](const PlanAction &action) {
+        return changed.count(item_key(action.src_rel)) || changed.count(item_key(action.dst_rel));
+    };
+    plan.actions.erase(std::remove_if(plan.actions.begin(), plan.actions.end(), affected), plan.actions.end());
+    plan.warnings.push_back("Files changed during the scan. Scan again to include them.");
 }
 
 FolderAuthorization::FolderAuthorization(Text resolved_root, const FolderRecords &given) : root(std::move(resolved_root)) {

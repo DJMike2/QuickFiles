@@ -228,7 +228,8 @@ FolderPolicy::FolderPolicy(Model &model, Text scanner, Status progress, Cancelle
     : model(model), scanner(std::move(scanner)), progress(std::move(progress)), cancelled(std::move(cancelled)), cache(cache_path),
       version(cache_key(Json::array({"folder-role-v4", model.folder_prompt, model.cache_key()}))) {}
 
-FolderJudgment FolderPolicy::classify(const Text &path, const Included &include, const Text &heading, const Text &location) {
+FolderJudgment FolderPolicy::classify(const Text &path, const Included &include, const Text &heading, const Text &location,
+                                      bool required) {
     if (cancelled && cancelled())
         throw Interrupted("Folder classification stopped");
     try {
@@ -251,8 +252,25 @@ FolderJudgment FolderPolicy::classify(const Text &path, const Included &include,
         return {answer->role, before, answer->what, dump};
     } catch (const Failure &failure) {
         log(Level::Warning, LOG, "Folder could not be classified: " + path + ": " + failure.text());
+        if (required)
+            throw;
         return {"uncertain", Json(), "", false};
     }
+}
+
+Included scan_filter(const Text &root, const std::vector<Text> &patterns) {
+    std::vector<Glob> excluded;
+    for (const Text &pattern : patterns)
+        excluded.emplace_back(normcase(pattern));
+    return [root, excluded = std::move(excluded)](const Text &path) {
+        if (excluded.empty())
+            return true;
+        const Text name = normcase(name_of(path)), relative = normcase(relative_to(path, root));
+        for (const Glob &pattern : excluded)
+            if (pattern.matches(name) || pattern.matches(relative))
+                return false;
+        return true;
+    };
 }
 
 ScanInventory FolderPolicy::scan(const Text &selected, const std::vector<Text> &exclude_patterns, const Progress &scan_progress) {
@@ -260,21 +278,15 @@ ScanInventory FolderPolicy::scan(const Text &selected, const std::vector<Text> &
     const auto [selectable, reason] = validate_root_selection(root);
     if (!selectable)
         throw Failure::value(reason);
-    std::vector<Glob> excluded;
-    for (const Text &pattern : exclude_patterns)
-        excluded.emplace_back(normcase(pattern));
+    const Included matches = scan_filter(root, exclude_patterns);
     const std::map<Text, Text> standard = standard_folders();
     const Text where = describe_location(root, standard), home_folder = comparable(resolve(home()));
 
     const Included include = [&](const Text &path) {
-        const Text relative = relative_to(path, root), name = name_of(path);
-        // Hidden entries of the selected folder are never organized (see children), so they
-        // are not evidence of what it holds: a home folder is not its .cache and .config.
-        if (parent_of(path) == root && starts_with(name, "."))
+        // Hidden entries at the top level are never organized.
+        if ((parent_of(path) == root && starts_with(name_of(path), ".")) || !matches(path))
             return false;
-        for (const Glob &pattern : excluded)
-            if (pattern.matches(normcase(name)) || pattern.matches(normcase(relative)))
-                return false;
+        const Text relative = relative_to(path, root);
         try {
             checked_read_path(root, relative);
             return true;
@@ -304,7 +316,12 @@ ScanInventory FolderPolicy::scan(const Text &selected, const std::vector<Text> &
     const auto judge = [&](const Text &path) -> FolderJudgment {
         if (personal(path)) {
             const auto known = standard.find(comparable(path));
-            return {"collection", directory_state(path), "The user's " + (known == standard.end() ? "home" : known->second) + " folder.", false};
+            try {
+                return {"collection", directory_state(path), "The user's " + (known == standard.end() ? "home" : known->second) + " folder."};
+            } catch (const Failure &failure) {
+                log(Level::Warning, LOG, "Standard folder unavailable: " + path + ": " + failure.text());
+                return {"uncertain", Json(), ""};
+            }
         }
         const Text inside = parent_of(path) == root ? where + ", which is being organized"
                                                     : relative_to(parent_of(path), root) + "/ in " + where;
@@ -317,10 +334,11 @@ ScanInventory FolderPolicy::scan(const Text &selected, const std::vector<Text> &
     std::map<Text, Text> notes;
     std::vector<Text> allowed, dumps, unentered;
     bool collection = false;
+    long long failed = 0;
     staged(LOG, "Folder classification", [&] {
         log(Level::Info, LOG, "Location: " + where);
         const FolderJudgment chosen = personal(root) ? FolderJudgment{"collection", directory_state(root)}
-                                                     : classify(root, include, "Folder: " + where + ", selected for organizing");
+                                                     : classify(root, include, "Folder: " + where + ", selected for organizing", "", true);
         collection = chosen.role == "collection";
         if (!collection)
             return;
@@ -342,6 +360,18 @@ ScanInventory FolderPolicy::scan(const Text &selected, const std::vector<Text> &
                 const Text relative = relative_to(pending[index], root);
                 notes[relative] = judged[index].what;
                 if (judged[index].role != "collection") {
+                    if (judged[index].state.null())
+                        ++failed;
+                    unentered.push_back(relative);
+                    continue;
+                }
+                // A folder can disappear or lose access between classification and listing.
+                try {
+                    for (const Text &child : children(pending[index]))
+                        following.push_back(child);
+                } catch (const Failure &failure) {
+                    log(Level::Warning, LOG, "Folder unavailable: " + relative + ": " + failure.text());
+                    ++failed;
                     unentered.push_back(relative);
                     continue;
                 }
@@ -349,8 +379,6 @@ ScanInventory FolderPolicy::scan(const Text &selected, const std::vector<Text> &
                 allowed.push_back(relative);
                 if (judged[index].dump)
                     dumps.push_back(relative);
-                for (const Text &child : children(pending[index]))
-                    following.push_back(child);
             }
             pending = std::move(following);
         }
@@ -364,6 +392,7 @@ ScanInventory FolderPolicy::scan(const Text &selected, const std::vector<Text> &
     staged(LOG, "Native inventory", [&] {
         inventory = Scanner(root, scanner, exclude_patterns, scan_progress, cancelled, 0, allowed).scan();
     });
+    inventory.error_count += failed;
     inventory.authorization = std::move(records);
     inventory.folder_notes = std::move(notes);
     inventory.dumps = std::move(dumps);

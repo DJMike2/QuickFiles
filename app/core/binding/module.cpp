@@ -192,7 +192,7 @@ void add_carriers(py::module_ &module) {
                        py::make_tuple("directories", list, fresh(list)), py::make_tuple("protected_directories", list, fresh(list)),
                        py::make_tuple("skipped_count", integer, 0), py::make_tuple("error_count", integer, 0),
                        py::make_tuple("authorization", dict, fresh(dict)), py::make_tuple("folder_notes", dict, fresh(dict)),
-                       py::make_tuple("dumps", list, fresh(list))),
+                       py::make_tuple("dumps", list, fresh(list)), py::make_tuple("exclude_patterns", list, fresh(list))),
         inventory_members);
     add("PlanAction", py::make_tuple(py::make_tuple("type", str), py::make_tuple("src_rel", str), py::make_tuple("dst_rel", str),
                                      py::make_tuple("category", str, ""), py::make_tuple("reason", str, ""),
@@ -352,7 +352,7 @@ py::object object_of(const ScanInventory &inventory) {
         notes[text(folder)] = text(note);
     return carrier("ScanInventory")(text(inventory.root), entries, texts(inventory.directories),
                                     texts(inventory.protected_directories), inventory.skipped_count, inventory.error_count,
-                                    object_of(inventory.authorization), notes, texts(inventory.dumps));
+                                    object_of(inventory.authorization), notes, texts(inventory.dumps), texts(inventory.exclude_patterns));
 }
 
 ScanInventory inventory_of(py::handle inventory) {
@@ -370,6 +370,7 @@ ScanInventory inventory_of(py::handle inventory) {
     for (const auto &note : py::reinterpret_borrow<py::dict>(inventory.attr("folder_notes")))
         found.folder_notes[fs(note.first)] = fs(note.second);
     found.dumps = texts_of(inventory.attr("dumps"));
+    found.exclude_patterns = texts_of(inventory.attr("exclude_patterns"));
     return found;
 }
 

@@ -26,4 +26,5 @@ struct ScanInventory {
     // Collections the survey found to be dumps of unrelated files: their own files are filed like
     // the loose ones, and nothing is filed into them.
     std::vector<Text> dumps;
+    std::vector<Text> exclude_patterns;  // also apply when comparing whole folders
 };

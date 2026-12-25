@@ -71,6 +71,8 @@ public:
                                               "Page not found or content error"};
         const unsigned long code = FPDF_GetLastError();
         FPDF_CloseDocument(handle);
+        if (code == FPDF_ERR_PASSWORD)
+            throw PdfPasswordRequired();
         throw Failure::runtime(Text("Failed to load document (PDFium: ") + (code < std::size(reasons) ? reasons[code] : "Unknown error")
                                + ").");
     }

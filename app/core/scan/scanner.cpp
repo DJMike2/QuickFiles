@@ -23,7 +23,8 @@ constexpr int WAIT_MILLISECONDS = 50;
 // The pattern as the scanner program's ECMAScript expression, which has no "any character,
 // newlines too" and no groups that never backtrack.
 Text scanner_expression(const Text &pattern) {
-    const Text expression = glob_expression(normcase(pattern));
+    // The scanner writes relative paths with forward slashes on every platform.
+    const Text expression = glob_expression(WINDOWS ? item_key(pattern) : pattern);
     Text result;
     bool in_class = false;
     for (size_t index = 0; index < expression.size(); ++index) {
@@ -151,6 +152,7 @@ ScanInventory Scanner::scan() {
                           "or install a build containing the scanner binary.");
     ScanInventory inventory;
     inventory.root = root;
+    inventory.exclude_patterns = exclude_patterns;
     const Scratch scratch;
     // The policy is closed before the launch: Windows shares no file that is open for writing.
     write_policy(scratch.file("policy.bin"));

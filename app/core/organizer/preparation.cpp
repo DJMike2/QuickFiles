@@ -39,16 +39,8 @@ void Preparation::check() const {
         throw Interrupted("Content preparation stopped");
 }
 
-std::pair<ContentEvidence, Json> Preparation::read(const Text &root, const FileEntry &entry, InkSkim *pdfs) {
-    check();
-    const Text path = checked_path(root, relative(entry.rel_path));
-    const Info before = info_of(path);
-    const bool unchanged = is_file(path) && comparable(resolve(entry.abs_path)) == comparable(path) && before.size == entry.size_bytes
-                           && std::abs(modified_seconds(before) - entry.modified_ts) <= .001;
-    if (!unchanged)
-        throw Failure::value("File changed since inventory; scan again");
-    const Json identity_before = identity(before);
-    const char *version = pdfs && !pdf_binary.empty() ? "content-evidence-v5+inkskim" : "content-evidence-v5";
+ContentEvidence Preparation::read(const Text &root, const FileEntry &entry, const Json &identity_before, InkSkim *pdfs) {
+    const char *version = !pdfs ? "content-evidence-v5" : pdf_binary.empty() ? "pdf-v6" : "pdf-v6+inkskim";
     const Text key = cache_key(Json::array({version, root, entry.rel_path, identity_before, has_pdftotext}));
     const Json stored = cache.get(key);
     const Json *status = stored.get("status"), *text = stored.get("text");
@@ -58,12 +50,12 @@ std::pair<ContentEvidence, Json> Preparation::read(const Text &root, const FileE
         ++cache_hits;
     const ContentEvidence evidence = cached ? ContentEvidence{status->text, text->text} : extract_evidence(entry, cancelled, pdfs);
     check();
-    checked_path(root, relative(entry.rel_path));
+    const Text path = checked_path(root, relative(entry.rel_path));
     if (identity(info_of(path)) != identity_before)
         throw Failure::value("File changed during reading; scan again");
     if (!cached && kept_in_cache(evidence.status))
         cache.put(key, Json::object({{"status", evidence.status}, {"text", evidence.text}}));
-    return {evidence, identity_before};
+    return evidence;
 }
 
 std::optional<PreparedFile> Preparation::prepare_file(const Text &root, const FileEntry &entry, InkSkim *pdfs) {
@@ -76,14 +68,21 @@ std::optional<PreparedFile> Preparation::prepare_file(const Text &root, const Fi
         const bool runnable = !WINDOWS && (state.mode & 0111) && !executables_movable;
         if (!state.size || entry.extension == ".desktop" || (entry.is_conservative && !permitted) || runnable)
             return std::nullopt;
-        // A file that cannot be opened cannot be compared, verified or safely moved.
-        try {
-            Reader opened(path);
-        } catch (const Failure &) {
+        if (!state.regular() || state.size != entry.size_bytes || std::abs(modified_seconds(state) - entry.modified_ts) > .001
+            || comparable(resolve(entry.abs_path)) != comparable(path))
+            throw Failure::value("File changed since inventory; scan again");
+        // Check access even for files whose text is already cached.
+        { Reader opened(path); }
+        const Json identity_before = identity(state);
+        const ContentEvidence evidence = read(root, entry, identity_before, pdfs);
+        if (evidence.status == "locked" || evidence.status == "unreadable") {
+            if (evidence.status == "locked")
+                ++locked;
+            else
+                ++unreadable;
             return std::nullopt;
         }
         PreparedFile file;
-        const auto [evidence, identity_before] = read(root, entry, pdfs);
         const bool readable = evidence.status == "content" || evidence.status == "archive_listing";
         file.basis = readable ? evidence.status : "filename";
         // A file without text that can be looked at is shown to the model as a picture.
@@ -104,6 +103,7 @@ std::optional<PreparedFile> Preparation::prepare_file(const Text &root, const Fi
     } catch (const Failure &error) {
         if (error.kind != Failure::Os && error.kind != Failure::Value)
             throw;
+        ++unreadable;
         log(Level::Warning, LOG, "File could not be prepared: " + entry.rel_path + ": " + describe(error));
         return std::nullopt;
     }

@@ -90,8 +90,8 @@ void Executor::ensure_parents(long long batch_id, const Text &destination) {
 // The journal keeps the content hash and the kept item, from which undo restores it.
 long long Executor::trash(long long batch_id, const PlanAction &action) {
     const Text source = checked_path(root, relative(action.src_rel)), kept = checked_path(root, relative(action.dst_rel));
-    const Text checksum = content_hash(source, cancelled);
-    if (content_hash(kept, cancelled) != checksum)
+    const Text checksum = content_hash(source, cancelled, true);
+    if (content_hash(kept, cancelled, true) != checksum)
         throw Failure::value("The two items are no longer identical; nothing was removed");
     if (identity(info_of(source)) != action.source_identity)
         throw Failure::value("Source changed while preparing to remove; scan again");

@@ -6,11 +6,11 @@
 // equal, and those are compared byte for byte.
 #pragma once
 
-#include "core.h"
+#include "filesystem/files.h"
 
 // SHA-256 of a file, or of a folder's relative paths and file hashes: what a duplicate is
 // verified by when it is trashed and when that is undone.
-Text content_hash(const Text &path, const Cancelled &cancelled = nullptr);
+Text content_hash(const Text &path, const Cancelled &cancelled = nullptr, bool for_trash = false);
 
 // The items in groups of equal content, in the order given; an item equal to no other is in no
 // group. The items have one size or one folder layout. They are read side by side and compared
@@ -22,7 +22,7 @@ using EqualItems = std::function<std::vector<std::vector<Text>>(const std::vecto
 // [(duplicate, the item kept in its place)] among the given files and folders. Of equal items the
 // one with the shortest name is kept ("report.pdf" over "report (1).pdf").
 std::vector<std::pair<Text, Text>> find_duplicates(const std::vector<Text> &paths, const Cancelled &cancelled = nullptr,
-                                                   const EqualItems &equal = equal_items);
+                                                   const EqualItems &equal = equal_items, const Included &include = nullptr);
 
 // Send a file or folder to the system Trash / Recycle Bin, where the user can restore it.
 void move_to_trash(const Text &path);

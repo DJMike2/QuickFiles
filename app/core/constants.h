@@ -52,7 +52,7 @@ inline const Extensions EXECUTABLE_EXTENSIONS = extensions(
 inline const Extensions LIBRARY_EXTENSIONS = extensions(".dll .sys .drv .ocx");
 inline const Extensions LIVE_DATA_EXTENSIONS = extensions(".pst .ost .sqlite .sqlite3 .vhd .vhdx .vmdk");
 // A download in progress belongs to the browser or client writing it; moving it breaks the resume.
-inline const Extensions PARTIAL_DOWNLOAD_EXTENSIONS = extensions(".part .partial .crdownload .download .opdownload");
+inline const Extensions PARTIAL_DOWNLOAD_EXTENSIONS = extensions(".part .partial .crdownload .download .opdownload .filepart");
 inline const Extensions CONSERVATIVE_EXTENSIONS = merged(
     {SHORTCUT_EXTENSIONS, EXECUTABLE_EXTENSIONS, LIBRARY_EXTENSIONS, LIVE_DATA_EXTENSIONS, PARTIAL_DOWNLOAD_EXTENSIONS});
 inline const Extensions READABLE_EXTENSIONS = extensions(

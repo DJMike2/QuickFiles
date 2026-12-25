@@ -17,7 +17,7 @@ Text read_content(const FileEntry &entry, long long read_limit = 1200, size_t ma
                   const Cancelled &cancelled = nullptr, InkSkim *pdfs = nullptr);
 
 struct ContentEvidence {
-    Text status;  // content, archive_listing, no_text, unsupported or unreadable
+    Text status;  // content, archive_listing, no_text, unsupported, locked or unreadable
     Text text;
 };
 // Whether pdftotext is available as a fallback.
