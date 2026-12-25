@@ -93,7 +93,13 @@ open dist/QuickFiles.app
 
 The Mac build is ad hoc signed. Downloaded builds may be blocked by Gatekeeper until
 Developer ID signing and notarization are in place. Allow access to the folders
-you choose when macOS asks. QuickFiles skips apps, Photos libraries and cloud-only placeholders.
+you choose when macOS asks.
+
+- QuickFiles skips Safari downloads, cloud-only placeholders and common Mac packages,
+  including Photos libraries and folders saved by Pages, Numbers and Keynote.
+- Finder view changes won't invalidate your preview. Changes to regular documents still trigger a recheck.
+- Files with Finder tags, comments or resource forks stay out of duplicate cleanup.
+  This also protects folders containing those files.
 
 </details>
 

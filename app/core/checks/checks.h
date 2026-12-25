@@ -3,6 +3,9 @@
 
 #include "collections.h"
 #include "filesystem/files.h"
+#ifdef __APPLE__
+#include "filesystem/mac_items.h"
+#endif
 #include "organizer/plan.h"
 
 #include <unordered_set>

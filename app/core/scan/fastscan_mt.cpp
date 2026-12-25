@@ -15,6 +15,9 @@
 #include <fcntl.h>
 #include <io.h>
 #else
+#ifdef __APPLE__
+#include "../filesystem/mac_items.h"
+#endif
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -148,13 +151,10 @@ static bool valid_name(const std::wstring& name) {
     return !(stem.size() == 4 && (stem.substr(0, 3) == L"com" || stem.substr(0, 3) == L"lpt") &&
              stem[3] >= L'1' && stem[3] <= L'9');
 }
-static bool protected_name(const std::wstring& name) {
+static bool protected_name(const std::wstring& name, [[maybe_unused]] bool directory = false) {
     auto n = folded(name);
 #ifdef __APPLE__
-    for (const auto* suffix : {L".app", L".photoslibrary", L".photolibrary", L".bundle", L".icloud"}) {
-        const size_t length = std::wstring_view(suffix).size();
-        if (n.size() >= length && n.compare(n.size() - length, length, suffix) == 0) return true;
-    }
+    if (protected_mac_name(utf8(n), directory)) return true;
 #endif
     if (n.rfind(L"~$", 0) == 0 || n == L"desktop.ini" || n == L"thumbs.db" ||
         n == L"ehthumbs.db" || n == L"ntuser.ini") return true;
@@ -351,7 +351,7 @@ static void process(const Task& task, std::string& buffer) {
     for (const auto& item : items) {
         if (output_failed) return;
         const auto relative = task.relative.empty() ? item.name : task.relative + L'/' + item.name;
-        if (excluded(item.name) || excluded(relative) || !valid_name(item.name) || protected_name(item.name)) {
+        if (excluded(item.name) || excluded(relative) || !valid_name(item.name) || protected_name(item.name, item.directory)) {
             if (!item.directory) ++skipped;
             continue;
         }

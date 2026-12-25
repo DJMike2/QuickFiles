@@ -27,16 +27,54 @@ def _pdf(text):
     return data + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, table)
 
 
+def _check_mac_destinations(files, first, second):
+    from app.core import api
+
+    validator = api.Validator(files)
+    snapshot = {".": api.directory_state(files)}
+
+    def conflict(left, right):
+        actions = [api.PlanAction("move", source.name, target, target.split("/")[0])
+                   for source, target in ((first, left), (second, right))]
+        plan = api.OrganizationPlan(str(files), actions, authorization=snapshot)
+        return bool(validator.validate_plan(plan).rejected_actions)
+
+    # Use the test volume's actual behavior, including on case-sensitive APFS.
+    ignores_case = (files / second.name.lower()).exists()
+    assert conflict("Travel/Report.txt", "Travel/report.txt") == ignores_case
+    assert conflict("Travel/one.txt", "travel/two.txt") == ignores_case
+    assert conflict("Travel/café.txt", "Travel/cafe\u0301.txt")
+    assert not conflict("Travel/one.txt", "Travel/two.txt")
+
+
+def _check_mac_duplicates(root):
+    import plistlib
+    from app.core import api
+
+    folders = [root / "First", root / "Second"]
+    files = [folder / "notes.txt" for folder in folders]
+    for path in files:
+        path.parent.mkdir()
+        path.write_bytes(b"same bytes")
+    assert api.find_duplicates(files) and api.find_duplicates(folders)
+    tags = plistlib.dumps(["Travel"], fmt=plistlib.FMT_BINARY)
+    subprocess.run(["/usr/bin/xattr", "-wx", "com.apple.metadata:_kMDItemUserTags", tags.hex(), files[1]], check=True)
+    assert not api.find_duplicates(files)
+    assert not api.find_duplicates(folders)
+
+
 def _check_mac_files(root):
     from app.core import api
 
+    _check_mac_duplicates(root)
     files = root / "Mac files"
     files.mkdir()
-    for name in ("Demo.app", "Pictures.photoslibrary", "Library.bundle"):
+    for name in ("Demo.app", "Pictures.photoslibrary", "Library.bundle", "Movie.MP4.download",
+                 "Report.pages", "Budget.numbers", "Slides.key", "Backup.sparsebundle"):
         package = files / name
         package.mkdir()
         (package / "inside.txt").write_text("Leave in place")
-        assert api.is_blocked(package)
+        assert api.is_blocked(package) and api.is_blocked(package / "inside.txt")
     assert api.is_blocked(Path.home() / "library")
     backups = [root / "Backup", root / "Backup copy"]
     for backup in backups:
@@ -45,19 +83,39 @@ def _check_mac_files(root):
         (package / "index").write_bytes(b"photos")
     assert not api.find_duplicates(backups)
     (files / "cloud.icloud").touch()
+    document = files / "Single.pages"
+    document.write_bytes(b"ordinary file")
+    assert not api.is_blocked(document)
     source = files / "旅行.txt"
     source.write_text("Travel")
     inventory = api.Scanner(files).scan()
-    assert [entry.rel_path for entry in inventory.entries] == [source.name]
+    assert {entry.rel_path for entry in inventory.entries} == {source.name, document.name}
+    _check_mac_destinations(files, source, document)
     journal = api.Journal(root / "journal.db")
     try:
         action = api.PlanAction("move", source.name, "Travel/" + source.name, "Travel")
         plan = api.OrganizationPlan(str(files), [action], authorization={".": api.directory_state(files)})
+        metadata = files / ".DS_Store"
+        metadata.write_bytes(b"view settings")
+        validator = api.Validator(files)
+        assert not validator.validate_plan(plan).rejected_actions
+        metadata.write_bytes(b"updated settings")
+        assert not validator.validate_plan(plan).rejected_actions
+        extra = files / "new.txt"
+        extra.write_text("Unrelated file")
+        assert validator.validate_plan(plan).rejected_actions
+        extra.unlink()
+        metadata.unlink()
+        metadata.symlink_to(source.name)
+        assert validator.validate_plan(plan).rejected_actions
+        metadata.unlink()
+        metadata.write_bytes(b"updated settings")
         result = api.Executor(files, journal).apply(plan)
         assert result.succeeded == 1 and not source.exists(), result.errors
         assert (files / action.dst_rel).read_text() == "Travel"
         undo = api.UndoEngine(files, journal).undo_batch(result.batch_id)
         assert not undo.errors and source.read_text() == "Travel"
+        assert metadata.read_bytes() == b"updated settings"
     finally:
         journal.close()
 
