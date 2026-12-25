@@ -39,6 +39,8 @@ class BinaryManager:
 
     @property
     def gpu_binary_path(self):
+        if self.hardware.backend == "metal":
+            return self.cpu_binary_path
         if self.hardware.backend not in {"cuda", "vulkan"}:
             return None
         path = self._binary("gpu")
@@ -124,8 +126,9 @@ class BinaryManager:
             return next((asset for pattern in patterns for asset in assets
                          if re.fullmatch(pattern, asset["name"], re.IGNORECASE)), None)
 
-        cpu_asset = find_asset([rf"^llama-{ENGINE_RELEASE}-bin-win-cpu-{arch}\.zip$" if sys.platform == "win32"
-                                else rf"^llama-{ENGINE_RELEASE}-bin-ubuntu-{arch}\.tar\.gz$"])
+        system = {"win32": "win-cpu", "darwin": "macos"}.get(sys.platform, "ubuntu")
+        suffix = r"\.zip" if sys.platform == "win32" else r"\.tar\.gz"
+        cpu_asset = find_asset([rf"^llama-{ENGINE_RELEASE}-bin-{system}-{arch}{suffix}$"])
         if cpu_asset is None:
             raise RuntimeError("This engine release has no matching CPU build for this computer")
         self.bin_dir.mkdir(parents=True, exist_ok=True)
@@ -139,7 +142,6 @@ class BinaryManager:
         if variant in {"cuda", "vulkan"}:
             if upgrade or self.gpu_binary_path is None:
                 system = "win" if sys.platform == "win32" else "ubuntu"
-                suffix = r"\.zip" if system == "win" else r"\.tar\.gz"
                 cuda_version = "13.5" if arch == "arm64" else "12.4" if system == "win" else "12.8"
                 tag = f"cuda-{cuda_version}" if variant == "cuda" else "vulkan"
                 gpu = find_asset([rf"^llama-{ENGINE_RELEASE}-bin-{system}-{re.escape(tag)}-{arch}{suffix}$"])

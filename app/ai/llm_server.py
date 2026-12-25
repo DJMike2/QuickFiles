@@ -22,6 +22,8 @@ log = logging.getLogger(__name__)
 def engine_environment(binary):
     environment = os.environ.copy()
     environment["PATH"] = str(binary.parent) + os.pathsep + environment.get("PATH", "")
+    if sys.platform == "darwin":
+        environment["DYLD_LIBRARY_PATH"] = str(binary.parent)
     if sys.platform == "linux":
         paths = [str(binary.parent), environment.get("LD_LIBRARY_PATH", "")]
         environment["LD_LIBRARY_PATH"] = os.pathsep.join(path for path in paths if path)
