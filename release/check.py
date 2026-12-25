@@ -66,6 +66,10 @@ def _run_checks(engine):
         project = files / "project"
         (project / ".git").mkdir(parents=True)
         (project / "keep.txt").write_text("Protected project file", encoding="utf-8")
+        (project / "other.txt").write_text("Another file", encoding="utf-8")
+        filtered = Scanner(files, exclude_patterns=[str(Path("project") / "keep.txt")]).scan()
+        visible = {entry.rel_path for entry in filtered.entries}
+        assert "project/other.txt" in visible and "project/keep.txt" not in visible
         inventory = Scanner(files, filing_folders=[]).scan()
         assert {entry.rel_path for entry in inventory.entries} == {"notes.txt", "document.pdf", "picture.png"}
         notes = next(entry for entry in inventory.entries if entry.filename == "notes.txt")

@@ -23,7 +23,8 @@ constexpr int WAIT_MILLISECONDS = 50;
 // The pattern as the scanner program's ECMAScript expression, which has no "any character,
 // newlines too" and no groups that never backtrack.
 Text scanner_expression(const Text &pattern) {
-    const Text expression = glob_expression(normcase(pattern));
+    // The scanner writes relative paths with forward slashes on every platform.
+    const Text expression = glob_expression(WINDOWS ? item_key(pattern) : pattern);
     Text result;
     bool in_class = false;
     for (size_t index = 0; index < expression.size(); ++index) {
