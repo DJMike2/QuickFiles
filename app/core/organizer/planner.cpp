@@ -285,7 +285,8 @@ std::vector<PlanAction> Planner::trash(const Text &root, const ScanInventory &in
         for (const Text &name : *names)
             if (name != "." && name.find('/') == NONE && seen.insert(name).second)
                 folders.push_back(joined(root, name));
-    std::vector<std::pair<Text, Text>> same = find_duplicates(folders, cancelled);
+    const Included include = scan_filter(root, inventory.exclude_patterns);
+    std::vector<std::pair<Text, Text>> same = find_duplicates(folders, cancelled, equal_items, include);
     sort_by(same, [](const std::pair<Text, Text> &pair) { return comparable(pair.first); });
     for (const auto &[copy, kept] : same)
         actions.push_back({"trash", name_of(copy), name_of(kept), "", "Exact copy of the folder " + name_of(kept), Json()});

@@ -11,6 +11,8 @@
 // show the model more destinations than this anyway; deeper folders past the limit stay unentered.
 constexpr size_t SURVEY_FOLDERS = 200;
 
+Included scan_filter(const Text &root, const std::vector<Text> &patterns);
+
 struct FolderEvidence {
     Text text;       // the layout facts as the model reads them
     Text signature;  // another one whenever the folder's direct entries change

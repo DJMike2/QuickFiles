@@ -1,7 +1,7 @@
 #include "organizer/duplicates.h"
 
 #include "checks/checks.h"
-#include "filesystem/files.h"
+#include "constants.h"
 #include "filesystem/hash.h"
 #include "text.h"
 
@@ -33,9 +33,13 @@ struct Entry {
     long long size;  // FOLDER for a folder
 };
 
+bool finished(const Text &path) {
+    return !PARTIAL_DOWNLOAD_EXTENSIONS.count(lower(stem_and_suffix(name_of(path)).second));
+}
+
 // The entries below a folder sorted by path, or nothing when it cannot be compared: too many
 // entries, a link, a special file or an unreadable folder.
-std::optional<std::vector<Entry>> walk(const Text &folder) {
+std::optional<std::vector<Entry>> walk(const Text &folder, const Included &include = nullptr) {
     std::vector<Entry> entries;
     std::vector<std::pair<Text, Text>> pending = {{folder, ""}};  // each folder with the path its entries begin with
     while (!pending.empty()) {
@@ -49,6 +53,8 @@ std::optional<std::vector<Entry>> walk(const Text &folder) {
         }
         for (const auto &[name, info] : listing) {
             if (info.symlink() || info.junction || entries.size() >= FOLDER_ENTRIES)
+                return std::nullopt;
+            if (include && !include(joined(current, name)))
                 return std::nullopt;
             if (info.directory()) {
                 entries.push_back({prefix + name, FOLDER});
@@ -79,13 +85,13 @@ Text layout_of(const std::vector<Entry> &entries) {
 
 // What must match before contents are read: a file's size, a folder's layout. Empty for an item
 // that is never a duplicate (empty, a link, not comparable).
-Text shape(const Text &path) {
-    if (is_link(path))
+Text shape(const Text &path, const Included &include) {
+    if (!include(path) || is_link(path))
         return "";
     const Info info = info_of(path);
     if (!info.directory())
         return info.size ? "file " + std::to_string(info.size) : "";
-    const auto entries = walk(path);
+    const auto entries = walk(path, include);
     if (!entries || entries->empty())
         return "";
     return layout_of(*entries);
@@ -234,10 +240,10 @@ void copy_tree(const Text &source, const Text &destination) {
 
 }  // namespace
 
-Text content_hash(const Text &path, const Cancelled &cancelled) {
+Text content_hash(const Text &path, const Cancelled &cancelled, bool for_trash) {
     if (!is_folder(path))
         return file_hash(path, cancelled);
-    const auto entries = walk(path);
+    const auto entries = walk(path, for_trash ? finished : nullptr);
     if (!entries)
         throw Failure::value("Folder cannot be compared: " + name_of(path));
     Sha256 digest;
@@ -314,11 +320,12 @@ std::vector<std::vector<Text>> equal_items(const std::vector<Text> &alike, const
 }
 
 std::vector<std::pair<Text, Text>> find_duplicates(const std::vector<Text> &paths, const Cancelled &cancelled,
-                                                   const EqualItems &equal) {
+                                                   const EqualItems &equal, const Included &include) {
+    const Included eligible = [&](const Text &path) { return finished(path) && (!include || include(path)); };
     Groups by_shape;
     for (const Text &path : paths) {
         try {
-            const Text found = shape(path);
+            const Text found = shape(path, eligible);
             if (!found.empty())
                 by_shape.add(found, path);
         } catch (const Failure &) {

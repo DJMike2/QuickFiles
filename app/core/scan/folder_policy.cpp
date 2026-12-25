@@ -255,26 +255,35 @@ FolderJudgment FolderPolicy::classify(const Text &path, const Included &include,
     }
 }
 
+Included scan_filter(const Text &root, const std::vector<Text> &patterns) {
+    std::vector<Glob> excluded;
+    for (const Text &pattern : patterns)
+        excluded.emplace_back(normcase(pattern));
+    return [root, excluded = std::move(excluded)](const Text &path) {
+        if (excluded.empty())
+            return true;
+        const Text name = normcase(name_of(path)), relative = normcase(relative_to(path, root));
+        for (const Glob &pattern : excluded)
+            if (pattern.matches(name) || pattern.matches(relative))
+                return false;
+        return true;
+    };
+}
+
 ScanInventory FolderPolicy::scan(const Text &selected, const std::vector<Text> &exclude_patterns, const Progress &scan_progress) {
     const Text root = resolve_safe(selected);
     const auto [selectable, reason] = validate_root_selection(root);
     if (!selectable)
         throw Failure::value(reason);
-    std::vector<Glob> excluded;
-    for (const Text &pattern : exclude_patterns)
-        excluded.emplace_back(normcase(pattern));
+    const Included matches = scan_filter(root, exclude_patterns);
     const std::map<Text, Text> standard = standard_folders();
     const Text where = describe_location(root, standard), home_folder = comparable(resolve(home()));
 
     const Included include = [&](const Text &path) {
-        const Text relative = relative_to(path, root), name = name_of(path);
-        // Hidden entries of the selected folder are never organized (see children), so they
-        // are not evidence of what it holds: a home folder is not its .cache and .config.
-        if (parent_of(path) == root && starts_with(name, "."))
+        // Hidden entries at the top level are never organized.
+        if ((parent_of(path) == root && starts_with(name_of(path), ".")) || !matches(path))
             return false;
-        for (const Glob &pattern : excluded)
-            if (pattern.matches(normcase(name)) || pattern.matches(normcase(relative)))
-                return false;
+        const Text relative = relative_to(path, root);
         try {
             checked_read_path(root, relative);
             return true;

@@ -151,6 +151,7 @@ ScanInventory Scanner::scan() {
                           "or install a build containing the scanner binary.");
     ScanInventory inventory;
     inventory.root = root;
+    inventory.exclude_patterns = exclude_patterns;
     const Scratch scratch;
     // The policy is closed before the launch: Windows shares no file that is open for writing.
     write_policy(scratch.file("policy.bin"));
