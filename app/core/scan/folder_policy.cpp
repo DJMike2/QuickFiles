@@ -72,7 +72,7 @@ Totals walk(const Text &path, size_t budget, const Cancelled &cancelled) {
             if (totals.seen % 2048 == 0 && cancelled && cancelled())
                 throw Interrupted("Folder inspection stopped");
 #ifdef __APPLE__
-            if (protected_mac_path(name))
+            if (protected_mac_name(casefold(name), info.directory()))
                 continue;
 #endif
             if (info.directory()) {

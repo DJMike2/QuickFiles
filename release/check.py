@@ -32,11 +32,12 @@ def _check_mac_files(root):
 
     files = root / "Mac files"
     files.mkdir()
-    for name in ("Demo.app", "Pictures.photoslibrary", "Library.bundle"):
+    for name in ("Demo.app", "Pictures.photoslibrary", "Library.bundle", "Movie.MP4.download",
+                 "Report.pages", "Budget.numbers", "Slides.key", "Backup.sparsebundle"):
         package = files / name
         package.mkdir()
         (package / "inside.txt").write_text("Leave in place")
-        assert api.is_blocked(package)
+        assert api.is_blocked(package) and api.is_blocked(package / "inside.txt")
     assert api.is_blocked(Path.home() / "library")
     backups = [root / "Backup", root / "Backup copy"]
     for backup in backups:
@@ -45,10 +46,13 @@ def _check_mac_files(root):
         (package / "index").write_bytes(b"photos")
     assert not api.find_duplicates(backups)
     (files / "cloud.icloud").touch()
+    document = files / "Single.pages"
+    document.write_bytes(b"ordinary file")
+    assert not api.is_blocked(document)
     source = files / "旅行.txt"
     source.write_text("Travel")
     inventory = api.Scanner(files).scan()
-    assert [entry.rel_path for entry in inventory.entries] == [source.name]
+    assert {entry.rel_path for entry in inventory.entries} == {source.name, document.name}
     journal = api.Journal(root / "journal.db")
     try:
         action = api.PlanAction("move", source.name, "Travel/" + source.name, "Travel")

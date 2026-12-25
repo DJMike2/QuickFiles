@@ -7,11 +7,12 @@
 
 #ifdef __APPLE__
 bool protected_mac_path(const Text &path) {
-    const Text folded = casefold(path) + "/";
-    for (const char *suffix : {".app/", ".photoslibrary/", ".photolibrary/", ".bundle/", ".icloud/"})
-        if (folded.find(suffix) != NONE)
+    const Text folded = casefold(path);
+    std::string_view rest = folded;
+    for (size_t slash; (slash = rest.find('/')) != rest.npos; rest.remove_prefix(slash + 1))
+        if (protected_mac_name(rest.substr(0, slash), true))
             return true;
-    return false;
+    return protected_mac_name(rest, false) || (protected_mac_name(rest, true) && is_folder(path));
 }
 #endif
 

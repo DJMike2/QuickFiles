@@ -53,7 +53,7 @@ std::optional<std::vector<Entry>> walk(const Text &folder) {
         }
         for (const auto &[name, info] : listing) {
 #ifdef __APPLE__
-            if (protected_mac_path(name))
+            if (protected_mac_name(casefold(name), info.directory()))
                 return std::nullopt;
 #endif
             if (info.symlink() || info.junction || entries.size() >= FOLDER_ENTRIES)
