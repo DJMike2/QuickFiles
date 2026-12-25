@@ -385,12 +385,11 @@ void Planner::describe(OrganizationPlan &plan, std::vector<DescribedFile> &files
         cache.put(asked.key, Json::object({{"what", answer.what}, {"things", listed(answer.things)}, {"category", answer.category},
                                            {"name", answer.name}}));
     });
-    if (const int count = failed_pictures.load())
-        plan.warnings.push_back("Could not preview " + std::to_string(count) + " media file" + plural(count) + ". Left in place.");
     if (const int count = failed_answers.load())
         plan.warnings.push_back("Local AI could not describe " + std::to_string(count) + " file" + plural(count) + ". Left in place.");
     // A broken picture can itself have copies. Keep them with the original if decoding failed.
-    if (failed_pictures.load()) {
+    if (const int count = failed_pictures.load()) {
+        plan.warnings.push_back("Could not preview " + std::to_string(count) + " media file" + plural(count) + ". Left in place.");
         std::unordered_set<Text> held;
         for (const DescribedFile &file : files)
             if (file.what.empty() && PICTURE_SIDE.count(file.basis))

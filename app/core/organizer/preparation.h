@@ -31,8 +31,8 @@ public:
 private:
     void check() const;
     std::optional<PreparedFile> prepare_file(const Text &root, const FileEntry &entry, InkSkim *pdfs);
-    // What the file says, and its identity while it was read.
-    std::pair<ContentEvidence, Json> read(const Text &root, const FileEntry &entry, InkSkim *pdfs);
+    // Only cache evidence when the same file is still in place after reading.
+    ContentEvidence read(const Text &root, const FileEntry &entry, const Json &identity_before, InkSkim *pdfs);
 
     Status progress;
     Cancelled cancelled;

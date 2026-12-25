@@ -213,9 +213,10 @@ static bool changed_files(const FolderRecord &before, const Listing &now, std::v
 }
 
 void refresh_preview(OrganizationPlan &plan, Json &authorization) {
-    std::unordered_set<Text> used, changed;
+    if (plan.actions.empty())
+        return;
+    std::unordered_set<Text> used{"."}, changed;
     for (const PlanAction &action : plan.actions) {
-        used.insert(".");
         for (const Text *path : {&action.src_rel, &action.dst_rel})
             for (Text folder = folder_part(*path); !folder.empty(); folder = folder_part(folder))
                 used.insert(item_key(folder));
