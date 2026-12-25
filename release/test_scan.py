@@ -18,13 +18,14 @@ class Model:
     slots = 1
     model_cache_key = "scan-test"
     folder_role = "unit"
+    folder_contents = "sorted"
 
     def __init__(self):
         self.seen = []
 
     def describe_folder(self, evidence, *_):
         root = "selected for organizing" in evidence.splitlines()[0]
-        return {"what": "Files", "role": "collection" if root else self.folder_role, "kept": "sorted"}
+        return {"what": "Files", "role": "collection" if root else self.folder_role, "kept": self.folder_contents}
 
     def describe_file(self, request, *_, picture=None):
         self.seen.append(request.splitlines()[0])
@@ -73,6 +74,18 @@ class ScanTests(unittest.TestCase):
             _, plan = self.scan()
             self.assertEqual([(a.type, a.src_rel) for a in plan.actions], [("trash", "App copy")])
             self.assertEqual(plan.excluded_count, count)
+
+    def test_files_in_a_duplicate_folder_are_not_described_or_renamed(self):
+        self.model.folder_role = "collection"
+        self.model.folder_contents = "dump"
+        for folder in ("Loose", "Loose copy"):
+            self.write(f"{folder}/5038.txt", b"Receipt")
+        _, plan = self.scan()
+        self.assertEqual(self.model.seen, ["File: 5038.txt"])
+        self.assertEqual([(a.type, a.src_rel) for a in plan.actions],
+                         [("trash", "Loose copy"), ("rename", "Loose/5038.txt")])
+        self.assertEqual(plan.excluded_count, 0)
+        self.assertFalse(plan.warnings)
 
     def test_only_verified_documents_are_cached(self):
         for name in ("blank.pdf", "locked.pdf"):

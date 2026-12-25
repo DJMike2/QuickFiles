@@ -495,11 +495,11 @@ OrganizationPlan Planner::plan(const ScanInventory &inventory, const std::unorde
         std::set<Text> gone;
         for (const PlanAction &action : plan.actions)
             gone.insert(action.src_rel);
-        files.erase(std::remove_if(files.begin(), files.end(), [&](const DescribedFile &file) { return gone.count(file.rel_path) > 0; }),
+        // A duplicate folder also covers any loose files the survey found inside it.
+        const auto trashed = [&](const Text &path) { return gone.count(path.substr(0, path.find('/'))) > 0; };
+        files.erase(std::remove_if(files.begin(), files.end(), [&](const DescribedFile &file) { return trashed(file.rel_path); }),
                     files.end());
-        existing.erase(std::remove_if(existing.begin(), existing.end(), [&](const ExistingFolder &folder) {
-                           return gone.count(folder.path.substr(0, folder.path.find('/'))) > 0;
-                       }),
+        existing.erase(std::remove_if(existing.begin(), existing.end(), [&](const ExistingFolder &folder) { return trashed(folder.path); }),
                        existing.end());
         same.clear();
         log(Level::Info, LOG, "Duplicates: " + std::to_string(gone.size()) + " offered for the Trash");
