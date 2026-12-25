@@ -2,6 +2,8 @@
 
 #include "text.h"
 
+#include <QByteArray>
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -110,9 +112,14 @@ struct Parser {
             const Text written = text.substr(begin, at - begin);
             return Json::integer(written == "-0" ? "0" : written);
         }
+#ifdef __APPLE__
+        // Apple's libc++ lacks the floating-point from_chars overload on our deployment target.
+        return QByteArray::fromRawData(text.data() + begin, at - begin).toDouble();
+#else
         double value = 0;
         std::from_chars(text.data() + begin, text.data() + at, value);
         return value;
+#endif
     }
 
     Json value() {

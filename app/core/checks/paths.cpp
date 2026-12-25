@@ -66,7 +66,12 @@ bool blocked(const Text &canonical) {
             return true;
     }
     const auto roots = protected_roots();
+#ifdef __APPLE__
+    // Protect system folders on case-insensitive volumes without folding user paths for containment checks.
+    return std::any_of(roots->begin(), roots->end(), [&](const Text &root) { return starts_with(path, casefold(root) + "/"); });
+#else
     return std::any_of(roots->begin(), roots->end(), [&](const Text &root) { return within(canonical, root); });
+#endif
 }
 
 struct Selected {

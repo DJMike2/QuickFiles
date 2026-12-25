@@ -52,10 +52,16 @@ def package(root, resources, qt):
                 args += ["-change", dep, "@executable_path/../Frameworks/" + library.name]
             elif "libpdfium" in dep:
                 args += ["-change", dep, "@loader_path/libpdfium.dylib"]
-            elif "/Qt" in dep and ".framework/" in dep:
-                path = "Qt" + dep.split("/Qt", 1)[1] if dep.startswith("@rpath/Qt") else dep.split("/lib/")[-1]
-                if path.startswith("Qt"):
-                    args += ["-change", dep, "@executable_path/../Frameworks/" + path]
+            elif ".framework/" in dep:
+                prefix, leaf = dep.split(".framework/", 1)
+                name = Path(prefix).name
+                if name.startswith("Qt"):
+                    args += ["-change", dep, f"@executable_path/../Frameworks/{name}.framework/{leaf}"]
+        commands = subprocess.check_output(["otool", "-l", binary], text=True)
+        for command in commands.split("cmd LC_RPATH")[1:]:
+            path = command.split("path ", 1)[1].split(" (offset", 1)[0]
+            if path.startswith("/"):
+                args += ["-delete_rpath", path]
         if len(args) > 1:
             subprocess.run([*args, binary], check=True)
     # Ad hoc signatures allow native tests on Apple silicon. Distribution signing is separate.
