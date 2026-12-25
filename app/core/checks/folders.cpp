@@ -98,7 +98,12 @@ bool names_match(const Text &path, const FolderRecord &record) {
     const Info info = info_of(path);
     if (!info.directory() || !record.state || entry_state(info) != *record.state)
         return false;
-    const std::vector<Text> names = list_names(path);
+    std::vector<Text> names = list_names(path);
+#ifdef __APPLE__
+    const auto metadata = std::find(names.begin(), names.end(), ".DS_Store");
+    if (metadata != names.end() && entry_info(joined(path, *metadata)).regular())
+        names.erase(metadata);
+#endif
     return names.size() == record.entries.size()
            && std::all_of(names.begin(), names.end(), [&](const Text &name) { return record.entries.count(name) > 0; });
 }
@@ -137,6 +142,13 @@ Listing read_directory(const Text &path) {
     if (!listing.info.directory())
         throw Failure::value("Folder is no longer a directory");
     listing.entries = list_entries(path);
+#ifdef __APPLE__
+    // Opening a folder in Finder can create or rewrite this file while a preview is open.
+    auto &entries = listing.entries;
+    entries.erase(std::remove_if(entries.begin(), entries.end(), [](const auto &entry) {
+                      return entry.first == ".DS_Store" && entry.second.regular();
+                  }), entries.end());
+#endif
     return listing;
 }
 

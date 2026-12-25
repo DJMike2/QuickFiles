@@ -57,11 +57,27 @@ def _check_mac_files(root):
     try:
         action = api.PlanAction("move", source.name, "Travel/" + source.name, "Travel")
         plan = api.OrganizationPlan(str(files), [action], authorization={".": api.directory_state(files)})
+        metadata = files / ".DS_Store"
+        metadata.write_bytes(b"view settings")
+        validator = api.Validator(files)
+        assert not validator.validate_plan(plan).rejected_actions
+        metadata.write_bytes(b"updated settings")
+        assert not validator.validate_plan(plan).rejected_actions
+        extra = files / "new.txt"
+        extra.write_text("Unrelated file")
+        assert validator.validate_plan(plan).rejected_actions
+        extra.unlink()
+        metadata.unlink()
+        metadata.symlink_to(source.name)
+        assert validator.validate_plan(plan).rejected_actions
+        metadata.unlink()
+        metadata.write_bytes(b"updated settings")
         result = api.Executor(files, journal).apply(plan)
         assert result.succeeded == 1 and not source.exists(), result.errors
         assert (files / action.dst_rel).read_text() == "Travel"
         undo = api.UndoEngine(files, journal).undo_batch(result.batch_id)
         assert not undo.errors and source.read_text() == "Travel"
+        assert metadata.read_bytes() == b"updated settings"
     finally:
         journal.close()
 
