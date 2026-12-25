@@ -4,8 +4,38 @@
 #include "text.h"
 
 #include <algorithm>
+#ifdef __APPLE__
+#include <QString>
+#include <unistd.h>
+#endif
 
 namespace {
+
+#ifdef __APPLE__
+// Two proposed paths can name the same entry before either exists on disk.
+// Keep the original spellings for authorization, execution and undo.
+class PlannedNames {
+public:
+    explicit PlannedNames(const Text &root) : case_sensitive(::pathconf(root.c_str(), _PC_CASE_SENSITIVE) == 1) {}
+
+    void add(const Text &path) {
+        for (size_t end = path.find('/'); ; end = path.find('/', end + 1)) {
+            const Text prefix = path.substr(0, end);
+            const Text folded = case_sensitive ? prefix : casefold(prefix);
+            const Text key = QString::fromStdString(folded).normalized(QString::NormalizationForm_C).toStdString();
+            const auto [known, added] = names.emplace(key, prefix);
+            if (!added && known->second != prefix)
+                throw Failure::value("Conflicting destination names: " + known->second + " and " + prefix);
+            if (end == NONE)
+                return;
+        }
+    }
+
+private:
+    bool case_sensitive;
+    std::unordered_map<Text, Text> names;
+};
+#endif
 
 void reject_immovable(const Validator &validator, const Text &source, const Info &info) {
     const Text suffix = lower(stem_and_suffix(name_of(source)).second);
@@ -50,6 +80,9 @@ ValidationReport Validator::validate_plan(const OrganizationPlan &plan, FolderAu
     // with the type of their action, and every folder above a destination.
     std::unordered_set<Text> sources, trashed, planned_folders;
     std::unordered_map<Text, Text> destinations;
+#ifdef __APPLE__
+    PlannedNames planned_names(root);
+#endif
     for (const PlanAction &original : actions) {
         try {
             PlanAction action = original;
@@ -130,6 +163,9 @@ ValidationReport Validator::validate_plan(const OrganizationPlan &plan, FolderAu
             // MAX_PATH includes the terminating null, so 259 characters can still fail.
             if (WINDOWS && length(destination) >= 259)
                 throw Failure::value("Destination exceeds the Windows path limit");
+#ifdef __APPLE__
+            planned_names.add(target);
+#endif
             report.valid_actions.push_back(action);
             destinations[target_key] = action.type;
             for (Text above = folder_part(target_key); !above.empty(); above = folder_part(above))

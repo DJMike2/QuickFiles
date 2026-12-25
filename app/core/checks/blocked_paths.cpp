@@ -23,15 +23,19 @@ Text system_drive() {
 }
 
 bool same(const Text &first, const Text &second) {
-    return comparable(first) == comparable(second);
+    return protection_key(first) == protection_key(second);
 }
 
 // Where the program keeps its own data.
 Text app_data_path() {
+#ifdef __APPLE__
+    return joined(home(), Text("Library/Application Support/") + APP_DATA_DIR_NAME);
+#else
     if (!WINDOWS)
         return joined(home(), Text(".local/share/") + APP_DATA_DIR_NAME);
     const Text roaming = environment("APPDATA");
     return joined(roaming.empty() ? joined(home(), "AppData\\Roaming") : clean(roaming), APP_DATA_DIR_NAME);
+#endif
 }
 
 std::vector<Text> windows_profile_roots() {
@@ -68,7 +72,11 @@ Text account_selection_error(const Text &canonical) {
     } catch (const Failure &) {
     }
     try {
+#ifdef __APPLE__
+        const Text accounts = "/Users";
+#else
         const Text accounts = resolve_safe(WINDOWS ? joined(system_drive(), "Users") : "/home");
+#endif
         if (same(canonical, accounts))
             return "Select a folder inside your account. This folder contains every account.";
         if (same(parent_of(canonical), accounts) && !(own && same(canonical, *own)))
@@ -94,7 +102,12 @@ std::vector<Text> blocked_roots() {
     std::vector<Text> roots;
     if (!WINDOWS) {
         roots.assign(std::begin(UNIX_BLOCKED_ROOTS), std::end(UNIX_BLOCKED_ROOTS));
+#ifdef __APPLE__
+        roots.insert(roots.end(), {"/System", "/Library", "/Applications", "/private", "/cores",
+                                  joined(home(), "Library"), joined(home(), "Applications")});
+#else
         roots.push_back(joined(home(), "snap"));
+#endif
     } else {
         for (const char *name : WINDOWS_DRIVE_NAMES)
             roots.push_back(joined(system_drive(), name));
@@ -121,7 +134,7 @@ std::shared_ptr<const std::vector<Text>> protected_roots() {
     if (!resolved || roots != listed || now - read_at > RESOLVE_SECONDS) {
         std::vector<Text> fresh;
         for (const Text &root : roots)
-            fresh.push_back(comparable(resolve_safe(root)));
+            fresh.push_back(protection_key(resolve_safe(root)));
         resolved = std::make_shared<const std::vector<Text>>(std::move(fresh));
         listed = roots;
         read_at = now;

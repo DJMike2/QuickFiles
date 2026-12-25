@@ -64,6 +64,7 @@ bool mount_point(const Text &path) {
     return own.device != above.device || own.inode == above.inode;
 }
 
+#ifndef __APPLE__
 Text read_all(const Text &path) {
     Reader file(path);
     Text all;
@@ -106,6 +107,8 @@ bool removable(const Text &device) {
     return false;
 }
 
+#endif
+
 // "a removable drive mounted at /media/usb" for a resolved path on a drive that is not the
 // system's own; nothing for any other path.
 Text drive_of(const Text &path) {
@@ -114,8 +117,10 @@ Text drive_of(const Text &path) {
         mount = parent_of(mount);
     if (mount == "/")
         return "";
+#ifndef __APPLE__
     if (removable(mounted_device(mount)))
         return "a removable drive mounted at " + mount;
+#endif
     if (within(mount, home()) || starts_with(mount, "/home") || starts_with(mount, "/root"))
         return "";
     return "a separate drive mounted at " + mount;
@@ -149,7 +154,6 @@ Text standard_folder(const Text &name) {
     const auto known = std::find(STANDARD_FOLDERS.begin(), STANDARD_FOLDERS.end(), name);
     if (known == STANDARD_FOLDERS.end())
         return "";
-    // Qt reads Windows known-folder redirection and the Linux desktop settings.
     const QString folder = QStandardPaths::writableLocation(LOCATIONS[known - STANDARD_FOLDERS.begin()]);
     return folder.isEmpty() ? "" : clean(folder.toStdString());
 }

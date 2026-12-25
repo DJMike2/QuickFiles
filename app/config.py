@@ -23,7 +23,9 @@ DEFAULTS = {
 
 
 def app_data_path() -> Path:
-    if sys.platform == "win32":
+    if sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    elif sys.platform == "win32":
         base = Path(os.environ.get("APPDATA", Path.home() / "AppData/Roaming"))
     else:
         base = Path.home() / ".local/share"

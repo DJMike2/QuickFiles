@@ -1,7 +1,18 @@
 """Streaming download helper shared by model and engine installation."""
 import hashlib
+import ssl
+import sys
 import urllib.request
 from pathlib import Path
+
+
+def open_download(request, timeout):
+    if sys.platform != "darwin":
+        return urllib.request.urlopen(request, timeout=timeout)
+    import certifi
+    context = ssl.create_default_context()
+    context.load_verify_locations(cafile=certifi.where())
+    return urllib.request.urlopen(request, timeout=timeout, context=context)
 
 
 def download_file(url: str, destination: Path, progress_cb=None, cancelled=None, *,
@@ -15,7 +26,7 @@ def download_file(url: str, destination: Path, progress_cb=None, cancelled=None,
     try:
         if cancelled():
             raise InterruptedError("Download cancelled")
-        with urllib.request.urlopen(request, timeout=30) as response, temporary.open("wb") as stream:
+        with open_download(request, timeout=30) as response, temporary.open("wb") as stream:
             total = int(response.headers.get("Content-Length", 0))
             done = 0
             while True:

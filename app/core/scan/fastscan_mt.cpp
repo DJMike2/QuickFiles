@@ -1,10 +1,10 @@
 // QuickFiles native scanner, adapted from the supplied fastscan_mt.cpp.
 // Retains its Windows NtQueryDirectoryFile / relative NtOpenFile fast path,
 // shared directory queue and buffered, synchronized output. POSIX uses
-// readdir + fstatat + openat, never following links on either platform.
+// readdir + fstatat + openat, without following links.
 // Build through: python tools/build_scanner.py
-#if !defined(_WIN32) && !defined(__linux__)
-#error "QuickFiles supports only Windows and Linux"
+#if !defined(_WIN32) && !defined(__linux__) && !defined(__APPLE__)
+#error "QuickFiles supports Windows, Linux and macOS"
 #endif
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -15,6 +15,9 @@
 #include <fcntl.h>
 #include <io.h>
 #else
+#ifdef __APPLE__
+#include "../filesystem/mac_items.h"
+#endif
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -112,7 +115,7 @@ static void read_policy(const std::string& filename) {
         if (key == "exclude") policy.exclude.emplace_back(wide(value), std::regex::ECMAScript | std::regex::optimize);
         else if (key == "blocked") {
             auto path = normalized_path(wide(value));
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
             path = folded(path);
 #endif
             policy.blocked.push_back(std::move(path));
@@ -147,8 +150,11 @@ static bool valid_name(const std::wstring& name) {
     return !(stem.size() == 4 && (stem.substr(0, 3) == L"com" || stem.substr(0, 3) == L"lpt") &&
              stem[3] >= L'1' && stem[3] <= L'9');
 }
-static bool protected_name(const std::wstring& name) {
+static bool protected_name(const std::wstring& name, [[maybe_unused]] bool directory = false) {
     auto n = folded(name);
+#ifdef __APPLE__
+    if (protected_mac_name(utf8(n), directory)) return true;
+#endif
     if (n.rfind(L"~$", 0) == 0 || n == L"desktop.ini" || n == L"thumbs.db" ||
         n == L"ehthumbs.db" || n == L"ntuser.ini") return true;
     for (const auto* stem : {L"ntuser.dat", L"usrclass.dat"}) {
@@ -158,7 +164,7 @@ static bool protected_name(const std::wstring& name) {
     return false;
 }
 static bool blocked(std::wstring path) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     path = folded(path);
 #endif
     for (const auto& base : policy.blocked)
@@ -288,7 +294,16 @@ static bool list_directory(const Task& task, std::vector<Item>& items) {
         item.link = S_ISLNK(info.st_mode);
         item.regular = S_ISREG(info.st_mode);
         item.size = item.directory ? 0 : info.st_size;
-        item.modified = double(info.st_mtim.tv_sec) + double(info.st_mtim.tv_nsec) / 1e9;
+#ifdef __APPLE__
+        if (info.st_flags & SF_DATALESS) {
+            ++skipped;
+            continue;
+        }
+        const auto modified = info.st_mtimespec;
+#else
+        const auto modified = info.st_mtim;
+#endif
+        item.modified = double(modified.tv_sec) + double(modified.tv_nsec) / 1e9;
         items.push_back(std::move(item));
     }
     closedir(directory);
@@ -335,7 +350,7 @@ static void process(const Task& task, std::string& buffer) {
     for (const auto& item : items) {
         if (output_failed) return;
         const auto relative = task.relative.empty() ? item.name : task.relative + L'/' + item.name;
-        if (excluded(item.name) || excluded(relative) || !valid_name(item.name) || protected_name(item.name)) {
+        if (excluded(item.name) || excluded(relative) || !valid_name(item.name) || protected_name(item.name, item.directory)) {
             if (!item.directory) ++skipped;
             continue;
         }

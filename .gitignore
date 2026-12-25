@@ -21,6 +21,7 @@ app/core/scan/bin/
 app/core/*.so
 app/core/*.pyd
 app/core/*.dll
+app/core/*.dylib
 
 # Local settings, secrets and tool folders.
 .env

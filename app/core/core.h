@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-// Text is UTF-8. A path or a name is the file system's bytes on Linux, UTF-8 on Windows.
+// Text is UTF-8. A path or a name is the file system's bytes on POSIX, UTF-8 on Windows.
 using Text = std::string;
 constexpr size_t NONE = Text::npos;
 

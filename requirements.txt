@@ -2,3 +2,5 @@ numpy>=2.0
 # Photos, video frames and scanned PDF pages for image descriptions.
 pillow>=11.0
 av>=14.0
+# Root certificates for HTTPS in the standalone Mac interpreter.
+certifi; sys_platform == "darwin"

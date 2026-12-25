@@ -12,7 +12,11 @@ import xml.etree.ElementTree as ElementTree
 VERSION = "6.12.0"  # the last release series supporting Windows 10
 REPOSITORY = "https://download.qt.io/online/qtsdkrepository/"
 # platform: (repository folder, kit name, installed folder)
-KITS = {"linux": ("linux_x64", "linux_gcc_64", "gcc_64"), "win32": ("windows_x86", "win64_msvc2022_64", "msvc2022_64")}
+KITS = {
+    "linux": ("linux_x64", "linux_gcc_64", "gcc_64"),
+    "win32": ("windows_x86", "win64_msvc2022_64", "msvc2022_64"),
+    "darwin": ("mac_x64", "clang_64", "macos"),
+}
 PARTS = ("qtbase", "icu")
 
 

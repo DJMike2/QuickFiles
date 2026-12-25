@@ -85,6 +85,7 @@ void Backend::start() {
             } else {
                 PyConfig config;
                 PyConfig_InitPythonConfig(&config);
+                config.write_bytecode = 0;
                 PyConfig_SetString(&config, &config.home, options.pythonHome.toStdWString().c_str());
                 py::initialize_interpreter(&config, 0, nullptr, false);
             }

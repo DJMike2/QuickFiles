@@ -1,7 +1,6 @@
 // Plain facts about where a selected folder is, so the model judges folders and files in context.
 //
-// Only facts the operating system reports are used: the user's standard folders (Windows known
-// folders, Linux XDG user directories) and the kind of drive that holds the folder.
+// Use the standard folders and drive information reported by the operating system.
 #pragma once
 
 #include "core.h"

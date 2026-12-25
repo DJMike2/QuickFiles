@@ -5,6 +5,25 @@
 #include <algorithm>
 #include <mutex>
 
+Text protection_key(const Text &path) {
+#ifdef __APPLE__
+    return casefold(path);
+#else
+    return comparable(path);
+#endif
+}
+
+#ifdef __APPLE__
+bool protected_mac_path(const Text &path) {
+    const Text folded = casefold(path);
+    std::string_view rest = folded;
+    for (size_t slash; (slash = rest.find('/')) != rest.npos; rest.remove_prefix(slash + 1))
+        if (protected_mac_name(rest.substr(0, slash), true))
+            return true;
+    return protected_mac_name(rest, false) || (protected_mac_name(rest, true) && is_folder(path));
+}
+#endif
+
 namespace {
 
 const std::unordered_set<Text> SHELL_NAMES = {"desktop.ini", "thumbs.db", "ehthumbs.db"};
@@ -54,13 +73,22 @@ Text file_block_reason(const Text &path) {
 
 // Whether a resolved path, in its comparable form, is a protected location.
 bool blocked(const Text &canonical) {
+#ifdef __APPLE__
+    if (protected_mac_path(canonical))
+        return true;
+#endif
     if (WINDOWS) {
         const size_t begin = names_begin(canonical);
         if (EVERY_DRIVE.count(canonical.substr(begin, canonical.find(SEPARATOR, begin) - begin)))
             return true;
     }
     const auto roots = protected_roots();
-    return std::any_of(roots->begin(), roots->end(), [&](const Text &root) { return within(canonical, root); });
+#ifdef __APPLE__
+    const Text path = protection_key(canonical);
+#else
+    const Text &path = canonical;
+#endif
+    return std::any_of(roots->begin(), roots->end(), [&](const Text &root) { return within(path, root); });
 }
 
 struct Selected {
@@ -295,8 +323,9 @@ Text checked_read_path(const Text &root, const Text &given) {
 }
 
 WalkCheck::WalkCheck(const Text &root) {
-    const Text folder = comparable(root);
-    for (const Text &location : *protected_roots()) {
+    const Text folder = protection_key(root);
+    const auto roots = protected_roots();
+    for (const Text &location : *roots) {
         if (!within(location, folder))
             continue;
         Text below = location.substr(folder.size());
@@ -317,7 +346,11 @@ bool WalkCheck::allowed(const Text &relative, const Text &path) const {
     } catch (const Failure &) {
         // An item that cannot be read is not known to be a link.
     }
-    const Text folder = comparable(relative) + "/";
+#ifdef __APPLE__
+    if (protected_mac_path(path))
+        return false;
+#endif
+    const Text folder = protection_key(relative) + "/";
     for (const Text &prefix : prefixes)
         if (starts_with(folder, prefix))
             return false;

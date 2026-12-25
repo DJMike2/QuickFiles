@@ -49,6 +49,10 @@ def _ram_gb():
         status.length = ctypes.sizeof(status)
         if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
             return status.total_phys / 1073741824
+    elif sys.platform == "darwin":
+        size = _run(["/usr/sbin/sysctl", "-n", "hw.memsize"])
+        if size.isdigit():
+            return int(size) / 1073741824
     elif sys.platform == "linux":
         try:
             return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 1073741824
@@ -59,6 +63,13 @@ def _ram_gb():
 
 def probe():
     hardware = HardwareProfile(platform.processor() or platform.machine(), os.cpu_count() or 1, _ram_gb())
+    if sys.platform == "darwin":
+        # The macOS engine includes Metal and CPU. Unified memory is shared
+        # with the OS, so keep conservative slot and embedding budgets.
+        if platform.machine() == "arm64":
+            hardware.backend = "metal"
+            hardware.gpu_name = _run(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"]) or "Apple GPU"
+        return hardware
     raw = _run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"])
     if raw:
         try:

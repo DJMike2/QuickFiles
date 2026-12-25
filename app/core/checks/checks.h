@@ -3,13 +3,16 @@
 
 #include "collections.h"
 #include "filesystem/files.h"
+#ifdef __APPLE__
+#include "filesystem/mac_items.h"
+#endif
 #include "organizer/plan.h"
 
 #include <unordered_set>
 
 // ---- names (naming.cpp)
 
-// Whether the name can be a file's or folder's name on Windows and Linux alike.
+// Whether a file or folder name is portable across supported systems.
 bool is_valid_filename(const Text &name);
 // A relative path with "/" between its parts, each a valid filename; either slash separates them as given.
 Text relative(const Text &value);
@@ -19,9 +22,15 @@ Text relative(const Text &value);
 // Path(path).expanduser().resolve()
 Text resolve_safe(const Text &path);
 std::vector<Text> blocked_roots();
-// blocked_roots(), resolved and in their comparable form.
+// System locations ignore case on Mac and Windows. User path containment stays strict on Mac.
+Text protection_key(const Text &path);
+// blocked_roots(), resolved and converted to protection keys.
 std::shared_ptr<const std::vector<Text>> protected_roots();
 bool is_blocked(const Text &path);
+#ifdef __APPLE__
+// A package or placeholder, including when it appears inside a folder being compared.
+bool protected_mac_path(const Text &path);
+#endif
 // Whether the folder may be selected, and the reason when it may not.
 std::pair<bool, Text> validate_root_selection(const Text &root);
 

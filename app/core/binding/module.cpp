@@ -614,7 +614,7 @@ PYBIND11_MODULE(api, module) {
         if (PyObject_IsTrue(name.ptr()) == 1)
             throw py::type_error("A filename must be a str");
         return false;
-    }, py::arg("name"), "Whether the name can be a file's or folder's name on Windows and Linux alike.");
+    }, py::arg("name"), "Whether a file or folder name is portable across supported systems.");
 
     module.def("resolve_safe", [](py::handle path) { return path_object(resolve_safe(fs(path))); }, py::arg("path"),
                "The path with the home folder written out and every link followed.");

@@ -7,6 +7,11 @@
 
 #include <QFile>
 
+#ifdef __APPLE__
+#include <cerrno>
+#include <sys/xattr.h>
+#endif
+
 #include <algorithm>
 #include <numeric>
 #include <string_view>
@@ -28,6 +33,25 @@ constexpr long long CHECK_TAIL = 8 * 1024 * 1024;
 // group is compared by hash, one item at a time.
 constexpr size_t SIDE_BY_SIDE = 64;
 
+#ifdef __APPLE__
+// Undo reconstructs a trashed copy from the item kept. Equal data bytes alone cannot
+// recreate the original's tags, Finder comment or resource fork.
+bool has_mac_metadata(const Text &path) {
+    char names[1024];
+    const ssize_t count = ::listxattr(path.c_str(), names, sizeof names, XATTR_NOFOLLOW);
+    if (count < 0)
+        return errno != ENOTSUP;
+    for (const char *at = names; at < names + count;) {
+        const std::string_view name(at);
+        if (name == "com.apple.ResourceFork" || name == "com.apple.metadata:_kMDItemUserTags"
+            || name == "com.apple.metadata:kMDItemFinderComment")
+            return true;
+        at += name.size() + 1;
+    }
+    return false;
+}
+#endif
+
 struct Entry {
     Text relative;   // below the folder, with forward slashes
     long long size;  // FOLDER for a folder
@@ -41,6 +65,10 @@ bool finished(const Text &path) {
 // entries, a link, a special file or an unreadable folder.
 std::optional<std::vector<Entry>> walk(const Text &folder, const Included &include = nullptr) {
     std::vector<Entry> entries;
+#ifdef __APPLE__
+    if (protected_mac_path(folder) || has_mac_metadata(folder))
+        return std::nullopt;
+#endif
     std::vector<std::pair<Text, Text>> pending = {{folder, ""}};  // each folder with the path its entries begin with
     while (!pending.empty()) {
         const auto [current, prefix] = pending.back();
@@ -52,6 +80,10 @@ std::optional<std::vector<Entry>> walk(const Text &folder, const Included &inclu
             return std::nullopt;
         }
         for (const auto &[name, info] : listing) {
+#ifdef __APPLE__
+            if (protected_mac_name(casefold(name), info.directory()) || has_mac_metadata(joined(current, name)))
+                return std::nullopt;
+#endif
             if (info.symlink() || info.junction || entries.size() >= FOLDER_ENTRIES)
                 return std::nullopt;
             if (include && !include(joined(current, name)))
@@ -89,6 +121,10 @@ Text shape(const Text &path, const Included &include) {
     if (!include(path) || is_link(path))
         return "";
     const Info info = info_of(path);
+#ifdef __APPLE__
+    if (!info.directory() && (!info.regular() || protected_mac_name(casefold(name_of(path)), false) || has_mac_metadata(path)))
+        return "";
+#endif
     if (!info.directory())
         return info.size ? "file " + std::to_string(info.size) : "";
     const auto entries = walk(path, include);
@@ -356,6 +392,10 @@ std::vector<std::pair<Text, Text>> find_duplicates(const std::vector<Text> &path
 }
 
 void move_to_trash(const Text &path) {
+#ifdef __APPLE__
+    if (has_mac_metadata(path))
+        throw Failure::value("The duplicate has Mac metadata that cannot be restored from the other copy.");
+#endif
     if (!QFile::moveToTrash(QString::fromStdString(path)) || exists(path))
         throw Failure::io("Could not move to the Trash: " + name_of(path));
 }

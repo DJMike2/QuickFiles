@@ -69,11 +69,12 @@ bool has_sha_instructions() {
 }
 
 // compress with the processor's SHA instructions: several times faster.
-#ifndef _MSC_VER
-#pragma GCC push_options
-#pragma GCC target("sha,sse4.1")
+#ifdef _MSC_VER
+#define SHA_TARGET
+#else
+#define SHA_TARGET __attribute__((target("sha,sse4.1")))
 #endif
-void compress_fast(uint32_t state[8], const unsigned char *data, size_t blocks) {
+SHA_TARGET void compress_fast(uint32_t state[8], const unsigned char *data, size_t blocks) {
     const __m128i big_endian = _mm_set_epi64x(0x0c0d0e0f08090a0bLL, 0x0405060700010203LL);
     // The instructions take the state as the words ABEF and CDGH.
     __m128i low = _mm_shuffle_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i *>(state)), 0xB1);
@@ -83,7 +84,7 @@ void compress_fast(uint32_t state[8], const unsigned char *data, size_t blocks) 
         const __m128i abef_before = abef, cdgh_before = cdgh;
         // Four rounds: the next four words of the message schedule, from the bytes of the block and
         // then from the sixteen words before them (oldest, second, third, newest).
-        const auto rounds = [&](int group, __m128i &oldest, const __m128i &second, const __m128i &third, const __m128i &newest) {
+        const auto rounds = [&](int group, __m128i &oldest, const __m128i &second, const __m128i &third, const __m128i &newest) SHA_TARGET {
             if (group < 4) {
                 oldest = _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i *>(data + 16 * group)), big_endian);
             } else {
@@ -109,9 +110,7 @@ void compress_fast(uint32_t state[8], const unsigned char *data, size_t blocks) 
     _mm_storeu_si128(reinterpret_cast<__m128i *>(state), _mm_blend_epi16(low, high, 0xF0));
     _mm_storeu_si128(reinterpret_cast<__m128i *>(state + 4), _mm_alignr_epi8(high, low, 8));
 }
-#ifndef _MSC_VER
-#pragma GCC pop_options
-#endif
+#undef SHA_TARGET
 #endif
 
 void mix(uint32_t state[8], const unsigned char *data, size_t blocks) {

@@ -6,7 +6,7 @@
 
 **Organize your files. Find what you need. Keep it local.**
 
-Windows 10/11 & Ubuntu 22.04+ · Local AI · Native C++ Scanner
+Windows 10/11 · Ubuntu 22.04+ · macOS · Local AI · Native C++ Scanner
 
 [Get Started](#get-started) · [How It Works](#how-it-works) · [Development](#development)
 
@@ -31,8 +31,9 @@ Windows 10/11 & Ubuntu 22.04+ · Local AI · Native C++ Scanner
 | --- | --- |
 | Windows x64 | Windows 10 version 1809+ or Windows 11 |
 | Linux x64 | Ubuntu 22.04 LTS or newer; other distributions require glibc 2.35+ and are not yet validated |
+| macOS arm64 / x64 | macOS 15 on Apple silicon or Intel |
 
-Windows 7/8.x and macOS are unsupported. Linux CUDA acceleration requires Ubuntu 24.04+
+Windows 7/8.x are unsupported. Linux CUDA acceleration requires Ubuntu 24.04+
 or equivalent libraries; older supported systems use CPU inference. A compatible GPU
 and driver are also required. Linux builds run natively without Wine.
 
@@ -55,6 +56,7 @@ its `bin` folder to `PATH` before running the program.
 | --- | --- |
 | Windows | Visual Studio 2022 with the C++ workload for the window; MinGW-w64 with POSIX threads, such as MSYS2's mingw64 toolchain, for the scanner |
 | Linux | `g++` with static runtime libraries |
+| macOS | Apple Clang from Xcode Command Line Tools |
 
 Run these commands from the repository folder:
 
@@ -73,6 +75,35 @@ build/ui/quickfiles
 </details>
 
 <details>
+<summary><strong>macOS</strong></summary>
+
+Use a native terminal with CMake and uv installed. Choose arm64 on Apple silicon or x64 on Intel.
+
+```bash
+uv venv --managed-python --python 3.12 --seed .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt pybind11 py7zr
+export SSL_CERT_FILE=$(python -m certifi)
+python tools/build_scanner.py
+export CMAKE_PREFIX_PATH=$(python tools/install_qt.py build/qt)
+python tools/build_ui.py
+python release/package.py "$CMAKE_PREFIX_PATH"
+open dist/QuickFiles.app
+```
+
+The Mac build is ad hoc signed. Downloaded builds may be blocked by Gatekeeper until
+Developer ID signing and notarization are in place. Allow access to the folders
+you choose when macOS asks.
+
+- QuickFiles skips unfinished Safari downloads, cloud-only placeholders and common Mac packages,
+  including Photos libraries and folders saved by Pages, Numbers and Keynote.
+- Finder view changes won't invalidate your preview. Changes to regular documents still trigger a recheck.
+- Files with Finder tags, comments or resource forks stay out of duplicate cleanup.
+  This also protects folders containing those files.
+
+</details>
+
+<details>
 <summary><strong>Windows — Command Prompt</strong></summary>
 
 ```bat
@@ -86,7 +117,7 @@ build\ui\quickfiles.exe
 
 </details>
 
-On first launch, choose **Setup AI** to download the local engine and **Qwen3.5-4B Q6_K** with its image projector (about 4.48 GB total). One model handles text and images. CUDA acceleration is optional; a CPU engine is available if GPU startup fails. AI setup is required for organization.
+On first launch, choose **Setup AI** to download the local engine and **Qwen3.5-4B Q6_K** with its image projector (about 4.48 GB total). One model handles text and images. Apple silicon tries Metal. Intel Macs use the CPU. If GPU startup fails, the app retries on the CPU. AI setup is required for organization.
 
 QuickFiles supplies its own light/dark themes. Desktops such as XFCE can run without
 the optional desktop Settings portal; its absence is recorded in the app log.
@@ -133,8 +164,9 @@ python tools/build_scanner.py
 | --- | --- |
 | Windows | `app/core/scan/bin/fastscan.exe` |
 | Linux | `app/core/scan/bin/fastscan` — native ELF; no Wine required |
+| macOS | `app/core/scan/bin/fastscan` |
 
-Include the matching binary when distributing the app. Preserve Linux executable permissions.
+Include the matching binary when distributing the app. Preserve executable permissions on Linux and macOS.
 
 Cross-compile Windows x64 from Linux with MinGW-w64:
 
@@ -156,7 +188,7 @@ python tools/build_ui.py
 | Platform | Output |
 | --- | --- |
 | Windows | `app/core/api.*.pyd` |
-| Linux | `app/core/api.*.so` |
+| Linux and macOS | `app/core/api.*.so` |
 
 The module is built for the Python that runs `tools/build_ui.py`; the backend imports it as
 `app.core.api` and does not start without it.
@@ -188,17 +220,19 @@ Preferences, logs, downloaded models, search caches, and the undo journal are st
 | --- | --- |
 | Windows | `%APPDATA%\DesktopOrganizerAI` |
 | Linux | `~/.local/share/DesktopOrganizerAI` |
+| macOS | `~/Library/Application Support/DesktopOrganizerAI` |
 
 </details>
 
-Tests, benchmark tools, and performance reports are maintained locally. Public CI
-builds and smoke-checks the Windows and Linux scanners. Models, caches, and
+Public CI builds the Windows, Linux and Mac scanners. Models, caches, and
 generated binaries are excluded from version control.
 
-Release checks run the packaged app on Ubuntu 22.04, Ubuntu 24.04, and a Windows
-Server 2022 CI runner. They check GUI startup/shutdown, themes, file readers,
-the scanner, and CPU engine startup. Windows 10/11 are the desktop targets;
-the server runner is not a substitute for testing on those desktop systems.
+Release checks launch the packaged app on Ubuntu 22.04 and 24.04, Windows Server 2022,
+and macOS 15 on Intel and Apple silicon. They exercise the window, themes, file readers
+and scanner, and run the CPU engine's version command. Mac checks also cover Finder
+metadata, packages, filename conflicts, moving files and undo.
+
+Windows 10 and 11 are the desktop targets. CI uses Windows Server for compatibility checks.
 
 ## License
 
