@@ -253,9 +253,9 @@ FolderJudgment FolderPolicy::classify(const Text &path, const Included &include,
     } catch (const Failure &failure) {
         log(Level::Warning, LOG, "Folder could not be classified: " + path + ": " + failure.text());
         if (required) {
-            if (dynamic_cast<const ModelFailure *>(&failure))
+            if (failure.kind == Failure::Runtime)
                 throw ModelFailure("Local AI could not classify the selected folder. " + failure.text());
-            throw Failure::value("Could not scan the selected folder. " + failure.text());
+            throw;
         }
         return {"uncertain", Json(), "", false};
     }

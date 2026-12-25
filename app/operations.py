@@ -3,6 +3,7 @@ from contextlib import nullcontext
 import logging
 from pathlib import Path
 
+from app.ai.llm_server import LLMServerError
 from app.core.api import Executor, OrganizationPlan, Planner, UndoEngine, Validator, close_caches
 from app.logging_setup import log_run, log_stage
 
@@ -13,6 +14,8 @@ AI_OPERATIONS = {"scan", "watch", "search"}
 
 def public_error(exc):
     """Keep raw diagnostics in logs; show only messages users can act on."""
+    if isinstance(exc, LLMServerError):
+        return "Local AI couldn’t complete this request. Please try again or check Setup AI."
     if isinstance(exc, PermissionError):
         return "Couldn't access this location. Check its permissions and try again."
     if isinstance(exc, FileNotFoundError):
