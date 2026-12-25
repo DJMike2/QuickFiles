@@ -47,9 +47,26 @@ def _check_mac_destinations(files, first, second):
     assert not conflict("Travel/one.txt", "Travel/two.txt")
 
 
+def _check_mac_duplicates(root):
+    import plistlib
+    from app.core import api
+
+    folders = [root / "First", root / "Second"]
+    files = [folder / "notes.txt" for folder in folders]
+    for path in files:
+        path.parent.mkdir()
+        path.write_bytes(b"same bytes")
+    assert api.find_duplicates(files) and api.find_duplicates(folders)
+    tags = plistlib.dumps(["Travel"], fmt=plistlib.FMT_BINARY)
+    subprocess.run(["/usr/bin/xattr", "-wx", "com.apple.metadata:_kMDItemUserTags", tags.hex(), files[1]], check=True)
+    assert not api.find_duplicates(files)
+    assert not api.find_duplicates(folders)
+
+
 def _check_mac_files(root):
     from app.core import api
 
+    _check_mac_duplicates(root)
     files = root / "Mac files"
     files.mkdir()
     for name in ("Demo.app", "Pictures.photoslibrary", "Library.bundle", "Movie.MP4.download",
