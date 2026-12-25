@@ -28,7 +28,7 @@ FolderEvidence folder_evidence(const Text &path, const Cancelled &cancelled, con
 
 struct FolderJudgment {
     Text role;          // unit, collection or uncertain
-    Json state;         // directory_state of the folder as it was judged; null for an uncertain one
+    Json state;         // directory_state when surveyed, null if the survey failed
     Text what;          // a short description
     bool dump = false;  // a collection of unrelated files that were only put aside
 };

@@ -252,11 +252,8 @@ FolderJudgment FolderPolicy::classify(const Text &path, const Included &include,
         return {answer->role, before, answer->what, dump};
     } catch (const Failure &failure) {
         log(Level::Warning, LOG, "Folder could not be classified: " + path + ": " + failure.text());
-        if (required) {
-            if (failure.kind == Failure::Runtime)
-                throw ModelFailure("Local AI could not classify the selected folder. " + failure.text());
+        if (required)
             throw;
-        }
         return {"uncertain", Json(), "", false};
     }
 }
@@ -319,7 +316,12 @@ ScanInventory FolderPolicy::scan(const Text &selected, const std::vector<Text> &
     const auto judge = [&](const Text &path) -> FolderJudgment {
         if (personal(path)) {
             const auto known = standard.find(comparable(path));
-            return {"collection", directory_state(path), "The user's " + (known == standard.end() ? "home" : known->second) + " folder.", false};
+            try {
+                return {"collection", directory_state(path), "The user's " + (known == standard.end() ? "home" : known->second) + " folder."};
+            } catch (const Failure &failure) {
+                log(Level::Warning, LOG, "Standard folder unavailable: " + path + ": " + failure.text());
+                return {"uncertain", Json(), ""};
+            }
         }
         const Text inside = parent_of(path) == root ? where + ", which is being organized"
                                                     : relative_to(parent_of(path), root) + "/ in " + where;
@@ -363,12 +365,20 @@ ScanInventory FolderPolicy::scan(const Text &selected, const std::vector<Text> &
                     unentered.push_back(relative);
                     continue;
                 }
+                // A folder can disappear or lose access between classification and listing.
+                try {
+                    for (const Text &child : children(pending[index]))
+                        following.push_back(child);
+                } catch (const Failure &failure) {
+                    log(Level::Warning, LOG, "Folder unavailable: " + relative + ": " + failure.text());
+                    ++failed;
+                    unentered.push_back(relative);
+                    continue;
+                }
                 records.members.emplace_back(item_key(relative), judged[index].state);
                 allowed.push_back(relative);
                 if (judged[index].dump)
                     dumps.push_back(relative);
-                for (const Text &child : children(pending[index]))
-                    following.push_back(child);
             }
             pending = std::move(following);
         }

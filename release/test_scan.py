@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from pypdf import PdfWriter
 
@@ -147,6 +147,19 @@ class ScanTests(unittest.TestCase):
         self.root.chmod(0)
         with self.assertRaises(PermissionError):
             self.scan()
+
+    @unittest.skipUnless(os.name == "posix" and os.geteuid() != 0, "requires POSIX permissions")
+    def test_unreadable_downloads_does_not_stop_a_home_scan(self):
+        self.write("1223.txt", b"Receipt")
+        downloads = self.write("Downloads/private.txt").parent
+        self.addCleanup(downloads.chmod, 0o700)
+        downloads.chmod(0)
+        with patch.dict(os.environ, HOME=str(self.root), XDG_CONFIG_HOME=str(self.root.parent / "config")):
+            inventory, plan = self.scan()
+        self.assertEqual([a.src_rel for a in plan.actions], ["1223.txt"])
+        self.assertIn("Downloads", inventory.protected_directories)
+        self.assertNotIn("Downloads", inventory.authorization)
+        self.assertGreater(inventory.error_count, 0)
 
     def test_new_download_during_preview_and_after_preview(self):
         self.write("1223.txt")
