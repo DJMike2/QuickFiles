@@ -228,7 +228,8 @@ FolderPolicy::FolderPolicy(Model &model, Text scanner, Status progress, Cancelle
     : model(model), scanner(std::move(scanner)), progress(std::move(progress)), cancelled(std::move(cancelled)), cache(cache_path),
       version(cache_key(Json::array({"folder-role-v4", model.folder_prompt, model.cache_key()}))) {}
 
-FolderJudgment FolderPolicy::classify(const Text &path, const Included &include, const Text &heading, const Text &location) {
+FolderJudgment FolderPolicy::classify(const Text &path, const Included &include, const Text &heading, const Text &location,
+                                      bool required) {
     if (cancelled && cancelled())
         throw Interrupted("Folder classification stopped");
     try {
@@ -251,6 +252,11 @@ FolderJudgment FolderPolicy::classify(const Text &path, const Included &include,
         return {answer->role, before, answer->what, dump};
     } catch (const Failure &failure) {
         log(Level::Warning, LOG, "Folder could not be classified: " + path + ": " + failure.text());
+        if (required) {
+            if (dynamic_cast<const ModelFailure *>(&failure))
+                throw ModelFailure("Local AI could not classify the selected folder. " + failure.text());
+            throw Failure::value("Could not scan the selected folder. " + failure.text());
+        }
         return {"uncertain", Json(), "", false};
     }
 }
@@ -326,10 +332,11 @@ ScanInventory FolderPolicy::scan(const Text &selected, const std::vector<Text> &
     std::map<Text, Text> notes;
     std::vector<Text> allowed, dumps, unentered;
     bool collection = false;
+    long long failed = 0;
     staged(LOG, "Folder classification", [&] {
         log(Level::Info, LOG, "Location: " + where);
         const FolderJudgment chosen = personal(root) ? FolderJudgment{"collection", directory_state(root)}
-                                                     : classify(root, include, "Folder: " + where + ", selected for organizing");
+                                                     : classify(root, include, "Folder: " + where + ", selected for organizing", "", true);
         collection = chosen.role == "collection";
         if (!collection)
             return;
@@ -351,6 +358,8 @@ ScanInventory FolderPolicy::scan(const Text &selected, const std::vector<Text> &
                 const Text relative = relative_to(pending[index], root);
                 notes[relative] = judged[index].what;
                 if (judged[index].role != "collection") {
+                    if (judged[index].state.null())
+                        ++failed;
                     unentered.push_back(relative);
                     continue;
                 }
@@ -373,6 +382,7 @@ ScanInventory FolderPolicy::scan(const Text &selected, const std::vector<Text> &
     staged(LOG, "Native inventory", [&] {
         inventory = Scanner(root, scanner, exclude_patterns, scan_progress, cancelled, 0, allowed).scan();
     });
+    inventory.error_count += failed;
     inventory.authorization = std::move(records);
     inventory.folder_notes = std::move(notes);
     inventory.dumps = std::move(dumps);

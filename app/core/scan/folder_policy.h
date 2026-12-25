@@ -43,7 +43,8 @@ class FolderPolicy {
 public:
     // scanner: the scanner program.
     FolderPolicy(Model &model, Text scanner, Status progress = nullptr, Cancelled cancelled = nullptr, const Text &cache_path = "");
-    FolderJudgment classify(const Text &path, const Included &include = nullptr, const Text &heading = "", const Text &location = "");
+    FolderJudgment classify(const Text &path, const Included &include = nullptr, const Text &heading = "", const Text &location = "",
+                            bool required = false);
     // The files of the selected folder and of every collection below it, with what each of those
     // folders held when it was judged.
     ScanInventory scan(const Text &root, const std::vector<Text> &exclude_patterns = {}, const Progress &scan_progress = nullptr);
