@@ -15,8 +15,10 @@ def glibc_version():
 
 
 def require_supported_platform():
+    if sys.platform == "darwin":
+        return
     if sys.platform not in {"win32", "linux"}:
-        raise RuntimeError("QuickFiles supports only Windows and Linux.")
+        raise RuntimeError("QuickFiles supports Windows, Linux and macOS.")
     if sys.platform == "win32":
         version = sys.getwindowsversion()
         if (version.major, version.build) < (10, MIN_WINDOWS_BUILD):

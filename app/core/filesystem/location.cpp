@@ -72,6 +72,7 @@ Text read_all(const Text &path) {
     return all;
 }
 
+#ifndef __APPLE__
 // The device mounted there, as the system's table of mounts names it.
 Text mounted_device(const Text &mount) {
     Text device;
@@ -106,6 +107,8 @@ bool removable(const Text &device) {
     return false;
 }
 
+#endif
+
 // "a removable drive mounted at /media/usb" for a resolved path on a drive that is not the
 // system's own; nothing for any other path.
 Text drive_of(const Text &path) {
@@ -114,8 +117,10 @@ Text drive_of(const Text &path) {
         mount = parent_of(mount);
     if (mount == "/")
         return "";
+#ifndef __APPLE__
     if (removable(mounted_device(mount)))
         return "a removable drive mounted at " + mount;
+#endif
     if (within(mount, home()) || starts_with(mount, "/home") || starts_with(mount, "/root"))
         return "";
     return "a separate drive mounted at " + mount;

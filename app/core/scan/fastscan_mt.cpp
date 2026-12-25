@@ -3,8 +3,8 @@
 // shared directory queue and buffered, synchronized output. POSIX uses
 // readdir + fstatat + openat, never following links on either platform.
 // Build through: python tools/build_scanner.py
-#if !defined(_WIN32) && !defined(__linux__)
-#error "QuickFiles supports only Windows and Linux"
+#if !defined(_WIN32) && !defined(__linux__) && !defined(__APPLE__)
+#error "QuickFiles supports Windows, Linux and macOS"
 #endif
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -38,6 +38,7 @@
 #include <regex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -149,6 +150,12 @@ static bool valid_name(const std::wstring& name) {
 }
 static bool protected_name(const std::wstring& name) {
     auto n = folded(name);
+#ifdef __APPLE__
+    for (const auto* suffix : {L".app", L".photoslibrary", L".photolibrary", L".bundle", L".icloud"}) {
+        const size_t length = std::wstring_view(suffix).size();
+        if (n.size() >= length && n.compare(n.size() - length, length, suffix) == 0) return true;
+    }
+#endif
     if (n.rfind(L"~$", 0) == 0 || n == L"desktop.ini" || n == L"thumbs.db" ||
         n == L"ehthumbs.db" || n == L"ntuser.ini") return true;
     for (const auto* stem : {L"ntuser.dat", L"usrclass.dat"}) {
@@ -288,7 +295,16 @@ static bool list_directory(const Task& task, std::vector<Item>& items) {
         item.link = S_ISLNK(info.st_mode);
         item.regular = S_ISREG(info.st_mode);
         item.size = item.directory ? 0 : info.st_size;
-        item.modified = double(info.st_mtim.tv_sec) + double(info.st_mtim.tv_nsec) / 1e9;
+#ifdef __APPLE__
+        if (info.st_flags & SF_DATALESS) {
+            ++skipped;
+            continue;
+        }
+        const auto modified = info.st_mtimespec;
+#else
+        const auto modified = info.st_mtim;
+#endif
+        item.modified = double(modified.tv_sec) + double(modified.tv_nsec) / 1e9;
         items.push_back(std::move(item));
     }
     closedir(directory);

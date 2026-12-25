@@ -50,6 +50,8 @@ EarlySettings earlySettings(const QString &appDataDir, const QString &codebase) 
     if (folder.isEmpty()) {
 #ifdef Q_OS_WIN
         folder = qEnvironmentVariable("APPDATA", QDir::homePath() + "/AppData/Roaming") + "/" + APP_DATA_DIR_NAME;
+#elif defined(Q_OS_MACOS)
+        folder = QDir::homePath() + "/Library/Application Support/" + APP_DATA_DIR_NAME;
 #else
         folder = QDir::homePath() + "/.local/share/" + APP_DATA_DIR_NAME;
 #endif

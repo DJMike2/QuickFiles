@@ -54,6 +54,12 @@ Text file_block_reason(const Text &path) {
 
 // Whether a resolved path, in its comparable form, is a protected location.
 bool blocked(const Text &canonical) {
+#ifdef __APPLE__
+    const Text path = casefold(canonical) + "/";
+    for (const Text suffix : {".app/", ".photoslibrary/", ".photolibrary/", ".bundle/", ".icloud/"})
+        if (path.find(suffix) != NONE)
+            return true;
+#endif
     if (WINDOWS) {
         const size_t begin = names_begin(canonical);
         if (EVERY_DRIVE.count(canonical.substr(begin, canonical.find(SEPARATOR, begin) - begin)))
@@ -317,6 +323,10 @@ bool WalkCheck::allowed(const Text &relative, const Text &path) const {
     } catch (const Failure &) {
         // An item that cannot be read is not known to be a link.
     }
+#ifdef __APPLE__
+    if (blocked(comparable(path)))
+        return false;
+#endif
     const Text folder = comparable(relative) + "/";
     for (const Text &prefix : prefixes)
         if (starts_with(folder, prefix))

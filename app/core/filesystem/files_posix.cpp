@@ -1,4 +1,4 @@
-// The file system on Linux: system calls, answered the way Python's os and pathlib answer.
+// The file system on Linux and macOS: system calls, answered the way Python's os and pathlib answer.
 #include "filesystem/files.h"
 #include "text.h"
 
@@ -6,7 +6,11 @@
 #include <fcntl.h>
 #include <pwd.h>
 #include <sys/stat.h>
+#ifdef __APPLE__
+#include <copyfile.h>
+#else
 #include <sys/xattr.h>
+#endif
 #include <unistd.h>
 
 #include <cerrno>
@@ -22,8 +26,16 @@ Info info_from(const struct stat &status) {
     info.device = status.st_dev;
     info.inode = status.st_ino;
     info.size = status.st_size;
-    info.modified = static_cast<long long>(status.st_mtim.tv_sec) * 1000000000LL + status.st_mtim.tv_nsec;
-    info.changed = static_cast<long long>(status.st_ctim.tv_sec) * 1000000000LL + status.st_ctim.tv_nsec;
+#ifdef __APPLE__
+    // A cloud placeholder must never be opened just to classify or compare it.
+    if (status.st_flags & SF_DATALESS)
+        info.mode = 0;
+    const auto modified = status.st_mtimespec, changed = status.st_ctimespec;
+#else
+    const auto modified = status.st_mtim, changed = status.st_ctim;
+#endif
+    info.modified = static_cast<long long>(modified.tv_sec) * 1000000000LL + modified.tv_nsec;
+    info.changed = static_cast<long long>(changed.tv_sec) * 1000000000LL + changed.tv_nsec;
     return info;
 }
 
@@ -102,6 +114,10 @@ struct NewFile {
 
 // The extended attributes a file system keeps with a file, where both sides have them.
 void copy_attributes(const Text &source, const Text &destination) {
+#ifdef __APPLE__
+    if (::copyfile(source.c_str(), destination.c_str(), nullptr, COPYFILE_XATTR) != 0 && errno != ENOTSUP)
+        throw Failure::os(errno, destination);
+#else
     const auto unsupported = [](int error) { return error == ENOTSUP || error == ENODATA || error == EINVAL; };
     Text names(4096, '\0');
     ssize_t listed;
@@ -123,6 +139,7 @@ void copy_attributes(const Text &source, const Text &destination) {
         if (!unsupported(errno) && errno != EPERM && errno != EACCES)
             throw Failure::os(errno, size < 0 ? source : destination);
     }
+#endif
 }
 
 // ---- Path.resolve(), after posixpath.realpath
@@ -381,7 +398,11 @@ void copy_facts(const Text &source, const Text &destination) {
     struct stat status;
     if (::stat(system_path(source), &status) != 0)
         throw Failure::os(errno, source);
+#ifdef __APPLE__
+    const timespec times[2] = {status.st_atimespec, status.st_mtimespec};
+#else
     const timespec times[2] = {status.st_atim, status.st_mtim};
+#endif
     if (::utimensat(AT_FDCWD, system_path(destination), times, 0) != 0)
         throw Failure::os(errno, destination);
     copy_attributes(source, destination);
@@ -421,8 +442,13 @@ Text normcase(const Text &value) {
 Reader::Reader(const Text &path, bool sequential) : path(path), handle(::open(system_path(path), O_RDONLY | O_CLOEXEC)) {
     if (handle < 0)
         throw Failure::os(errno, path);
+#ifdef __APPLE__
+    if (sequential)
+        ::fcntl(handle, F_RDAHEAD, 1);
+#else
     if (sequential)
         ::posix_fadvise(handle, 0, 0, POSIX_FADV_SEQUENTIAL);
+#endif
 }
 
 Reader::~Reader() {
