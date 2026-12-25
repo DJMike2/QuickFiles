@@ -10,7 +10,9 @@ import sys
 import sysconfig
 
 ROOT = Path(__file__).resolve().parent.parent
-DIST = ROOT / "dist" / "QuickFiles"
+MAC = sys.platform == "darwin"
+BUNDLE = ROOT / "dist" / "QuickFiles.app"
+DIST = BUNDLE / "Contents/Resources" if MAC else ROOT / "dist/QuickFiles"
 WINDOWS = sys.platform == "win32"
 # Parts of the standard library a packaged program never uses.
 UNUSED = shutil.ignore_patterns("__pycache__", "site-packages", "dist-packages", "test", "tests", "idlelib", "tkinter",
@@ -28,7 +30,8 @@ def copy_backend():
     shutil.copytree(ROOT / "app" / "ui" / "themes", DIST / "app" / "ui" / "themes")
     # The core's module and the PDF library it loads from beside itself.
     (DIST / "app" / "core").mkdir(parents=True, exist_ok=True)
-    for name in ("api" + sysconfig.get_config_var("EXT_SUFFIX"), "pdfium.dll" if WINDOWS else "libpdfium.so"):
+    pdfium = {"darwin": "libpdfium.dylib", "win32": "pdfium.dll"}.get(sys.platform, "libpdfium.so")
+    for name in ("api" + sysconfig.get_config_var("EXT_SUFFIX"), pdfium):
         shutil.copy2(ROOT / "app" / "core" / name, DIST / "app" / "core" / name)
     tools = Path("app/core/scan/bin")
     (DIST / tools).mkdir(parents=True, exist_ok=True)
@@ -54,8 +57,9 @@ def copy_python():
         shutil.copytree(base / "Lib", home / "Lib", ignore=UNUSED)
     else:
         (home / "lib").mkdir(parents=True)
-        library = Path(sysconfig.get_config_var("LIBDIR")) / sysconfig.get_config_var("INSTSONAME")
-        shutil.copy2(library, home / "lib" / library.name)
+        if not MAC:
+            library = Path(sysconfig.get_config_var("LIBDIR")) / sysconfig.get_config_var("INSTSONAME")
+            shutil.copy2(library, home / "lib" / library.name)
         shutil.copytree(sysconfig.get_path("stdlib"), home / "lib" / f"python{version}", ignore=UNUSED)
     subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-compile", "--target", str(home / "site-packages"),
                     "-r", str(ROOT / "requirements.txt")], check=True)
@@ -94,12 +98,17 @@ def copy_qt(qt):
 
 def main():
     qt = Path(sys.argv[1]).resolve()
-    shutil.rmtree(DIST, ignore_errors=True)
+    shutil.rmtree(BUNDLE if MAC else DIST, ignore_errors=True)
     DIST.mkdir(parents=True)
-    program = ROOT / "build" / "ui" / ("quickfiles.exe" if WINDOWS else "quickfiles")
-    shutil.copy2(program, DIST / ("QuickFiles.exe" if WINDOWS else "QuickFiles"))
     copy_backend()
     copy_python()
+    if MAC:
+        from macos import package
+        shutil.copy2(ROOT / "LICENSE", DIST / "LICENSE")
+        print(package(ROOT, DIST, qt))
+        return
+    program = ROOT / "build" / "ui" / ("quickfiles.exe" if WINDOWS else "quickfiles")
+    shutil.copy2(program, DIST / ("QuickFiles.exe" if WINDOWS else "QuickFiles"))
     copy_qt(qt)
     print(DIST)
 
