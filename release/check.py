@@ -27,6 +27,26 @@ def _pdf(text):
     return data + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, table)
 
 
+def _check_mac_destinations(files, first, second):
+    from app.core import api
+
+    validator = api.Validator(files)
+    snapshot = {".": api.directory_state(files)}
+
+    def conflict(left, right):
+        actions = [api.PlanAction("move", source.name, target, target.split("/")[0])
+                   for source, target in ((first, left), (second, right))]
+        plan = api.OrganizationPlan(str(files), actions, authorization=snapshot)
+        return bool(validator.validate_plan(plan).rejected_actions)
+
+    # Use the test volume's actual behavior, including on case-sensitive APFS.
+    ignores_case = (files / second.name.lower()).exists()
+    assert conflict("Travel/Report.txt", "Travel/report.txt") == ignores_case
+    assert conflict("Travel/one.txt", "travel/two.txt") == ignores_case
+    assert conflict("Travel/café.txt", "Travel/cafe\u0301.txt")
+    assert not conflict("Travel/one.txt", "Travel/two.txt")
+
+
 def _check_mac_files(root):
     from app.core import api
 
@@ -53,6 +73,7 @@ def _check_mac_files(root):
     source.write_text("Travel")
     inventory = api.Scanner(files).scan()
     assert {entry.rel_path for entry in inventory.entries} == {source.name, document.name}
+    _check_mac_destinations(files, source, document)
     journal = api.Journal(root / "journal.db")
     try:
         action = api.PlanAction("move", source.name, "Travel/" + source.name, "Travel")
