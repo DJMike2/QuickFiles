@@ -1,0 +1,187 @@
+{
+  "date_utc": "2026-12-26",
+  "engine": "llama.cpp b12911",
+  "model": "Qwen3.5-4B Q6_K",
+  "model_sha256": "5a5bc7a3f9375b395e9f81fb69109038cf160c84606b8192f13cbb8355ca59f2",
+  "projector_sha256": "659b59dd44b73b1cd34af6cc424669484b06dc80f4340adf8ea84ad776eef813",
+  "threads": 4,
+  "context_tokens": 8192,
+  "temperature": 0,
+  "seed": 42,
+  "prompt_cache": true,
+  "descriptions_per_batch": 8,
+  "units": "One entry per timed batch. Seconds include prompt processing and requests, excluding server startup and warmup. Divide completion_tokens by seconds in each round before taking the median rate.",
+  "windows": {
+    "cpu": "AMD Ryzen 9 7900X",
+    "gpu": "NVIDIA GeForce RTX 4070 Ti 12 GB",
+    "cuda_toolkit": "12.8.1",
+    "median_gpu_clock_mhz": 2805,
+    "engine_patches": {
+      "previous": "6ca6c5b",
+      "portable": "1f4c851"
+    },
+    "servers": {
+      "installed": "Setup AI b12911, Clang 22.1.8",
+      "previous": "Pre-port patches built on Windows, MSVC 19.41",
+      "portable": "Cross-platform patches built on Windows, MSVC 19.41"
+    },
+    "order": "Installed, previous (CUDA only), portable in the first round. Reverse in each subsequent round. One request at a time, then four concurrent requests for CUDA.",
+    "results": [
+      {
+        "backend": "cuda",
+        "server": "installed",
+        "concurrency": 1,
+        "valid_descriptions": 64,
+        "seconds": [3.5309906, 3.5242414, 3.4493021, 3.5964142, 3.4819601, 3.5015139, 3.4855711, 3.5148385],
+        "completion_tokens": [490, 490, 490, 490, 490, 490, 490, 490],
+        "answers_matching_portable": 40
+      },
+      {
+        "backend": "cuda",
+        "server": "previous",
+        "concurrency": 1,
+        "valid_descriptions": 64,
+        "seconds": [1.7631956, 1.7411442, 1.786905, 1.7376245, 1.7803684, 1.7644465, 1.7056353, 1.7169771],
+        "completion_tokens": [510, 510, 510, 510, 510, 510, 510, 510],
+        "answers_matching_portable": 64
+      },
+      {
+        "backend": "cuda",
+        "server": "portable",
+        "concurrency": 1,
+        "valid_descriptions": 64,
+        "seconds": [1.7741957, 1.7086456, 1.7147181, 1.7148777, 1.7486551, 1.7615819, 1.7401537, 1.7538876],
+        "completion_tokens": [510, 510, 510, 510, 510, 510, 510, 510]
+      },
+      {
+        "backend": "cuda",
+        "server": "installed",
+        "concurrency": 4,
+        "valid_descriptions": 64,
+        "seconds": [1.8325457, 1.8198224, 1.864518, 1.8631025, 1.8547069, 1.863733, 1.8586805, 1.818471],
+        "completion_tokens": [510, 510, 510, 510, 510, 509, 510, 510],
+        "answers_matching_portable": 49
+      },
+      {
+        "backend": "cuda",
+        "server": "previous",
+        "concurrency": 4,
+        "valid_descriptions": 64,
+        "seconds": [0.7377923, 0.7428161, 0.728427, 0.7381275, 0.8136868, 0.7592552, 0.799983, 0.7428529],
+        "completion_tokens": [500, 500, 495, 500, 515, 490, 505, 500],
+        "answers_matching_portable": 58
+      },
+      {
+        "backend": "cuda",
+        "server": "portable",
+        "concurrency": 4,
+        "valid_descriptions": 64,
+        "seconds": [0.804809, 0.7158615, 0.7425449, 0.7410191, 0.7421591, 0.7304002, 0.7439082, 0.7400657],
+        "completion_tokens": [505, 495, 500, 500, 500, 490, 500, 490]
+      },
+      {
+        "backend": "cpu",
+        "server": "installed",
+        "concurrency": 1,
+        "valid_descriptions": 16,
+        "seconds": [55.8665587, 55.7184616],
+        "completion_tokens": [490, 490],
+        "answers_matching_portable": 12
+      },
+      {
+        "backend": "cpu",
+        "server": "portable",
+        "concurrency": 1,
+        "valid_descriptions": 16,
+        "seconds": [36.4052585, 37.023178],
+        "completion_tokens": [495, 495]
+      }
+    ],
+    "repeat": {
+      "date_utc": "2026-12-26",
+      "order": "PowerShell guide, alternating installed and portable CUDA builds. The portable CPU ran once separately. These checks are excluded from the original medians.",
+      "results": [
+        {
+          "backend": "cuda",
+          "server": "installed",
+          "concurrency": 1,
+          "valid_descriptions": 64,
+          "seconds": [3.6306643, 3.5914689, 3.5766648, 3.5682439, 3.5564558, 3.5136851, 3.5821913, 3.6077936],
+          "completion_tokens": [490, 490, 490, 490, 490, 490, 490, 490]
+        },
+        {
+          "backend": "cuda",
+          "server": "portable",
+          "concurrency": 1,
+          "valid_descriptions": 64,
+          "seconds": [1.766799, 1.7632519, 1.7887582, 1.7891433, 1.7501982, 1.7675313, 1.7946202, 1.7456005],
+          "completion_tokens": [510, 510, 510, 510, 510, 510, 510, 510]
+        },
+        {
+          "backend": "cuda",
+          "server": "installed",
+          "concurrency": 4,
+          "valid_descriptions": 64,
+          "seconds": [1.8826186, 1.8890327, 1.8419753, 1.8895956, 1.8384529, 1.8816566, 1.8834544, 1.8710132],
+          "completion_tokens": [510, 510, 490, 510, 510, 510, 520, 510]
+        },
+        {
+          "backend": "cuda",
+          "server": "portable",
+          "concurrency": 4,
+          "valid_descriptions": 64,
+          "seconds": [0.8091248, 0.8114002, 0.8070138, 0.7648774, 0.8181661, 0.7450944, 0.7962279, 0.8394993],
+          "completion_tokens": [515, 515, 515, 500, 505, 500, 510, 515]
+        },
+        {
+          "backend": "cpu",
+          "server": "portable",
+          "concurrency": 1,
+          "valid_descriptions": 8,
+          "seconds": [36.4710886],
+          "completion_tokens": [495]
+        }
+      ]
+    }
+  },
+  "github_actions": {
+    "concurrency": 1,
+    "order": "One round per runner. On Apple silicon the CPU variant ran first, then Metal with the same executable.",
+    "results": [
+      {
+        "runner": "ubuntu-24.04",
+        "backend": "cpu",
+        "valid_descriptions": 8,
+        "seconds": 100.4298571,
+        "completion_tokens": 495,
+        "job": "https://github.com/DJMike2/QuickFiles/actions/runs/51887638290/job/160421393641"
+      },
+      {
+        "runner": "macos-15-intel",
+        "backend": "cpu",
+        "valid_descriptions": 8,
+        "seconds": 209.4158695,
+        "completion_tokens": 505,
+        "job": "https://github.com/DJMike2/QuickFiles/actions/runs/51887638290/job/160421393447"
+      },
+      {
+        "runner": "macos-15",
+        "backend": "cpu",
+        "valid_descriptions": 8,
+        "seconds": 600.7068256,
+        "completion_tokens": 495,
+        "job": "https://github.com/DJMike2/QuickFiles/actions/runs/51890821965/job/160440831054",
+        "gpu_layers": 0
+      },
+      {
+        "runner": "macos-15",
+        "backend": "metal",
+        "valid_descriptions": 8,
+        "seconds": 816.8963895,
+        "completion_tokens": 490,
+        "job": "https://github.com/DJMike2/QuickFiles/actions/runs/51890821965/job/160440831054",
+        "gpu_layers": 34
+      }
+    ]
+  }
+}

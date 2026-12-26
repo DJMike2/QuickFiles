@@ -2,6 +2,66 @@
 
 [Organizer guide](organizer-process.md) · [Setup](../README.md#get-started)
 
+## Portable inference, 26 December 2026
+
+**Eight file descriptions took 0.742–0.808 s on Windows with four concurrent CUDA requests.**
+Across two sets of eight rounds, the portable build reduced median time by **57–60%** against Setup AI.
+The [full Downloads preview](#downloads-preview-24-december-2026) measures the entire organizer separately.
+
+### Windows desktop
+
+Ryzen 9 7900X · RTX 4070 Ti 12 GB · Qwen3.5-4B Q6_K · llama.cpp b12911
+
+| Backend | Concurrent requests | Installed | Previous patches | Portable | Time saved vs installed | Portable output tokens/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CUDA | 4 | 1.857 s | 0.743 s | **0.742 s** | **60.1%** | 672.74 |
+| CUDA | 1 | 3.508 s | 1.752 s | **1.744 s** | **50.3%** | 292.37 |
+| CPU | 1 | 55.79 s | — | **36.71 s** | **34.2%** | 13.48 |
+
+**Portability cost.** Both patched CUDA builds ran on the same Windows PC with MSVC 19.41,
+CUDA 12.8.1 and up to eight draft tokens. The previous build used the original Linux patches.
+Their median batch times differed by less than 0.5%. The installed Clang build used the standard
+draft settings, so the larger savings above include earlier optimizations and build differences.
+
+**Method.** Each run used the [same eight synthetic text prompts](../tools/benchmark_llama.py),
+four inference threads, an 8,192-token context, temperature zero and prompt caching. The server
+was warmed before timing. The table gives medians over eight CUDA rounds and two CPU rounds.
+Server order reversed each round. The median GPU clock was 2,805 MHz for each CUDA variant.
+
+- The four-request portable batches ranged from 0.716 to 0.805 s. The installed range was 1.818 to 1.865 s.
+- Throughput counts all output tokens per second of batch wall time, including prompt processing and HTTP overhead.
+- All 416 timed responses in this comparison passed schema validation. The two patched builds returned matching answers
+  for 64/64 sequential and 58/64 concurrent descriptions. Correctness of the proposed names was not graded.
+
+**Repeat using the [PowerShell instructions](../tools/llama/README.md#windows-cuda).**
+The second run compared just the installed and portable servers. All 256 responses passed validation.
+
+| CUDA requests | Installed | Portable | Time saved | Portable output tokens/s |
+| --- | ---: | ---: | ---: | ---: |
+| Four concurrent | 1.882 s | **0.808 s** | **57.1%** | 637.32 |
+| One at a time | 3.579 s | **1.767 s** | **50.6%** | 288.60 |
+
+A separate Windows CPU check took 36.47 s for eight valid descriptions on the portable server.
+
+### Hosted compatibility checks
+
+One warm batch of eight sequential descriptions per backend. Each row links to its job log.
+Different runners have different hardware, so compare backends only within the same job.
+
+| Runner | Backend | Batch time | Output tokens/s | Valid answers |
+| --- | --- | ---: | ---: | ---: |
+| [Ubuntu 24.04 x64](https://github.com/DJMike2/QuickFiles/actions/runs/51887638290/job/160421393641) | CPU | 100.43 s | 4.93 | 8/8 |
+| [macOS 15 Intel](https://github.com/DJMike2/QuickFiles/actions/runs/51887638290/job/160421393447) | CPU | 209.42 s | 2.41 | 8/8 |
+| [macOS 15 arm64](https://github.com/DJMike2/QuickFiles/actions/runs/51890821965/job/160440831054) | CPU | 600.71 s | 0.82 | 8/8 |
+| [macOS 15 arm64](https://github.com/DJMike2/QuickFiles/actions/runs/51890821965/job/160440831054) | Metal | 816.90 s | 0.60 | 8/8 |
+
+**Apple silicon.** The same executable ran first on CPU, then on Metal. The virtual Mac had
+three logical CPUs and 7 GiB of memory. Metal took 36.0% longer on its Apple Paravirtual GPU.
+All 34 layers were offloaded, but the device lacked SIMD-group matrix multiplication and
+the server reported unsupported Flash Attention. Use a physical Mac to assess native Metal speed.
+
+[Per-round timings and token counts](inference-benchmarks.json) · [Build and repeat the comparison](../tools/llama/README.md#repeat-the-benchmarks)
+
 ## Downloads preview, 24 December 2026
 
 **10m 14s → 3m 39s** on 308 files, including 111 PDFs. The second build combined
