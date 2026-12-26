@@ -158,10 +158,10 @@ def _run_checks(engine):
         output = subprocess.check_output([str(worker)], input=request, timeout=15,
                                          creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
         assert output == b"PDF1 32\nQuickFiles compatibility check\n\nPDF1 8\nSecond\n\n"
-        assert pdf_layout(files / "document.pdf") == {"images": 0, "shapes": 0, "image_coverage": 0}
+        assert pdf_layout(document_path) == {"images": 0, "shapes": 0, "image_coverage": 0}
         Image.new("RGB", (32, 32), "white").save(files / "picture.png")
         assert image_frame(files / "picture.png").startswith(b"\xff\xd8")
-        assert scanned_page(files / "document.pdf").startswith(b"\xff\xd8")
+        assert scanned_page(document_path).startswith(b"\xff\xd8")
         project = files / "project"
         (project / ".git").mkdir(parents=True)
         (project / "keep.txt").write_text("Protected project file", encoding="utf-8")
@@ -193,7 +193,9 @@ def _run_checks(engine):
         try:
             context = AppContext(config)
             try:
-                themes = Path(__file__).resolve().parent.parent / "app" / "ui" / "themes"
+                resources = Path(__file__).resolve().parent.parent
+                assert (resources / "LICENSE").is_file()
+                themes = resources / "app" / "ui" / "themes"
                 for theme in ("light", "dark"):
                     assert (themes / (theme + ".qss")).is_file()
             finally:

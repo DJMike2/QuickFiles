@@ -23,6 +23,7 @@ QT_PLUGINS = ("platforms", "platforminputcontexts", "platformthemes", "xcbglinte
 
 
 def copy_backend():
+    shutil.copy2(ROOT / "LICENSE", DIST / "LICENSE")
     for path in (ROOT / "app").rglob("*.py"):
         target = DIST / path.relative_to(ROOT)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -89,10 +90,14 @@ def copy_qt(qt):
     while pending:
         listed = subprocess.run(["ldd", str(pending.pop())], capture_output=True, text=True).stdout
         for line in listed.splitlines():
-            name = line.split()[0] if line.split() else ""
-            if (qt / "lib" / name).is_file() and not (DIST / "lib" / name).exists():
-                shutil.copy2(qt / "lib" / name, DIST / "lib" / name)
-                pending.append(DIST / "lib" / name)
+            fields = line.split()
+            if not fields or "/" in fields[0]:
+                continue
+            source = qt / "lib" / fields[0]
+            target = DIST / "lib" / fields[0]
+            if source.is_file() and not target.exists():
+                shutil.copy2(source, target)
+                pending.append(target)
     (DIST / "qt.conf").write_text("[Paths]\nPrefix = .\n")
 
 
@@ -107,7 +112,6 @@ def main():
     copy_backend()
     copy_python()
     if MAC:
-        shutil.copy2(ROOT / "LICENSE", DIST / "LICENSE")
         print(package(DIST))
         return
     program = ROOT / "build" / "ui" / ("quickfiles.exe" if WINDOWS else "quickfiles")

@@ -77,9 +77,6 @@ jobs:
       - name: Package QuickFiles
         run: python release/package.py "${{ steps.qt.outputs.folder }}"
 
-      - name: Include project license
-        run: python -c "import shutil; shutil.copy2('LICENSE', 'dist/QuickFiles/LICENSE')"
-
       - name: Sign Windows executable
         if: runner.os == 'Windows'
         shell: pwsh
