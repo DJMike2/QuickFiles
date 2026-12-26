@@ -7,13 +7,12 @@
 
 struct sqlite3;
 
-// A parameter that is stored as it is, a BLOB: bytes that are no text.
+// Bind these bytes as a SQLite BLOB, preserving embedded nulls.
 struct Bytes {
     Text data;
 };
 
-// A value in a row, or a parameter of a statement: NULL, an integer, a real, a text or bytes. A row
-// gives text and bytes alike as Text.
+// Result rows return both TEXT and BLOB as Text. Bytes only distinguishes bound parameters.
 using Value = std::variant<std::monostate, long long, double, Text, Bytes>;
 using Row = std::vector<Value>;
 
