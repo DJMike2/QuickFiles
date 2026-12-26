@@ -1,20 +1,21 @@
 --- a/src/models/qwen35.cpp
 +++ b/src/models/qwen35.cpp
-@@ -1,4 +1,6 @@
+@@ -1,4 +1,7 @@
  #include "models.h"
++#include <cstring>
 +#include "llama-kv-cache.h"
 +#include "draft-projection.h"
  #include "llama-memory-recurrent.h"
 
  void llama_model_qwen35::load_arch_hparams(llama_model_loader & ml) {
-@@ -510,6 +512,41 @@
+@@ -510,6 +513,42 @@
  }
 
  // LLM_GRAPH_TYPE_DECODER_MTP draft head for Qwen3.5/3.6 dense series
 +thread_local bool quickfiles_drafting_file = false;
 +thread_local bool quickfiles_draft_ids = false;
 +thread_local const proposal::Projection * proposal::active = nullptr;
-+thread_local bool proposal::mapped = false;
++thread_local int proposal::id_width = 0;
 +
 +// Graph shape depends on which requests are drafting. Prevent reuse across
 +// a change of mode, including transitions from regular to file requests.
@@ -23,8 +24,10 @@
 +    const bool ids = quickfiles_draft_ids;
 +    const int extra = proposal::active ? proposal::active->rows : 0;
 +public:
++    int id_width = 0;
 +    ggml_tensor *table = nullptr;
 +    void set_input(const llama_ubatch *ub) override {
++        proposal::id_width = id_width;
 +        if (table) {
 +            GGML_ASSERT(proposal::active && extra == proposal::active->rows);
 +            std::array<int, proposal::size * proposal::max_files> ids;
@@ -36,7 +39,6 @@
 +            }
 +            GGML_ASSERT(ggml_nelements(table) == count * extra);
 +            ggml_backend_tensor_set(table, ids.data(), 0, ggml_nbytes(table));
-+            proposal::mapped = true;
 +        }
 +        GGML_ASSERT(file == quickfiles_drafting_file);
 +    }
@@ -49,7 +51,7 @@
  llama_model_qwen35::graph_mtp::graph_mtp(const llm_graph_params & params)
      : llm_graph_context(params) {
      GGML_ASSERT(hparams.n_layer_nextn > 0 && "QWEN35 MTP requires n_layer_nextn > 0");
-@@ -566,9 +603,16 @@
+@@ -566,9 +605,16 @@
      res->add_input(std::move(inp));
 
      ggml_tensor * inp_pos     = build_inp_pos();
@@ -67,7 +69,7 @@
 
      ggml_tensor * h_norm = build_norm(h_embd, layer.nextn.hnorm, nullptr, LLM_NORM_RMS, il);
      cb(h_norm, "mtp_hnorm", il);
-@@ -620,6 +664,15 @@
+@@ -620,6 +666,15 @@
      Qcur = build_rope(Qcur, inp_pos, il);
      Kcur = build_rope(Kcur, inp_pos, il);
 
@@ -83,7 +85,7 @@
      const float kq_scale = hparams.f_attention_scale == 0.0f
              ? 1.0f / sqrtf(float(n_embd_head)) : hparams.f_attention_scale;
 
-@@ -664,7 +717,68 @@
+@@ -664,7 +719,75 @@
 
      ggml_tensor * head_w = layer.nextn.shared_head_head ? layer.nextn.shared_head_head : model.output;
      GGML_ASSERT(head_w && "QWEN35 MTP: missing LM head (nextn.shared_head_head or model.output)");
@@ -100,7 +102,13 @@
 +        mode = input.get();
 +        res->add_input(std::move(input));
 +    }
-+    if (rows >= 4096 && rows % 256 == 0 && rows < head_w->ne[1] && n_outputs > 0 &&
++    // A partial offload can leave the head on the CPU. Exclude split buffers
++    // and weights that require transforms from the normal projection.
++    const auto buft = rows && head_w->buffer ? ggml_backend_buffer_get_type(head_w->buffer) : nullptr;
++    const auto dev = buft ? ggml_backend_buft_get_device(buft) : nullptr;
++    if (dev && buft == ggml_backend_dev_buffer_type(dev) && std::strncmp(ggml_backend_dev_name(dev), "CUDA", 4) == 0 &&
++            n_outputs > 0 && head_w->type == GGML_TYPE_Q6_K && !get_weight_scale(head_w) && !get_input_scale(head_w) &&
++            (!hdmd || !hdmd->rot.count(head_w)) && !prec_policy.prec_acc.count(head_w) && !prec_policy.prec_src1.count(head_w) &&
 +            !cparams.training && !cparams.pipeline_parallel && !cparams.cb_eval &&
 +            (!loras || loras->empty()) && ggml_is_contiguous(head_w) && ggml_is_matrix(head_w)) {
 +        auto * slice = ggml_view_2d(ctx0, head_w, head_w->ne[0], rows, head_w->nb[1], 0);
@@ -132,6 +140,7 @@
 +                auto * extra = ggml_mul_mat(ctx0, blocks, columns);
 +                scores = ggml_concat(ctx0, scores, ggml_reshape_2d(ctx0, extra, n, n_outputs), 0);
 +            }
++            mode->id_width = int(scores->ne[0]);
 +            auto * ids = ggml_top_k(ctx0, scores, 1);
 +            ggml_set_name(ids, "qf_draft_ids");
 +            res->t_sampled = { ids };
@@ -216,15 +225,15 @@
 +        struct DraftMode {
 +            bool prev = quickfiles_draft_ids;
 +            const proposal::Projection * table = proposal::active;
-+            bool mapped = proposal::mapped;
++            int width = proposal::id_width;
 +            ~DraftMode() {
 +                quickfiles_draft_ids = prev;
 +                proposal::active = table;
-+                proposal::mapped = mapped;
++                proposal::id_width = width;
 +            }
 +        } mode;
 +        proposal::active = nullptr;
-+        proposal::mapped = false;
++        proposal::id_width = 0;
 +        quickfiles_draft_ids = quickfiles_drafting_file && !params.probabilistic && params.p_min == 0 &&
 +                !chain_heads && !is_mem_shared &&
 +                std::all_of(backend_chains.begin(), backend_chains.end(), [](auto * p) { return p != nullptr; });
@@ -272,11 +281,11 @@
                  llama_set_nextn_layer_offset(ctx_dft, i);
              }
 
-+            proposal::mapped = false;
++            proposal::id_width = 0;
              int ret = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
              if (ret != 0) {
                  SPC_ERR("llama_process[%d] returned %d\n", i, ret);
-@@ -2322,26 +2374,22 @@
+@@ -2322,26 +2374,28 @@
 
                  auto * smpl = smpls[seq_id].get();
 
@@ -304,6 +313,12 @@
 +                ctx_dft->sync_output();
 +                llama_token id = quickfiles_draft_ids ? ctx_dft->get_sampled_token_ith(i_last[seq_id]) : LLAMA_TOKEN_NULL;
 +                const llama_token_data_array * cur_p = nullptr;
++                // An ID-only graph has no logits for a second sampling attempt.
++                if (proposal::id_width && (id < 0 || id >= proposal::id_width)) {
++                    drafting[seq_id] = false;
++                    --n_drafting;
++                    continue;
++                }
 +                if (id == LLAMA_TOKEN_NULL) {
 +                    const llama_token sampled = common_sampler_sample(smpl, ctx_dft, i_last[seq_id], true);
 +                    cur_p = common_sampler_get_candidates(smpl, true);
@@ -313,13 +328,13 @@
 +                        n_drafting--;
 +                        continue;
 +                    }
-+                } else if (proposal::mapped) {
++                } else if (proposal::id_width && proposal::active) {
 +                    GGML_ASSERT(proposal::active && table.slots[seq_id]);
 +                    id = table.slots[seq_id]->token(id);
                  }
 
                  common_sampler_accept(smpl, id, true);
-@@ -2352,15 +2400,21 @@
+@@ -2352,15 +2406,26 @@
                  result.push_back(id);
 
                  if (dp.result_q) {
@@ -339,10 +354,15 @@
                  }
 
 +                const float * h_row = ctx_dft->get_embeddings_nextn_ith(i_last[seq_id]);
++                if (!h_row) {
++                    drafting[seq_id] = false;
++                    --n_drafting;
++                    continue;
++                }
                  if (chain_heads) {
                      // ref: https://github.com/ggml-org/llama.cpp/pull/24340#discussion_r3448031546
                      chain_h[seq_id].insert(chain_h[seq_id].end(), h_row, h_row + n_embd);
-@@ -2405,6 +2459,7 @@
+@@ -2405,6 +2470,7 @@
              if (dp.result->size() < (size_t) params.n_min) {
                  dp.result->clear();
              }
@@ -350,7 +370,7 @@
          }
      }
 
-@@ -2413,6 +2468,7 @@
+@@ -2413,6 +2479,7 @@
              return;
          }
 
@@ -477,14 +497,15 @@
          spec.reset();
          spec_init.reset();
 
-@@ -1323,7 +1421,16 @@
+@@ -1323,7 +1421,17 @@
              params_base.load_progress_callback_user_data = &load_progress_text;
          }
 
 +        // Reserve a memory ID in both contexts, then restore the original slot count.
 +        const int clients = params_base.n_parallel;
 +        const bool reserve = params_base.kv_unified && spec_mtp && !has_draft &&
-+                params_base.n_ctx_checkpoints == 0 && !params_base.embedding &&
++                params_base.n_ctx_checkpoints == 0 && !params_base.embedding && !params_base.speculative.has_synth() &&
++                params_base.n_outputs_max > clients && params_base.n_batch > clients &&
 +                std::all_of(params_base.speculative.types.begin(), params_base.speculative.types.end(), [](auto type) {
 +                    return type == COMMON_SPECULATIVE_TYPE_NONE || type == COMMON_SPECULATIVE_TYPE_DRAFT_MTP;
 +                }) && clients > 0 && clients <= proposal::max_files && size_t(clients) < llama_max_parallel_sequences();
@@ -494,7 +515,7 @@
 
          model_tgt = llama_init->model();
          ctx_tgt   = llama_init->context();
-@@ -1358,6 +1465,7 @@
+@@ -1358,6 +1466,7 @@
 
              {
                  common_params params_dft = common_base_params_to_speculative(params_base);
@@ -502,7 +523,7 @@
 
                  // progress callback
                  params_dft.load_progress_callback           = load_progress_callback;
-@@ -1504,6 +1612,12 @@
+@@ -1504,6 +1613,12 @@
              SRV_TRC("%s", "speculative decoding will use checkpoints\n");
          }
 
@@ -515,7 +536,7 @@
          // setup slots
          SRV_INF("initializing, n_slots = %d, n_ctx_slot = %d, kv_unified = '%s'\n",
                  params_base.n_parallel, n_ctx_slot(), params_base.kv_unified ? "true" : "false");
-@@ -1537,6 +1651,7 @@
+@@ -1537,6 +1652,7 @@
              model_dft = nullptr;
          }
 
@@ -523,7 +544,7 @@
          if (!spec && params_base.speculative.has_synth()) {
              SRV_ERR("%s", "synthetic acceptance requires an initialized speculative decoding context\n");
              return false;
-@@ -3868,7 +3983,13 @@
+@@ -3868,7 +3984,13 @@
                              slot.spec_ckpt.update_dft(ctx_dft, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
                          }
 
@@ -538,7 +559,7 @@
 
                          const bool spec_reject = slot.use_spec_rejection();
 
-@@ -3893,6 +4014,24 @@
+@@ -3893,6 +4015,25 @@
          // generate the actual drafts (if any)
          if (!drafting.empty()) {
              queue_tasks.yield_to_queue([&]() {
@@ -547,7 +568,8 @@
 +                    bool saved = quickfiles_drafting_file;
 +                    ~draft_scope() { quickfiles_drafting_file = saved; }
 +                } scope;
-+                quickfiles_drafting_file = std::all_of(drafting.begin(), drafting.end(), [](const server_slot * s) {
++                quickfiles_drafting_file = !params_base.speculative.has_synth() &&
++                    std::all_of(drafting.begin(), drafting.end(), [](const server_slot * s) {
 +                    const auto & task = *s->task;
 +                    if (task.type != SERVER_TASK_TYPE_COMPLETION || task.params.n_predict != 220 ||
 +                        task.params.sampling.temp != 0.0f || !s->lora.empty() || task.is_parent() || task.is_child()) {
@@ -563,7 +585,7 @@
                  common_speculative_draft(spec.get());
              });
          }
-@@ -3957,6 +4096,9 @@
+@@ -3957,6 +4098,9 @@
          auto & alora_scale       = batch.alora_scale;
          auto & alora_disabled_id = batch.alora_disabled_id;
 
@@ -573,7 +595,7 @@
          // next, batch any pending prompts without exceeding n_batch
          if (params_base.cont_batching || batch.size() == 0) {
              bool add_ok = true; // false means the batch is full, skip remaining slots
-@@ -3991,6 +4133,7 @@
+@@ -3991,6 +4135,7 @@
                  if (slot.state == SLOT_STATE_PROCESSING_PROMPT || slot.state == SLOT_STATE_STARTED) {
                      const auto & input_tokens = slot.task->tokens;
 
@@ -581,7 +603,7 @@
                      // used to determine the number of tokens added to the batch for the current slot
                      const auto n_tokens_prev = batch.size();
 
-@@ -4270,6 +4413,7 @@
+@@ -4270,6 +4415,7 @@
                              }
                          }
 
@@ -589,7 +611,7 @@
                          // [TAG_PROMPT_LOGITS]
                          if (n_past == slot.task->n_tokens() && n_past > 0) {
                              SLT_WRN(slot, "need to evaluate at least 1 token for each active slot (n_past = %d, task.n_tokens() = %d)\n", n_past, slot.task->n_tokens());
-@@ -4428,6 +4572,7 @@
+@@ -4428,6 +4574,7 @@
                              break; // end of text chunk
                          }
 
@@ -597,11 +619,14 @@
                          // stop at the end of the shared prefix, the children are started from this state
                          if (wait_shared && slot.prompt.n_tokens() == slot.task->n_tokens_shared) {
                              break;
-@@ -4707,6 +4852,7 @@
+@@ -4707,6 +4854,10 @@
                  }
              }
 
-+            drop_listing();
++            if (!listing.prefix.empty()) {
++                drop_listing();
++                return false; // Retry once with the space released by the cached prefix.
++            }
              // retry with half the batch size to try to find a free slot in the KV cache
              if (!try_clear_idle_slots()) {
                  n_batch /= 2;

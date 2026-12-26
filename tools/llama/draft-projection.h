@@ -53,5 +53,6 @@ struct Projection {
     }
 };
 extern thread_local const Projection *active;
-extern thread_local bool mapped;
+// Zero when the graph supplies ordinary logits instead of a single draft ID.
+extern thread_local int id_width;
 } // namespace proposal
