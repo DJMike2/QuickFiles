@@ -87,9 +87,9 @@ def run_variant(args, variant, round_index, output):
                     'top_p': .8, 'top_k': 20, 'min_p': 0,
                     'chat_template_kwargs': {'enable_thinking': False},
                     'cache_prompt': args.cache_prompt, 'json_schema': FILE_SCHEMA}
-                start = time.monotonic()
+                start = time.perf_counter()
                 response = request(server.port, 'v1/chat/completions', payload)
-                elapsed = time.monotonic() - start
+                elapsed = time.perf_counter() - start
                 choice = response['choices'][0]
                 valid = (choice['finish_reason'] == 'stop'
                          and not choice['message'].get('reasoning_content')
@@ -103,10 +103,11 @@ def run_variant(args, variant, round_index, output):
             with ThreadPoolExecutor(args.concurrency) as pool:
                 list(pool.map(complete, warmups))
             for concurrency in sorted({1, args.concurrency}):
-                started = time.monotonic()
+                # On Windows Python 3.12, monotonic() can tick only every 15.6 ms.
+                started = time.perf_counter()
                 with ThreadPoolExecutor(concurrency) as pool:
                     results = list(pool.map(complete, CASES))
-                elapsed = time.monotonic() - started
+                elapsed = time.perf_counter() - started
                 record = {'variant': variant['name'], 'round': round_index,
                     'command': command, 'concurrency': concurrency,
                     'elapsed_seconds': elapsed, 'requests_per_second': len(results) / elapsed,
