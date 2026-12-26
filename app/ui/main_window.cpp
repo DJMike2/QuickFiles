@@ -62,7 +62,7 @@ MainWindow::MainWindow(Backend *backend, const EarlySettings &early) : backend(b
     connect(searchPanel, &SearchPanel::searchRequested, this, &MainWindow::startSearch);
     connect(searchPanel, &SearchPanel::cancelRequested, this, &MainWindow::cancelSearch);
     connect(searchPanel->query, &QLineEdit::textEdited, this, [this](const QString &text) {
-        // Typing takes seconds, about as long as loading the models after they were released.
+        // Start loading the models while the user types.
         if (!text.trimmed().isEmpty() && jobKind.isEmpty() && this->backend->isReady())
             this->backend->prepareSearch();
     });
@@ -154,7 +154,7 @@ QHBoxLayout *MainWindow::buildToolbar(QVBoxLayout *layout) {
     toolbar->setContentsMargins(10, 5, 10, 5);
     toolbar->setSpacing(6);
     layout->addWidget(toolbarFrame);
-    // Organize and AI Search share the toolbar; folder controls only apply to Organize.
+    // The two views share a toolbar and have separate folder controls.
     organizeTools = new QWidget;
     organizeTools->setObjectName("organizeTools");
     auto *tools = new QHBoxLayout(organizeTools);
@@ -249,14 +249,14 @@ bool MainWindow::working() const { return !jobKind.isEmpty() && jobKind != "sear
 void MainWindow::buttons() {
     const bool ready = backend->isReady();
     const bool busy = !jobKind.isEmpty();
-    if (ready && !busy) {
+    const bool idle = ready && !busy;
+    if (idle) {
         // Asked only while idle: the backend answers at once then, and nothing changes during an operation.
         aiAvailable = backend->aiAvailable();
-        undoAvailable = !backend->undoableRoot().isEmpty();
         backendLabel->setText(QString("  %1  ").arg(backend->backendLabel()));
     }
-    apply->setEnabled(ready && !busy && aiAvailable && plan && !plan->actions.isEmpty());
-    undo->setEnabled(ready && !busy && undoAvailable);
+    apply->setEnabled(idle && aiAvailable && plan && !plan->actions.isEmpty());
+    undo->setEnabled(idle && !backend->undoableRoot().isEmpty());
     const bool scanning = jobKind == "scan";
     scan->setText(scanning ? "Stop" : "Scan");
     scan->setObjectName(scanning ? "stopBtn" : "");
@@ -264,7 +264,7 @@ void MainWindow::buttons() {
     scan->style()->polish(scan);
     scan->setEnabled(ready && (!busy || scanning));
     for (QWidget *widget : std::initializer_list<QWidget *>{path, browse, setup, settings})
-        widget->setEnabled(ready && !busy);
+        widget->setEnabled(idle);
     // Preview edits only change the pending plan; search never consumes it.
     preview->setEnabled(!working());
     setup->setVisible(ready && !aiAvailable);
@@ -301,46 +301,30 @@ QString MainWindow::watchRoot() const {
     return QFileInfo(resolved).isDir() ? resolved : QString();
 }
 
-void MainWindow::learnScan() {
-    if (inventory)
-        watchReady = inventory->authorized;
-    const QString root = watchRoot();
-    if (!root.isEmpty() && watching())
-        backend->notePresent(root);
-}
-
 void MainWindow::checkArrivals() {
-    if (closePending)
+    if (closePending || !watching())
         return;
-    if (!watching() || !jobKind.isEmpty()) {
-        if (watching())
-            arrivalTimer->start();
+    if (!jobKind.isEmpty()) {
+        arrivalTimer->start();
         return;
     }
+    if (!inventory || !inventory->authorized)
+        return;
     const QString root = watchRoot();
-    if (root.isEmpty() || !watchReady)
+    if (root.isEmpty())
         return;
     bool waiting = false;
     const QStringList ready = backend->readyArrivals(root, waiting);
-    if (!ready.isEmpty())
-        askModel(root, ready);
     if (waiting)
         arrivalTimer->start();
-}
-
-void MainWindow::askModel(const QString &root, const QStringList &names) {
-    if (!watchReady) {
-        status->setText("New files will be organized after the next scan.");
+    if (ready.isEmpty())
         return;
-    }
     if (!backend->aiAvailable()) {
         status->setText("Local AI is not set up, so the new file was left in place.");
         return;
     }
-    if (!jobKind.isEmpty())
-        return;
-    started("watch");
-    backend->fileArrivals(root, names);
+    started("watch", "Asking local AI about the new file…");
+    backend->fileArrivals(root, ready);
 }
 
 // ---- the organizer
@@ -348,7 +332,6 @@ void MainWindow::askModel(const QString &root, const QStringList &names) {
 void MainWindow::invalidate() {
     plan.reset();
     inventory.reset();
-    watchReady = false;
     preview->clear();
     buttons();
     if (watching())
@@ -363,7 +346,11 @@ void MainWindow::showPlan(std::shared_ptr<Inventory> scanned, std::shared_ptr<Pl
                         .arg(grouped(inventory->totalFiles), grouped(plan->actions.size()), grouped(plan->excludedCount),
                              grouped(inventory->skippedCount), grouped(inventory->errorCount)));
     showBanner(plan->warnings.mid(0, 5).join('\n'));
-    learnScan();
+    if (watching()) {
+        const QString root = watchRoot();
+        if (!root.isEmpty())
+            backend->notePresent(root);
+    }
     buttons();
 }
 
@@ -399,7 +386,7 @@ void MainWindow::startScan() {
     backend->saveSettings({{"allowed_root", root}});
     invalidate();
     showBanner("");
-    started("scan");
+    started("scan", "Scanning…");
     backend->scan(root);
 }
 
@@ -416,7 +403,7 @@ void MainWindow::applyPlan() {
                                 : QMessageBox::question(this, "Apply plan", question, QMessageBox::Yes | QMessageBox::Cancel) == QMessageBox::Yes;
     if (!agreed)
         return;
-    started("apply");
+    started("apply", "Applying…");
     backend->apply(plan->actions);
 }
 
@@ -431,17 +418,16 @@ void MainWindow::undoBatch() {
                                 : QMessageBox::question(this, "Undo batch", question, QMessageBox::Yes | QMessageBox::Cancel) == QMessageBox::Yes;
     if (!agreed)
         return;
-    started("undo");
+    started("undo", "Undoing…");
     backend->undo();
 }
 
-void MainWindow::started(const QString &kind) {
+void MainWindow::started(const QString &kind, const QString &message) {
     jobKind = kind;
     cancelRequested = false;
     progress->setRange(0, 0);
     progress->show();
-    status->setText(kind == "scan" ? "Scanning…" : kind == "apply" ? "Applying…" : kind == "undo" ? "Undoing…"
-                                                                                                  : "Asking local AI about the new file…");
+    status->setText(message);
     buttons();
 }
 
@@ -547,18 +533,16 @@ void MainWindow::openSetup() {
 }
 
 void MainWindow::openSettings() {
-    const QStringList keys = {"allowed_root", "shortcuts_movable", "executables_movable", "exclude_patterns"};
-    QVariantList before;
-    for (const QString &key : keys)
-        before.append(backend->setting(key));
+    // Only settings that change the scan or its plan discard the current preview.
+    auto scanSettings = [this] {
+        return QVariantList{backend->setting("allowed_root"), backend->setting("shortcuts_movable"),
+                            backend->setting("executables_movable"), backend->setting("exclude_patterns")};
+    };
+    const QVariantList before = scanSettings();
     if (SettingsDialog(backend, this).exec()) {
         path->setText(backend->setting("allowed_root").toString());
         setTheme(backend->setting("theme").toString());
-        // Only settings that change the scan or its plan discard the current preview.
-        QVariantList after;
-        for (const QString &key : keys)
-            after.append(backend->setting(key));
-        if (before != after)
+        if (before != scanSettings())
             invalidate();
         backend->releaseModel();
         backend->setSearchExclusions(backend->setting("exclude_patterns").toStringList());
