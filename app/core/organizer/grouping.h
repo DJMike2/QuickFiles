@@ -1,46 +1,13 @@
-// Folders from per-file facts, decided by short, focused model judgments.
+// Grouping turns file descriptions into proposed destinations. Order matters: each step gets
+// the files left by earlier decisions unless it is checking the arrangement as a whole.
 //
-// Each file arrives with three short model facts (see Planner): what it is, the named things it is
-// about (most specific first) and its general category. Grouping turns them into folders:
-// 0. Where folders are already kept, each loose file is first offered to them with all of them in
-//    view, and an isolated check confirms the pick: the location's own arrangement comes before any
-//    new folder. An existing folder that holds one kind of media and is named for the kind a loose
-//    file is (Screenshots, Wallpapers, Music) is then offered that file too.
-// 1. Each file's first named thing is its label. A label is judged on its own against the whole
-//    label list, so spellings, codes and titles of one thing get one folder, while owners, dates and
-//    bare file names get none. Labels that share a word are then compared in pairs (another
-//    spelling, a short form, a part): a "same" answer joins them unless another pair across the two
-//    groups was judged different. A label filed under another label's folder must pass the same
-//    isolated same-thing check.
-// 2. A file whose first thing made no folder joins the folder of another thing it names, when it
-//    names the things of exactly one folder and an isolated check confirms it.
-//    Then the numbered series (a camera's pictures, a recorder's clips, a scanner's pages) are kept
-//    together: when most of a series already has one folder the rest joins it, and otherwise the
-//    members without a folder get one for the series, named from its facts and a few of its files.
-// 3. Readable files still without a folder: the model proposes sets that serve one purpose (a trip,
-//    an apartment, a job), with all of them in view; each member is confirmed on its own.
-// 4. The categories of the files still without a folder are judged and paired like the named labels.
-// 5. Duplicate planned folders become one. Candidates are the pairs the model proposes with every
-//    folder in view (each naming the other) and the pairs whose names share a word; two folders for
-//    named things join only when an isolated check finds them to be the same thing, two category
-//    folders only when it finds the same kind of file. A planned folder proposed for an existing
-//    one joins it file by file, as a new subfolder when that folder keeps its files in subfolders.
-//    A named thing's folder never dissolves into a general category.
-// 6. Each remaining file may join a listed folder. A file whose own category is the one most of a
-//    folder's files have goes there; otherwise the model proposes a folder with all of them in view
-//    and an isolated check confirms it. A readable file may join a planned folder for the same
-//    course or project even when it does not name it; a move into an existing folder, or of a file
-//    known only by its name, gets the strict check.
-// 7. A category folder that ended up holding several kinds of file gets a name that fits them all.
-// 8. The planned folders are arranged the way the location already works. Files bound for a folder
-//    that keeps its files in subfolders get a new subfolder when they are one more thing of that
-//    kind (a new unit beside the units); a new folder for a named thing that is one more of an
-//    existing folder's subfolders goes inside it (a new client inside Clients); and batches of one
-//    kind of media whose names share a word get one parent (two years of photos inside Photos).
-//    The first two are proposed with everything in view and confirmed on their own.
-// A new folder needs at least two files. Every move into an existing folder is confirmed per file,
-// because existing folders are the user's own and a wrong addition there is the costliest mistake;
-// a file confirmed for an existing folder goes into the subfolder of it that fits, when one does.
+// 1. Prefer existing folders. Confirm each addition separately and look for a fitting subfolder.
+// 2. Group by the first named thing, combine alternate spellings, then consider secondary names.
+// 3. Keep numbered series together and look for a shared purpose among readable files.
+// 4. Group remaining files by kind, merge equivalent folders and reconsider unplaced files.
+// 5. Refine mixed folder names and fit new folders into the existing hierarchy.
+//
+// A new folder needs at least two files. Watch mode only adds files to existing folders.
 #pragma once
 
 #include "collections.h"
@@ -64,7 +31,7 @@ struct DescribedFile : PreparedFile {
 using FileRow = const DescribedFile *;
 using FileRows = std::vector<FileRow>;
 
-// A collection that already holds files.
+// A collection that can receive files, even if it only contains subfolders.
 struct ExistingFolder {
     Text path;
     std::vector<Text> names;  // its own files
