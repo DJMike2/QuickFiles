@@ -21,7 +21,7 @@ bool kept_in_cache(const Text &status) {
     return status == "content" || status == "archive_listing" || status == "no_text";
 }
 
-// os.stat(path).st_mtime
+// Convert to the scanner's seconds without rounding the full nanosecond count first.
 double modified_seconds(const Info &info) {
     return static_cast<double>(info.modified / 1000000000) + 1e-9 * static_cast<double>(info.modified % 1000000000);
 }
@@ -68,7 +68,8 @@ std::optional<PreparedFile> Preparation::prepare_file(const Text &root, const Fi
         const bool runnable = !WINDOWS && (state.mode & 0111) && !executables_movable;
         if (!state.size || entry.extension == ".desktop" || (entry.is_conservative && !permitted) || runnable)
             return std::nullopt;
-        if (!state.regular() || state.size != entry.size_bytes || std::abs(modified_seconds(state) - entry.modified_ts) > .001
+        const double modified = modified_seconds(state);
+        if (!state.regular() || state.size != entry.size_bytes || std::abs(modified - entry.modified_ts) > .001
             || comparable(resolve(entry.abs_path)) != comparable(path))
             throw Failure::value("File changed since inventory; scan again");
         // Check access even for files whose text is already cached.
@@ -95,7 +96,7 @@ std::optional<PreparedFile> Preparation::prepare_file(const Text &root, const Fi
         file.name = name_part(entry.rel_path);
         file.rel_path = entry.rel_path;
         file.size = state.size;
-        file.modified = modified_seconds(state);
+        file.modified = modified;
         file.facts = media_facts(path, entry.extension, recording_facts);
         file.evidence = readable ? evidence.text : "";
         file.source_identity = identity_before;

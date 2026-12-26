@@ -12,7 +12,7 @@ class InkSkim;
 // characters, every run of whitespace as one space.
 Text compact(const Text &text);
 
-// A short excerpt for search: three PDF pages, every slide, a document's text or archive names.
+// A short excerpt for search from the first pages, slides or archive entries, or plain text.
 Text read_content(const FileEntry &entry, long long read_limit = 1200, size_t max_chars = 180,
                   const Cancelled &cancelled = nullptr, InkSkim *pdfs = nullptr);
 

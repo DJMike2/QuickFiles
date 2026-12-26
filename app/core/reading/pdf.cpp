@@ -13,7 +13,6 @@
 
 namespace {
 
-constexpr int LAYOUT_PAGES = 3;
 // How deep objects drawn inside other objects are followed.
 constexpr int NESTING = 15;
 
@@ -88,7 +87,7 @@ private:
 };
 
 // Every object of a page; the objects inside one that holds others (form) come right after it.
-void each_object(FPDF_PAGE page, FPDF_PAGEOBJECT form, int level, const std::function<void(FPDF_PAGEOBJECT)> &visit) {
+void each_object(FPDF_PAGE page, FPDF_PAGEOBJECT form, int level, const std::function<void(FPDF_PAGEOBJECT, int)> &visit) {
     const int count = form ? FPDFFormObj_CountObjects(form) : FPDFPage_CountObjects(page);
     if (count < 0)
         throw Failure::runtime("Failed to get number of pageobjects.");
@@ -97,20 +96,20 @@ void each_object(FPDF_PAGE page, FPDF_PAGEOBJECT form, int level, const std::fun
                                             : FPDFPage_GetObject(page, index);
         if (!object)
             throw Failure::runtime("Failed to get pageobject.");
-        visit(object);
-        if (FPDFPageObj_GetType(object) == FPDF_PAGEOBJ_FORM && level < NESTING - 1)
+        const int type = FPDFPageObj_GetType(object);
+        visit(object, type);
+        if (type == FPDF_PAGEOBJ_FORM && level < NESTING - 1)
             each_object(page, object, level + 1, visit);
     }
 }
 
 }  // namespace
 
-Text pdf_text(const Text &path, int pages, const Cancelled &cancelled) {
-    const size_t limit = PDF_PAGE_CHARS * static_cast<size_t>(pages);
+Text pdf_text(const Text &path, const Cancelled &cancelled) {
     Text text;
     const Turn turn(cancelled);
     const Document document(path);
-    for (int index = 0; index < std::min(pages, document.pages); ++index) {
+    for (int index = 0; index < std::min(PDF_PREVIEW_PAGES, document.pages); ++index) {
         stop_if(cancelled);
         const Page page(FPDF_LoadPage(document, index), "Failed to load page.");
         const PageText words(FPDFText_LoadPage(page), "Failed to load text page.");
@@ -122,10 +121,10 @@ Text pdf_text(const Text &path, int pages, const Cancelled &cancelled) {
         if (!units.empty())
             FPDFText_GetBoundedText(words, box.left, box.top, box.right, box.bottom,
                                     reinterpret_cast<unsigned short *>(units.data()), static_cast<int>(units.size()));
-        text += (index ? " " : "") + first(from_utf16(units, true), limit);
+        text += (index ? " " : "") + first(from_utf16(units, true), PDF_PREVIEW_LIMIT);
     }
     stop_if(cancelled);
-    return first(text, limit);
+    return first(text, PDF_PREVIEW_LIMIT);
 }
 
 PdfLayout pdf_layout(const Text &path, const Cancelled &cancelled) {
@@ -133,14 +132,13 @@ PdfLayout pdf_layout(const Text &path, const Cancelled &cancelled) {
     {
         const Turn turn(cancelled);
         const Document document(path);
-        for (int index = 0; index < std::min(LAYOUT_PAGES, document.pages); ++index) {
+        for (int index = 0; index < std::min(PDF_PREVIEW_PAGES, document.pages); ++index) {
             stop_if(cancelled);
             const Page page(FPDF_LoadPage(document, index), "Failed to load page.");
             const double width = FPDF_GetPageWidthF(page), height = FPDF_GetPageHeightF(page);
             double image_area = 0;
-            each_object(page, nullptr, 0, [&](FPDF_PAGEOBJECT object) {
+            each_object(page, nullptr, 0, [&](FPDF_PAGEOBJECT object, int type) {
                 stop_if(cancelled);
-                const int type = FPDFPageObj_GetType(object);
                 if (type == FPDF_PAGEOBJ_PATH || type == FPDF_PAGEOBJ_SHADING)
                     ++layout.shapes;
                 if (type != FPDF_PAGEOBJ_IMAGE)

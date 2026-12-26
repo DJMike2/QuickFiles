@@ -10,11 +10,11 @@ struct PdfPasswordRequired : Failure {
     PdfPasswordRequired() : Failure(Runtime, "Failed to load document (PDFium: Incorrect password error).") {}
 };
 
-// The most text kept from each PDF page read.
-constexpr size_t PDF_PAGE_CHARS = 12000;
+// The PDF1 preview spans three pages. InkSkim and pdftotext count bytes, PDFium counts characters.
+constexpr int PDF_PREVIEW_PAGES = 3, PDF_PREVIEW_LIMIT = 36'000;
 
 // The text of the first pages, a space between them.
-Text pdf_text(const Text &path, int pages, const Cancelled &cancelled = nullptr);
+Text pdf_text(const Text &path, const Cancelled &cancelled = nullptr);
 
 struct PdfLayout {
     int images = 0, shapes = 0;
