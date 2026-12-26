@@ -36,7 +36,10 @@ std::vector<Text> suffixes(const Text &name) {
 }  // namespace
 
 const Extensions &extensions_of(const Text &kind) {
-    return std::find_if(SEARCH_KINDS.begin(), SEARCH_KINDS.end(), [&](const auto &known) { return known.first == kind; })->second;
+    for (const auto &[name, extensions] : SEARCH_KINDS)
+        if (name == kind)
+            return extensions;
+    throw Failure::key(kind);
 }
 
 Text kind_of(const Text &extension) {

@@ -23,7 +23,7 @@ struct Evidence {
     Text signature;  // another one whenever the folder changes
 };
 
-// os.lstat(path)
+// Cache the link's identity, never its target's.
 Info own_info(const Text &path) {
     Info info;
     if (!find(path, info, false))
@@ -190,24 +190,20 @@ void SearchScope::classify(const Pending *batch, size_t count, std::vector<char>
     std::vector<Text> evidence, roles;
     for (size_t index = 0; index < count; ++index)
         evidence.push_back(batch[index].evidence);
-    bool too_large = false;
     try {
         roles = model.describe_search_folders(evidence);
     } catch (const ContextTooLarge &) {
-        too_large = true;
+        if (count == 1) {
+            log(Level::Warning, LOG, "Folder evidence exceeded search context; retaining " + batch->path);
+        } else {
+            classify(batch, count / 2, keep, include);
+            classify(batch + count / 2, count - count / 2, keep, include);
+        }
+        return;
     } catch (const Failure &failure) {
         if (failure.kind != Failure::Value && failure.kind != Failure::Runtime)
             throw;
         log(Level::Warning, LOG, "Search scope classification failed; retaining folders: " + failure.text());
-        return;
-    }
-    if (too_large && count > 1) {
-        classify(batch, count / 2, keep, include);
-        classify(batch + count / 2, count - count / 2, keep, include);
-        return;
-    }
-    if (too_large) {
-        log(Level::Warning, LOG, "Folder evidence exceeded search context; retaining " + batch->path);
         return;
     }
     check();
