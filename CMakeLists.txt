@@ -1,7 +1,5 @@
-# The QuickFiles window: Qt Widgets in C++, with the Python backend embedded through pybind11.
-# The core, C++ as well, is built with it as the Python module app.core.api.
-# Build with `python tools/build_ui.py`.
-cmake_minimum_required(VERSION 3.21)
+# Build the Qt window and the app.core.api extension with python tools/build_ui.py.
+cmake_minimum_required(VERSION 3.21...3.24)
 project(QuickFiles LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -40,7 +38,6 @@ target_include_directories(quickfiles_ui PUBLIC app/ui)
 set_target_properties(quickfiles_ui PROPERTIES CXX_VISIBILITY_PRESET hidden)
 target_link_libraries(quickfiles_ui PUBLIC Qt6::Widgets pybind11::embed)
 
-# The manifest is used by Windows builds only.
 add_executable(quickfiles app/ui/main.cpp app/ui/quickfiles.manifest)
 target_link_libraries(quickfiles PRIVATE quickfiles_ui)
 # A packaged program finds Qt and Python in the folders shipped beside it (release/package.py).
@@ -54,7 +51,6 @@ include(FetchContent)
 FetchContent_Declare(sqlite
   URL https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip
   URL_HASH SHA3_256=d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214
-  DOWNLOAD_EXTRACT_TIMESTAMP ON
 )
 FetchContent_MakeAvailable(sqlite)
 find_package(Threads REQUIRED)
@@ -62,8 +58,7 @@ add_library(sqlite STATIC ${sqlite_SOURCE_DIR}/sqlite3.c)
 target_include_directories(sqlite PUBLIC ${sqlite_SOURCE_DIR})
 target_compile_definitions(sqlite PRIVATE SQLITE_OMIT_LOAD_EXTENSION SQLITE_DEFAULT_MEMSTATUS=0)
 if(NOT WIN32)
-  # What Linux has and SQLite does not assume: a sync that leaves a file's times alone, and
-  # waits for a busy database shorter than a second.
+  # Enable data-only sync and subsecond busy waits on POSIX.
   target_compile_definitions(sqlite PRIVATE HAVE_FDATASYNC=1 HAVE_USLEEP=1)
 endif()
 set_target_properties(sqlite PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
@@ -76,7 +71,6 @@ set(ZLIB_INSTALL OFF)
 FetchContent_Declare(zlib
   URL https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz
   URL_HASH SHA256=02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
-  DOWNLOAD_EXTRACT_TIMESTAMP ON
 )
 FetchContent_MakeAvailable(zlib)
 set_target_properties(zlibstatic PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
@@ -87,7 +81,7 @@ file(DOWNLOAD https://codeload.github.com/DJMike2/inkskim/tar.gz/8ec3b737ab2d3b7
   "${inkskim_archive}"
   EXPECTED_HASH SHA256=3ddce19871ef281b6d82ba8acd0be04a404dacd7581bae6fe4eab87ca06d8d5f
   TLS_VERIFY ON)
-FetchContent_Declare(inkskim URL "${inkskim_archive}" DOWNLOAD_EXTRACT_TIMESTAMP ON)
+FetchContent_Declare(inkskim URL "${inkskim_archive}")
 FetchContent_MakeAvailable(inkskim)
 file(COPY "${inkskim_SOURCE_DIR}/LICENSE" "${inkskim_SOURCE_DIR}/NOTICE.md" "${inkskim_SOURCE_DIR}/licenses"
   DESTINATION "${CMAKE_BINARY_DIR}/inkskim")
@@ -112,7 +106,6 @@ endif()
 FetchContent_Declare(pdfium
   URL https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8076/pdfium-${pdfium_build}.tgz
   URL_HASH SHA256=${pdfium_hash}
-  DOWNLOAD_EXTRACT_TIMESTAMP ON
 )
 FetchContent_MakeAvailable(pdfium)
 find_package(PDFium REQUIRED PATHS ${pdfium_SOURCE_DIR} NO_DEFAULT_PATH)
@@ -150,7 +143,6 @@ add_library(quickfiles_core STATIC
   app/core/storage/database.cpp
   app/core/text.cpp
 )
-# The file system, by each system's own calls.
 if(WIN32)
   target_sources(quickfiles_core PRIVATE app/core/filesystem/files_windows.cpp)
 else()
