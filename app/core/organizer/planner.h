@@ -1,15 +1,9 @@
 // Plan where the loose files of a selected folder belong. Nothing moves until the user applies.
 //
-// 1. Survey (FolderPolicy): each subfolder is judged a person's collection or a unit (an app, a
-//    project, a dataset, an extracted download...). Only collections are entered, and collections
-//    that hold files are the existing destinations.
-// 2. Describe: one model call per loose file reads its name, type, size, date, the beginning of its
-//    text (or a picture of it: an image, or the first page of a PDF without text) and the names
-//    next to it, and answers what it is, the named things it is about and its general category.
-//    Exact duplicates are found first (see duplicates.h) and offered for the Trash instead of being
-//    described; answers are cached between scans.
-// 3. Group (Grouping): the labels become folders.
-// 4. Validate: paths, collisions and file and folder snapshots are checked before a preview.
+// 1. Survey collections and leave projects, apps and datasets intact.
+// 2. Prepare evidence and set exact duplicates aside before asking for descriptions.
+// 3. Group described files and propose clearer names for files with vague ones.
+// 4. Validate paths, collisions and snapshots before presenting a preview.
 #pragma once
 
 #include "organizer/grouping.h"
