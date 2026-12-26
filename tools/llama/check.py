@@ -11,19 +11,20 @@ from app.ai.runtime import AIRuntime
 def main():
     from app.config import app_data_path
 
-    hardware = probe()
     data = app_data_path()
-    runtime = AIRuntime(BinaryManager(data, hardware), ModelManager(data / "models"))
+    runtime = AIRuntime(BinaryManager(data, probe()), ModelManager(data / "models"))
     check_runtime(runtime)
 
 
 def check_runtime(runtime):
-    hardware = runtime.binary_manager.hardware
+    backend = runtime.binary_manager.hardware.backend
     if not runtime.available:
         raise SystemExit("Finish Setup AI before checking the local build.")
-    if not runtime.local_server:
-        raise SystemExit(f"No eligible override for {hardware.backend}. Set QUICKFILES_LLAMA_SERVER to the "
-                         "new server's absolute path (QUICKFILES_CUDA_SERVER also works for CUDA).")
+    requested = runtime.local_server
+    if not requested:
+        raise SystemExit(f"No eligible override for {backend}. Set QUICKFILES_LLAMA_SERVER to the absolute "
+                         "path of a matching build and check quickfiles-backend.txt if present. "
+                         "QUICKFILES_CUDA_SERVER also works for CUDA.")
 
     texts = (
         "File: notes.txt\nLake Victoria water quality meeting in Nairobi.",
@@ -33,7 +34,7 @@ def check_runtime(runtime):
     )
     try:
         server = runtime.prestart().result()
-        if server.backend != hardware.backend or server.binary != runtime.local_server:
+        if server.backend != backend or server.binary != requested:
             raise SystemExit("QuickFiles fell back to an installed engine.")
         from PIL import Image
 

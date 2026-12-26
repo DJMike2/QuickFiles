@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -144,12 +145,29 @@ class RuntimeTests(unittest.TestCase):
         link = self.root / "link.exe"
         try:
             link.symlink_to(self.local)
-        except OSError:
-            self.skipTest("Host does not permit creating symlinks")
+        except OSError as error:
+            if not isinstance(error, PermissionError) and getattr(error, "winerror", None) != 1314:
+                raise
+            # Windows CI may lack symlink privileges. Simulate only link resolution.
+            self.executable("link.exe")
+            self.enterContext(patch.object(Path, "resolve", return_value=self.local))
         os.environ["QUICKFILES_LLAMA_SERVER"] = str(link)
         self.local.with_name("quickfiles-backend.txt").write_bytes(b"cpu")
         with self.runtime("linux", "cuda") as runtime:
             self.assertIsNone(runtime.local_server)
+
+    def test_tag_is_rechecked_on_restart_and_does_not_relabel_a_live_server(self):
+        with self.runtime("win32", "cuda") as runtime:
+            tag = self.local.with_name("quickfiles-backend.txt")
+            tag.write_bytes(b"cuda")
+            runtime.prestart().result(timeout=3)
+            key = runtime.model_cache_key
+            tag.write_bytes(b"cpu")
+            self.assertEqual(runtime.model_cache_key, key)
+            runtime.shutdown()
+            runtime.prestart().result(timeout=3)
+            self.assert_launches((self.local, 99, True), (self.gpu, 99, False))
+            self.assertIsNone(runtime.local_server_identity)
 
     def test_mac_profile_controls_selection_and_retains_conservative_budgets(self):
         for machine, backend in (("arm64", "metal"), ("x86_64", "cpu")):
@@ -252,6 +270,20 @@ class RuntimeTests(unittest.TestCase):
             self.assertTrue(self.start.call_args.kwargs["stdout"].closed)
             self.assertIsNone(runtime._server.binary)
 
+    def test_cancelling_a_failed_launch_does_not_start_a_fallback(self):
+        with self.runtime("darwin", "metal") as runtime:
+            cancelled = threading.Event()
+
+            def fail(*args, **kwargs):
+                cancelled.set()
+                raise OSError("cancelled during launch")
+
+            self.start.side_effect = fail
+            with self.assertRaises(InterruptedError):
+                runtime.prestart(cancelled.is_set).result(timeout=3)
+            self.start.assert_called_once()
+            self.assertTrue(self.start.call_args.kwargs["stdout"].closed)
+
     def test_request_errors_do_not_replay_on_the_installed_engine(self):
         with self.runtime("darwin", "metal") as runtime:
             server = runtime.prestart().result(timeout=3)
@@ -290,6 +322,34 @@ class RuntimeTests(unittest.TestCase):
                 check.check_runtime(runtime)
             describe.assert_not_called()
             self.assertIsNone(runtime._server)
+
+    def test_cache_lookup_during_preload_uses_the_healthy_engine(self):
+        with self.runtime("linux", "cuda") as runtime:
+            entered, release = threading.Event(), threading.Event()
+
+            def launch(command, **kwargs):
+                if command[0] == str(self.local):
+                    entered.set()
+                    release.wait(3)
+                    raise OSError("incompatible build")
+                return self.start.return_value
+
+            self.start.side_effect = launch
+            with self.assertLogs("app.ai.llm_server", level="WARNING"):
+                future = runtime.prestart()
+                try:
+                    self.assertTrue(entered.wait(3))
+                    result = future.result
+
+                    def finish_launch():
+                        release.set()
+                        return result(timeout=3)
+
+                    with patch.object(future, "result", side_effect=finish_launch):
+                        self.assertIsNone(runtime.local_server_identity)
+                finally:
+                    release.set()
+            self.assert_launches((self.local, 99, True), (self.gpu, 99, False))
 
 
 if __name__ == "__main__":

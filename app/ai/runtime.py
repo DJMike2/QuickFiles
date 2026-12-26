@@ -74,16 +74,17 @@ def _matches_backend(binary, backend):
 
 def _local_server(binaries, models):
     """Opt in to the matching file-draft build without replacing Setup AI's engine."""
-    backend = getattr(getattr(binaries, "hardware", None), "backend", None)
-    cuda = backend == "cuda" and sys.platform in {"linux", "win32"}
-    path = os.environ.get("QUICKFILES_LLAMA_SERVER")
-    if not path and cuda:
-        path = os.environ.get("QUICKFILES_CUDA_SERVER")
-    if not path or ENGINE_RELEASE != "b12911" or sys.platform not in {"linux", "win32", "darwin"}:
-        return None
     # The hardware probe selects Metal only on Apple silicon. Vulkan stays on
     # the installed engine, even when a shared override is set.
-    if not (cuda or backend == "cpu" or (backend == "metal" and sys.platform == "darwin")):
+    supported = {"linux": ("cuda", "cpu"), "win32": ("cuda", "cpu"), "darwin": ("metal", "cpu")}
+    hardware = getattr(binaries, "hardware", None)
+    backend = getattr(hardware, "backend", None)
+    if backend not in supported.get(sys.platform, ()):
+        return None
+    path = os.environ.get("QUICKFILES_LLAMA_SERVER")
+    if not path and backend == "cuda":
+        path = os.environ.get("QUICKFILES_CUDA_SERVER")
+    if not path or ENGINE_RELEASE != "b12911":
         return None
     settings = models.runtime_settings
     if (models.model_info.get("label") != "Qwen3.5-4B Q6_K" or settings.get("speculative") != "draft-mtp"
@@ -110,7 +111,11 @@ class AIRuntime(ModelRuntime):
         super().__init__()
         self.binary_manager = binary_manager
         self.model_manager = model_manager
-        self.local_server = _local_server(binary_manager, model_manager)
+
+    @property
+    def local_server(self):
+        # Recheck the executable and tag on each new launch, including after idle shutdown.
+        return _local_server(self.binary_manager, self.model_manager)
 
     def _new_server(self):
         return LLMServer(self.binary_manager, self.model_manager.model_path,
@@ -134,7 +139,7 @@ class AIRuntime(ModelRuntime):
     @property
     def backend_label(self):
         server = self._server
-        if server and server.is_running:
+        if server and server.is_running and server.binary is not None:
             return f"Local AI ({server.backend.upper()})"
         return "Local AI ready" if self.available else "Local AI setup required"
 
@@ -156,13 +161,16 @@ class AIRuntime(ModelRuntime):
 
     @property
     def local_server_identity(self):
-        if not self.local_server:
-            return None
         server = self._server
-        if server and server.binary is not None and server.binary != self.local_server:
-            # An installed fallback has the same cache as an ordinary stock launch.
+        local = getattr(server, "local_server", None) if server is not None else self.local_server
+        if local is None:
             return None
-        return {"backend": self.binary_manager.hardware.backend, "path": str(self.local_server)}
+        # Scan and search workers take their cache keys before the first request.
+        # If an opt-in launch is in progress, use its outcome, including fallback.
+        startup = self._startup
+        if startup is not None and startup.result().binary != local:
+            return None
+        return {"backend": self.binary_manager.hardware.backend, "path": str(local)}
 
     @property
     def model_cache_key(self):
