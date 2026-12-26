@@ -1,48 +1,82 @@
-# Optional CUDA server
+# Build the optional QuickFiles inference server
 
-QuickFiles can run a local build of [llama.cpp b12911](https://github.com/ggml-org/llama.cpp/tree/30b900181be8193ff2e5267a28e9259eba5d1b0c) for Qwen3.5-4B Q6_K. It changes how the server proposes and verifies tokens. It keeps the original model weights, prompts and thread counts.
+QuickFiles uses one set of patches against [llama.cpp b12911](https://github.com/ggml-org/llama.cpp/tree/30b900181be8193ff2e5267a28e9259eba5d1b0c).
+Each build targets one backend. It uses the same Qwen3.5-4B Q6_K weights, image projector, prompts and inference thread count as **Setup AI**.
 
-## Build and run
+| Machine | Build | App behavior |
+| --- | --- | --- |
+| Windows or Linux with compatible NVIDIA GPU | `--backend cuda` | Up to four slots, depending on available hardware |
+| Apple silicon, native arm64 | `--backend metal` | Metal with embedded shaders, one slot |
+| Intel Mac or CPU-only Windows or Linux | `--backend cpu` | CPU inference, one slot |
 
-Use a Linux development checkout with the [QuickFiles window and core built](../../README.md#development). Run **Setup AI** once so the standard engine, model and projector are available.
+## Build
 
-You need Python 3.12+, GNU patch, CMake 3.24+, a C++17 compiler and the CUDA toolkit. Build on the GPU that will run the server. The custom matrix kernels target NVIDIA compute capability 8.x.
+Start in a [QuickFiles development checkout](../../README.md#development) with its Python environment activated.
+Run **Setup AI** once to install the standard engine, model and projector.
+Use Python 3.12+, Git, CMake 3.24+ and a C++17 compiler. The x64 build uses AVX2 and BMI2.
+
+**Windows** — Use an x64 Visual Studio 2022 developer shell with the C++ workload and Ninja.
+For CUDA, install a compatible toolkit including cuBLAS and NVML development headers. The builder copies the matching runtime DLLs next to the server.
+
+```powershell
+$env:CMAKE_GENERATOR = "Ninja"
+python tools/llama/build.py --backend cuda
+```
+
+**Linux** — Use GCC or Clang. For CUDA, install the toolkit and choose a compatible host compiler with `CUDAHOSTCXX` if needed.
+
+```sh
+python tools/llama/build.py --backend cuda
+```
+
+On either platform use `--backend cpu` for a CPU build. CUDA defaults to the build machine's GPU. Use `--arch 89` for a specific target such as the RTX 4070 Ti.
+
+**macOS** — Use Apple Clang and a native terminal. The default is Metal on Apple silicon and CPU on Intel.
 
 ```sh
 python tools/llama/build.py
 ```
 
-The script verifies the upstream archive and builds in a new directory under `build/llama/`. The warning about missing web UI assets is expected. QuickFiles uses the local API, so the build skips the browser interface.
+The script checks the source archive's SHA-256, applies the patches, builds the server under `build/llama/` and runs it with `--version`. Each run creates a separate output directory. Keep the whole `bin` folder together.
 
-Use the printed absolute server path in the shell that starts QuickFiles.
+- `--archive PATH` reuses a downloaded source archive with the same checksum.
+- `--jobs N` sets compiler parallelism only. The default is two.
+
+## Verify and run
+
+Set the variable to the **absolute executable path** printed by the builder. Launch QuickFiles from the same shell so it inherits the variable. Only use builds you trust.
+
+```powershell
+$env:QUICKFILES_LLAMA_SERVER = "C:\path\to\bin\llama-server.exe"
+python -m tools.llama.check
+.\build\ui\quickfiles.exe
+```
 
 ```sh
-export QUICKFILES_CUDA_SERVER="/absolute/path/to/bin/llama-server"
+export QUICKFILES_LLAMA_SERVER="/path/to/bin/llama-server"
 python -m tools.llama.check
 build/ui/quickfiles
 ```
 
-The check starts the server, sends synthetic file, image and grouping requests and checks that QuickFiles used the requested executable. It never scans a folder or applies a plan.
+The check sends synthetic text, image and grouping requests. It fails if QuickFiles started a fallback executable. It never scans a folder or applies changes.
 
-- If nvcc requires a different host compiler, set `CUDAHOSTCXX` before building. For example, CUDA 12.0 can use `CUDAHOSTCXX=g++-12`.
-- Use `--archive PATH` for a downloaded copy of the pinned source archive. The same checksum applies.
-- `--jobs` controls compilation only. The default is two compiler jobs.
+The override follows the app's hardware selection. A CPU build is used when the app selects CPU. Vulkan and embeddings keep the installed engines. The legacy `QUICKFILES_CUDA_SERVER` variable still works for CUDA when the new variable is unset.
 
-## Switch back
+If startup fails, QuickFiles tries the installed GPU engine where applicable, then the installed CPU engine. Errors during a request go back to the caller. To return to the standard setup, close QuickFiles, clear both variables or open a fresh shell, and restart.
 
-Close QuickFiles, run `unset QUICKFILES_CUDA_SERVER` and restart. You can delete an unused build directory after the server exits. Setup AI's files stay in place.
-
-Only point the variable at a trusted build. QuickFiles tries the local server for CUDA chat requests, then the installed GPU and CPU servers on startup failure. Embeddings use the installed engine. A failure during a request still surfaces to the caller.
-
-## What changes
+## What the patches change
 
 | Area | Behavior |
 | --- | --- |
-| [Tokenizer](tokenizer.patch) | Skip vocabulary construction during memory estimation. Reuse an exact text segment once within ten seconds, with at most eight entries per vocabulary. |
-| [Sampling](sampling.patch) | Copy candidate scores to the host. Keep the full scores available for ties, uncertain rankings and other sampling settings. |
-| [Drafts](drafts.patch) | Reuse matching text prefixes. Eligible file requests propose up to eight tokens alone or seven per file in a batch. The target model verifies every proposal. |
-| [CUDA](matrix.patch) | Specialize dense Q6_K and Q8_0 projections and fuse compatible gate, up and SwiGLU operations. Other shapes retain GGML's normal dispatch. |
+| [Tokenizer](tokenizer.patch) | Skip vocabulary construction during memory estimation. Reuse exact text segments briefly. |
+| [Sampling](sampling.patch) | Share synchronization and candidate selection. CUDA can transfer compact scores, retaining full rows for ties and unsupported settings. |
+| [Drafts](drafts.patch) | Reuse matching text prefixes. Eligible CUDA file descriptions can propose up to eight tokens alone or seven per file in a batch. The target verifies every proposal. CPU and Metal retain normal draft depth. |
+| [CUDA matrix kernels](matrix.patch) | Specialize compatible Q6_K and Q8_0 operations on compute capability 8.x. Other shapes and devices retain GGML dispatch. |
 
-The chat server also handles search. Specialized file drafts require greedy sampling and the file description schema. Text can differ across engines and batch orders. Review the proposed names and destinations before applying them. Each local build has a separate organizer cache key.
+The chat server also handles search. Text can vary across engines and batch orders. Review names and destinations before applying a plan.
 
-The [upstream MIT license](LICENSE) covers the llama.cpp and GGML code used here.
+Run `python -m unittest tools.llama.test_build tools.llama.test_runtime` for offline checks.
+The [native workflow](../../.github/workflows/inference.yml) builds each platform and requests a completion. Check the server's layer placement logs to confirm hardware acceleration.
+The [benchmark](../benchmark_llama.py) accepts `--backend cuda`, `--backend metal` or `--backend cpu`.
+
+The upstream llama.cpp and GGML code is covered by the [MIT license](LICENSE).
