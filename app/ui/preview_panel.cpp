@@ -831,10 +831,12 @@ bool PreviewPanel::commit(QVector<PlanAction> actions, std::optional<Order> newO
     for (const QString &path : inventory->entries)
         if (!sources.contains(path) && !sources.contains(path.section('/', 0, 0)))
             ++candidate->excludedCount;
-    // Let Qt finish closing the editor before resetting its model.
+    // Qt must close the editor before the model resets. The preview can change in the meantime.
     pendingEdit = true;
-    QTimer::singleShot(0, this, [this, candidate, newOrder, newDisplaced] {
+    QTimer::singleShot(0, this, [this, original = plan, candidate, newOrder, newDisplaced] {
         pendingEdit = false;
+        if (plan != original)
+            return;
         if (newOrder)
             order = newOrder;
         if (newDisplaced)
