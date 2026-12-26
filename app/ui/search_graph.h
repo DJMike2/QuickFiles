@@ -40,6 +40,7 @@ protected:
     void mouseReleaseEvent(QGraphicsSceneMouseEvent *event) override;
 
 private:
+    void setHovered(bool value);
     void paintDocumentIcon(QPainter *painter);
     void paintSearchIcon(QPainter *painter, bool history);
     QString title, detail, kind;
@@ -72,7 +73,7 @@ class SearchGraphWidget : public QWidget {
 public:
     explicit SearchGraphWidget(QWidget *parent = nullptr);
     void setDark(bool dark);
-    void showSearchResults(const QJsonObject &data);
+    void showSearchResults(const QJsonObject &payload);
     void showHistoryItem(int index);
     void showHistoryGraph();
     void returnToResults();
@@ -101,6 +102,5 @@ private:
     bool showingHistory = false;
     QVariantAnimation *activeAnimation = nullptr;
     QRectF resultsFrame;
-    bool hasResultsFrame = false;
     QWidget *toolbar;
 };
