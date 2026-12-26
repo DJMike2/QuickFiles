@@ -44,12 +44,14 @@ def request(port, endpoint, payload=None):
 
 def run_variant(args, variant, round_index, output):
     settings = json.loads((Path(__file__).resolve().parents[1] / 'models/settings.json').read_text())['runtime']
+    if args.backend != 'cuda':
+        settings['parallel'] = 1
     server = LLMServer(None, args.model, settings, mmproj=args.mmproj)
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         server.port = sock.getsockname()[1]
     binary = Path(variant.get('binary', args.binary)).resolve(strict=True)
-    command = server._command(binary, 99)
+    command = server._command(binary, 0 if args.backend == 'cpu' else settings['n_gpu_layers'])
     # Some llama.cpp flags accumulate rather than overriding an earlier value.
     # Remove the application's value before supplying an experimental one.
     for flag in variant['args']:
@@ -129,11 +131,14 @@ def main():
     for name in ('binary', 'model', 'mmproj', 'output'):
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--variants', type=Path)
+    parser.add_argument('--backend', choices=('cuda', 'metal', 'cpu'), default='cuda')
     parser.add_argument('--rounds', type=int, default=2)
-    parser.add_argument('--concurrency', type=int, default=4)
+    parser.add_argument('--concurrency', type=int, help='Defaults to four for CUDA and one otherwise')
     parser.add_argument('--cache-prompt', action='store_true',
                         help='Enable the prompt reuse used by the application (default: cold prompts)')
     args = parser.parse_args()
+    if args.concurrency is None:
+        args.concurrency = 4 if args.backend == 'cuda' else 1
     if args.rounds < 1 or not 1 <= args.concurrency <= 4:
         parser.error('Use positive rounds and concurrency between 1 and 4')
     for name in ('binary', 'model', 'mmproj'):
@@ -146,7 +151,8 @@ def main():
         model_sha256 = hashlib.file_digest(model_file, 'sha256').hexdigest()
     metadata = {'model_sha256': model_sha256,
                 'variants': variants, 'argv': sys.argv,
-                'gpu': subprocess.check_output(['nvidia-smi', '-q'], text=True),
+                'backend': args.backend,
+                'gpu': subprocess.check_output(['nvidia-smi', '-q'], text=True) if args.backend == 'cuda' else None,
                 'binary_versions': {str(binary): subprocess.check_output([str(binary), '--version'],
                     env=engine_environment(binary), stderr=subprocess.STDOUT, text=True)
                     for binary in {args.binary, *(Path(variant['binary']).resolve(strict=True)
