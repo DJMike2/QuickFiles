@@ -1,0 +1,127 @@
+name: Portable inference
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'feat/portable-inference'
+  pull_request:
+    paths:
+      - '.github/workflows/inference.yml'
+      - 'tools/llama/**'
+      - 'app/ai/**'
+      - 'app/config.py'
+      - 'app/platforms.py'
+      - 'models/settings.json'
+
+permissions:
+  contents: read
+
+jobs:
+  inference:
+    name: ${{ matrix.os }} / ${{ matrix.backend }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            backend: cpu
+          - os: windows-2022
+            backend: cpu
+          - os: macos-15
+            backend: metal
+          - os: macos-15-intel
+            backend: cpu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Check tools and run builder and runtime tests
+        shell: bash
+        run: |
+          git --version
+          cmake --version
+          python -m unittest tools.llama.test_build tools.llama.test_runtime
+
+      - name: Build and check the relocated server
+        shell: pwsh
+        run: |
+          if ($IsWindows) {
+            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            if (-not $vs) { throw "Visual Studio C++ tools not found" }
+            & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+            $env:CMAKE_GENERATOR = 'Ninja'
+            $env:CC = 'cl'
+            $env:CXX = 'cl'
+            ninja --version
+          }
+          python tools/llama/build.py --backend ${{ matrix.backend }} --jobs 3
+
+      - name: Generate text with the installed server
+        shell: python
+        timeout-minutes: 5
+        run: |
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import socket
+          import subprocess
+          import time
+          import urllib.request
+
+          exe = "llama-server.exe" if os.name == "nt" else "llama-server"
+          server, = Path("build/llama").resolve().glob(f"*/bin/{exe}")
+
+          # The tiny GGUF used by llama.cpp's server tests.
+          model = Path(os.environ["RUNNER_TEMP"]) / "stories260K.gguf"
+          url = ("https://huggingface.co/ggml-org-dev/stories260K/resolve/"
+                 "4fb9893521c60d5a5aea336c7d60e1c09dd39d4c/stories260K.gguf")
+          subprocess.run(["curl", "-fsSL", "--retry", "3", "--max-time", "30", "-o", model, url], check=True)
+          if hashlib.sha256(model.read_bytes()).hexdigest() != "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d":
+              raise SystemExit("Unexpected stories260K.gguf checksum")
+
+          with socket.socket() as sock:
+              sock.bind(("127.0.0.1", 0))
+              port = sock.getsockname()[1]
+          base = f"http://127.0.0.1:{port}"
+          layers = "99" if "${{ matrix.backend }}" == "metal" else "0"
+          command = [server, "--model", model, "--host", "127.0.0.1", "--port", str(port),
+                     "--ctx-size", "512", "--parallel", "1", "--n-gpu-layers", layers]
+          with subprocess.Popen(command, cwd=server.parent) as process:
+              try:
+                  deadline = time.monotonic() + 90
+                  while time.monotonic() < deadline:
+                      if process.poll() is not None:
+                          raise SystemExit(f"Server exited during startup ({process.returncode})")
+                      try:
+                          with urllib.request.urlopen(base + "/health", timeout=2) as response:
+                              if json.load(response)["status"] == "ok":
+                                  break
+                      except OSError:
+                          pass  # Connection refused or HTTP 503 while loading.
+                      time.sleep(0.5)
+                  else:
+                      raise TimeoutError("Server did not become ready")
+
+                  payload = {"prompt": "Once upon a time", "n_predict": 8, "temperature": 0, "stream": False}
+                  request = urllib.request.Request(base + "/completion", data=json.dumps(payload).encode(),
+                                                   headers={"Content-Type": "application/json"})
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      result = json.load(response)
+                  if result["timings"]["predicted_n"] < 1 or not result["content"].strip():
+                      raise SystemExit(f"Empty completion: {result}")
+                  print("Completion:", repr(result["content"]))
+              finally:
+                  process.terminate()
+                  try:
+                      process.wait(timeout=5)
+                  except subprocess.TimeoutExpired:
+                      process.kill()
