@@ -1,7 +1,9 @@
-"""Build the optional QuickFiles CUDA server without changing Setup AI's installation."""
+"""Build a native QuickFiles inference server alongside Setup AI's installation."""
 import argparse
 import hashlib
+import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -28,21 +30,90 @@ def prepare(archive, destination):
         tar.extractall(destination, filter="data")
     source = destination / f"llama.cpp-{RELEASE}"
     for patch in sorted(HERE.glob("*.patch")):
-        subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", patch], cwd=source, check=True)
+        # The upstream tarball uses LF, even in a Windows checkout with autocrlf.
+        subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "-"], cwd=source,
+                       input=patch.read_bytes().replace(b"\r\n", b"\n"), check=True)
     for directory, names in SOURCES.items():
         for name in names:
             shutil.copyfile(HERE / name, source / directory / name)
     return source
 
 
+def default_backend():
+    if sys.platform == "darwin":
+        return "metal" if platform.machine() == "arm64" else "cpu"
+    return "cuda"
+
+
+def configure(backend, arch):
+    # Static llama/ggml libraries keep private sampling symbols in the same
+    # executable. The Windows CUDA runtime and cuBLAS still ship as DLLs.
+    options = [
+        "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF", "-DGGML_NATIVE=OFF",
+        "-DLLAMA_BUILD_TESTS=OFF", "-DLLAMA_BUILD_EXAMPLES=OFF", "-DLLAMA_BUILD_APP=OFF",
+        "-DLLAMA_BUILD_UI=OFF", "-DLLAMA_USE_PREBUILT_UI=OFF", "-DLLAMA_OPENSSL=OFF",
+        "-DLLAMA_BUILD_NUMBER=12911", "-DLLAMA_BUILD_COMMIT=30b900181",
+        f"-DGGML_CUDA={'ON' if backend == 'cuda' else 'OFF'}",
+        f"-DGGML_METAL={'ON' if backend == 'metal' else 'OFF'}",
+    ]
+    if backend == "cuda":
+        options += [f"-DCMAKE_CUDA_ARCHITECTURES={arch}", "-DGGML_CUDA_NCCL=OFF"]
+    if backend == "metal":
+        options.append("-DGGML_METAL_EMBED_LIBRARY=ON")
+    return options
+
+
+def windows_cuda_runtime(build, output):
+    # Use the toolkit CMake selected, even if a different nvcc is on PATH.
+    cache = (build / "CMakeCache.txt").read_text(encoding="utf-8")
+    key = "CUDAToolkit_BIN_DIR:PATH="
+    directory = next((Path(line[len(key):]) for line in cache.splitlines() if line.startswith(key)), None)
+    if directory is None:
+        raise RuntimeError("CMake did not record a CUDA toolkit directory")
+    for name in ("cudart", "cublas", "cublasLt"):
+        matches = list(directory.glob(f"{name}64_*.dll"))
+        if len(matches) != 1:
+            raise RuntimeError(f"Expected one {name} runtime DLL in {directory}")
+        shutil.copy2(matches[0], output / matches[0].name)
+
+
+def build_server(source, work, backend, arch, jobs):
+    build = work / "build"
+    subprocess.run(["cmake", "-S", source, "-B", build, *configure(backend, arch)], check=True)
+    subprocess.run(["cmake", "--build", build, "--config", "Release", "--target", "llama-server",
+                    "--parallel", str(jobs)], check=True)
+    name = "llama-server.exe" if sys.platform == "win32" else "llama-server"
+    # Visual Studio and Xcode add a configuration subdirectory.
+    binary = build / "bin" / name
+    if not binary.is_file():
+        binary = binary.parent / "Release" / name
+    output = work / "server"
+    output.mkdir()
+    shutil.copy2(binary, output / name)
+    if sys.platform == "win32" and backend == "cuda":
+        windows_cuda_runtime(build, output)
+    shutil.copyfile(HERE / "LICENSE", output / "LICENSE")
+    (output / "quickfiles-backend.txt").write_text(backend + "\n", encoding="ascii")
+    subprocess.run([output / name, "--version"], cwd=output, check=True, timeout=60)
+    return output
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", choices=("cpu", "cuda", "metal"), default=default_backend())
     parser.add_argument("--archive", type=Path, help="Use an existing llama.cpp b12911 source archive")
     parser.add_argument("--arch", default="native", help="CMake CUDA architecture, e.g. 86 or 89")
     parser.add_argument("--jobs", type=int, default=2, help="Parallel compiler jobs")
     args = parser.parse_args()
-    if sys.platform != "linux" or sys.version_info < (3, 12):
-        parser.error("Use Linux with Python 3.12 or newer")
+    if sys.platform not in {"linux", "win32", "darwin"} or sys.version_info < (3, 12):
+        parser.error("Use Windows, Linux or macOS with Python 3.12 or newer")
+    if args.backend == "metal" and sys.platform != "darwin":
+        parser.error("Metal requires macOS")
+    if args.backend == "cuda" and sys.platform == "darwin":
+        parser.error("Use Metal or CPU on macOS")
+    for command in ("git", "cmake"):
+        if not shutil.which(command):
+            parser.error(f"Install {command} and add it to PATH")
     if args.jobs < 1:
         parser.error("--jobs must be positive")
 
@@ -57,27 +128,11 @@ def main():
             with urllib.request.urlopen(URL, timeout=120) as response, archive.open("wb") as output:
                 shutil.copyfileobj(response, output)
         source = prepare(archive, work)
-        build = work / "build"
-        subprocess.run([
-            "cmake", "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=Release",
-            f"-DCMAKE_CUDA_ARCHITECTURES={args.arch}", "-DGGML_CUDA=ON", "-DGGML_CUDA_NCCL=OFF",
-            "-DGGML_NATIVE=OFF", "-DLLAMA_BUILD_TESTS=OFF", "-DLLAMA_BUILD_EXAMPLES=OFF",
-            "-DLLAMA_BUILD_APP=OFF", "-DLLAMA_BUILD_UI=OFF", "-DLLAMA_USE_PREBUILT_UI=OFF",
-            "-DLLAMA_OPENSSL=OFF",
-            "-DLLAMA_BUILD_NUMBER=12911", "-DLLAMA_BUILD_COMMIT=30b900181",
-            "-DCMAKE_BUILD_RPATH_USE_ORIGIN=ON",
-        ], check=True)
-        subprocess.run(["cmake", "--build", build, "--target", "llama-server",
-                        "--parallel", str(args.jobs)], check=True)
-        # Test after moving the files. A stale build-directory RPATH would
-        # otherwise only fail once the temporary source tree had been removed.
-        output = work / "server"
-        (build / "bin").rename(output)
-        shutil.copyfile(HERE / "LICENSE", output / "LICENSE")
-        subprocess.run([output / "llama-server", "--version"], check=True)
-        install = Path(tempfile.mkdtemp(prefix=RELEASE + "-", dir=root))
+        output = build_server(source, work, args.backend, args.arch, args.jobs)
+        install = Path(tempfile.mkdtemp(prefix=f"{RELEASE}-{args.backend}-", dir=root))
         output.rename(install / "bin")
-    print(f"Set QUICKFILES_CUDA_SERVER to {install / 'bin' / 'llama-server'}")
+    binary = install / "bin" / ("llama-server.exe" if os.name == "nt" else "llama-server")
+    print(f"Set QUICKFILES_LLAMA_SERVER to {binary}")
 
 
 if __name__ == "__main__":

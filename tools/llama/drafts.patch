@@ -538,10 +538,11 @@
 
                          const bool spec_reject = slot.use_spec_rejection();
 
-@@ -3893,6 +4014,22 @@
+@@ -3893,6 +4014,24 @@
          // generate the actual drafts (if any)
          if (!drafting.empty()) {
              queue_tasks.yield_to_queue([&]() {
++#ifdef GGML_USE_CUDA
 +                struct draft_scope {
 +                    bool saved = quickfiles_drafting_file;
 +                    ~draft_scope() { quickfiles_drafting_file = saved; }
@@ -558,10 +559,11 @@
 +                           grammar.find("response-format-category-kv") != std::string::npos &&
 +                           grammar.find("response-format-name-kv") != std::string::npos;
 +                });
++#endif
                  common_speculative_draft(spec.get());
              });
          }
-@@ -3957,6 +4094,9 @@
+@@ -3957,6 +4096,9 @@
          auto & alora_scale       = batch.alora_scale;
          auto & alora_disabled_id = batch.alora_disabled_id;
 
@@ -571,7 +573,7 @@
          // next, batch any pending prompts without exceeding n_batch
          if (params_base.cont_batching || batch.size() == 0) {
              bool add_ok = true; // false means the batch is full, skip remaining slots
-@@ -3991,6 +4131,7 @@
+@@ -3991,6 +4133,7 @@
                  if (slot.state == SLOT_STATE_PROCESSING_PROMPT || slot.state == SLOT_STATE_STARTED) {
                      const auto & input_tokens = slot.task->tokens;
 
@@ -579,7 +581,7 @@
                      // used to determine the number of tokens added to the batch for the current slot
                      const auto n_tokens_prev = batch.size();
 
-@@ -4270,6 +4411,7 @@
+@@ -4270,6 +4413,7 @@
                              }
                          }
 
@@ -587,7 +589,7 @@
                          // [TAG_PROMPT_LOGITS]
                          if (n_past == slot.task->n_tokens() && n_past > 0) {
                              SLT_WRN(slot, "need to evaluate at least 1 token for each active slot (n_past = %d, task.n_tokens() = %d)\n", n_past, slot.task->n_tokens());
-@@ -4428,6 +4570,7 @@
+@@ -4428,6 +4572,7 @@
                              break; // end of text chunk
                          }
 
@@ -595,7 +597,7 @@
                          // stop at the end of the shared prefix, the children are started from this state
                          if (wait_shared && slot.prompt.n_tokens() == slot.task->n_tokens_shared) {
                              break;
-@@ -4707,6 +4850,7 @@
+@@ -4707,6 +4852,7 @@
                  }
              }
 
