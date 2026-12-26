@@ -1,10 +1,11 @@
 """The operations a window runs in the background, and the plan check it asks for after each preview edit."""
 from contextlib import nullcontext
+from dataclasses import replace
 import logging
 from pathlib import Path
 
 from app.ai.llm_server import LLMServerError
-from app.core.api import Executor, OrganizationPlan, Planner, UndoEngine, Validator, close_caches
+from app.core.api import Executor, Planner, UndoEngine, Validator, close_caches
 from app.logging_setup import log_run, log_stage
 
 log = logging.getLogger(__name__)
@@ -24,24 +25,23 @@ def public_error(exc):
 
 
 def run(context, kind, operation, status, progress, cancelled):
-    """Runs one operation the way every window must: in its own log run, with the model kept loaded
-    where it is needed and the journal closed afterwards. Returns (result, error for the user, stopped)."""
-    result, error, stopped = None, "", False
+    """Run a background operation and return (result, user-facing error, stopped)."""
     with log_run():
         try:
             with log_stage(log, kind):
                 try:
-                    with context.ai_operation(kind, cancelled) if kind in AI_OPERATIONS else nullcontext():
+                    activity = context.ai_operation(kind, cancelled) if kind in AI_OPERATIONS else nullcontext()
+                    with activity:
                         result = operation(context, status, progress, cancelled)
                 finally:
                     context.journal.close()
                     close_caches()
         except InterruptedError:
-            stopped = True
+            return None, "", True
         except Exception as exc:
             log.exception("Background operation failed")
-            error = public_error(exc)
-    return result, error, stopped
+            return None, public_error(exc), False
+    return result, "", False
 
 
 def _planner(context, status, cancelled):
@@ -62,7 +62,7 @@ def scan(context, root, status, progress, cancelled):
     # The planner validates its own preview; Apply validates again against the disk.
     with log_stage(log, "Organizer scan"):
         inventory, plan = _planner(context, status, cancelled).scan(
-            root, exclude_patterns=list(context.config.get("exclude_patterns")),
+            root, exclude_patterns=context.config.get("exclude_patterns"),
             progress_cb=lambda count, total, name: status(f"Scanning… {count:,} files"))
     if cancelled():
         raise InterruptedError("Planning stopped")
@@ -88,9 +88,9 @@ def undo(context, batch, status, progress, cancelled):
 
 
 def file_arrivals(context, root, names, status, progress, cancelled):
-    """Files new files into existing folders without a preview. Returns [(file name, folder)] for those moved."""
+    """Move new arrivals into existing folders and return (filename, folder) pairs."""
     _, plan = _planner(context, status, cancelled).scan(
-        root, exclude_patterns=list(context.config.get("exclude_patterns") or []), only_files=set(names),
+        root, exclude_patterns=context.config.get("exclude_patterns"), only_files=names,
         existing_only=True)
     result = _executor(context, root, progress, cancelled).apply(plan)
     if result.batch_id is None:
@@ -118,7 +118,7 @@ def install(context, status, progress, cancelled):
 
 def check_edit(context, plan, actions):
     """An edited preview as (plan, ''), or (None, why the edit cannot be made)."""
-    candidate = OrganizationPlan(plan.root, actions, list(plan.warnings), authorization=plan.authorization)
+    candidate = replace(plan, actions=actions, warnings=list(plan.warnings))
     report = Validator(Path(plan.root), shortcuts_movable=context.config.get("shortcuts_movable"),
                        executables_movable=context.config.get("executables_movable")).validate_plan(candidate)
     if report.rejected_actions:

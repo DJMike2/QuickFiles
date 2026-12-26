@@ -1,7 +1,6 @@
 #pragma push_macro("slots")
 #undef slots
 #include <pybind11/embed.h>
-#include <pybind11/stl.h>
 #pragma pop_macro("slots")
 
 #include "backend.h"
@@ -63,6 +62,13 @@ QStringList strings(const py::handle &source) {
     QStringList list;
     for (const py::handle item : source)
         list.append(toText(item));
+    return list;
+}
+
+py::list pythonStrings(const QStringList &source) {
+    py::list list;
+    for (const QString &item : source)
+        list.append(item.toStdString());
     return list;
 }
 }  // namespace
@@ -252,10 +258,7 @@ bool Backend::undo() {
 
 bool Backend::fileArrivals(const QString &root, const QStringList &names) {
     return run("watch", [this, root, names] {
-        py::list list;
-        for (const QString &name : names)
-            list.append(name.toStdString());
-        objects->arguments = py::make_tuple(objects->path(root.toStdString()), list);
+        objects->arguments = py::make_tuple(objects->path(root.toStdString()), pythonStrings(names));
     }, "file_arrivals", [this] {
         QList<QPair<QString, QString>> moved;
         for (const py::handle item : objects->result) {
@@ -313,12 +316,9 @@ void Backend::saveSettings(const QVariantMap &values) {
         const std::string key = it.key().toStdString();
         if (it.value().typeId() == QMetaType::Bool)
             changes[key.c_str()] = it.value().toBool();
-        else if (it.value().typeId() == QMetaType::QStringList) {
-            py::list list;
-            for (const QString &item : it.value().toStringList())
-                list.append(item.toStdString());
-            changes[key.c_str()] = list;
-        } else
+        else if (it.value().typeId() == QMetaType::QStringList)
+            changes[key.c_str()] = pythonStrings(it.value().toStringList());
+        else
             changes[key.c_str()] = it.value().toString().toStdString();
     }
     objects->config().attr("update")(changes);
@@ -352,10 +352,7 @@ void Backend::releaseModel() {
 
 void Backend::setSearchExclusions(const QStringList &patterns) {
     py::gil_scoped_acquire gil;
-    py::list list;
-    for (const QString &pattern : patterns)
-        list.append(pattern.toStdString());
-    objects->context.attr("search").attr("exclude_patterns") = list;
+    objects->context.attr("search").attr("exclude_patterns") = pythonStrings(patterns);
 }
 
 // ---- folders and names

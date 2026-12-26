@@ -1,7 +1,6 @@
 // Custom title bar for the frameless main window, with native move, resize and snap.
 #pragma once
 #include <QFrame>
-#include <QLabel>
 #include <QMainWindow>
 #include <QPushButton>
 
@@ -20,8 +19,7 @@ private:
     QPushButton *button(const QString &glyph);
     void toggleMaximized();
     QMainWindow *window;
-    QLabel *title;
-    QPushButton *minimize, *maximize;
+    QPushButton *maximize;
 };
 
 class EdgeResizer : public QObject {

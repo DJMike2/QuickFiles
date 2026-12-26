@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QWindow>
 
@@ -21,11 +22,11 @@ TitleBar::TitleBar(QMainWindow *window) : QFrame(window), window(window) {
     auto *row = new QHBoxLayout(this);
     row->setContentsMargins(12, 0, 0, 0);
     row->setSpacing(0);
-    title = new QLabel(window->windowTitle());
+    auto *title = new QLabel(window->windowTitle());
     title->setObjectName("titleText");
     row->addWidget(title);
     row->addStretch();
-    minimize = button(MINIMIZE);
+    auto *minimize = button(MINIMIZE);
     connect(minimize, &QPushButton::clicked, window, &QWidget::showMinimized);
     maximize = button(MAXIMIZE);
     connect(maximize, &QPushButton::clicked, this, &TitleBar::toggleMaximized);

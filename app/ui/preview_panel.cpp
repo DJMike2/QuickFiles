@@ -22,7 +22,6 @@ namespace {
 struct State {
     QString key, label, light, darkColor;
 };
-// state: (label, light colour, dark colour). Struck-through states show where things left.
 const QVector<State> STATES = {
     {"new", "Moved here", "#0077bb", "#55bbff"},
     {"created_dir", "New folder", "#1a7a1a", "#55e055"},
@@ -51,7 +50,7 @@ QString tooltip(const TreeNode *node, bool after) {
     if (node->hasAction && !node->isDir) {
         QStringList lines = {"🔵 Moved here", "  From:  " + node->action.src, "  To:    " + node->action.dst};
         if (!node->action.reason.isEmpty())
-            lines.append("  Reason: " + displayReason(node->action));
+            lines.append("  Reason: " + node->action.reason);
         if (after)
             lines << "" << "✏  Double-click to rename, drag to move," << "    or right-click to move it into a new folder";
         return lines.join('\n');
@@ -170,10 +169,7 @@ QModelIndex DiffTreeModel::index(int row, int column, const QModelIndex &parent)
 QModelIndex DiffTreeModel::parent(const QModelIndex &index) const {
     if (!index.isValid())
         return {};
-    TreeNode *parent = static_cast<TreeNode *>(index.internalPointer())->parent;
-    if (!parent || parent == root.get() || !parent->parent)
-        return {};
-    return createIndex(parent->parent->children.indexOf(parent), 0, parent);
+    return indexOf(static_cast<TreeNode *>(index.internalPointer())->parent);
 }
 
 int DiffTreeModel::rowCount(const QModelIndex &parent) const {
@@ -392,10 +388,10 @@ void PreviewPanel::buildTree(const QString &title, bool editable, QSplitter *spl
     tree->setEditTriggers(editable ? QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed
                                    : QAbstractItemView::EditTriggers(QAbstractItemView::NoEditTriggers));
     auto *model = new DiffTreeModel(editable, tree);
-    model->rename = [this](TreeNode *node, const QString &name) { return renameNode(node, name); };
-    model->validFilename = [this](const QString &name) { return validFilename && validFilename(name); };
     tree->setModel(model);
     if (editable) {
+        model->rename = [this](TreeNode *node, const QString &name) { return renameNode(node, name); };
+        model->validFilename = [this](const QString &name) { return validFilename && validFilename(name); };
         model->moveTo = [this](TreeNode *node, const QString &rel, std::optional<int> index) { return moveNode(node, rel, index); };
         tree->fileMenu = [this](const QModelIndex &index) { return menuFor(index); };
         tree->setDragEnabled(true);
@@ -493,14 +489,16 @@ QString PreviewPanel::typeOf(TreeNode *node) const {
 #ifdef Q_OS_WIN
     return label;
 #else
-    if (node->isDir || !inventory || typeLabel(node->name, false, true) == label)
+    if (node->isDir || !inventory)
+        return label;
+    const QString executableLabel = typeLabel(node->name, false, true);
+    if (executableLabel == label)
         return label;
     // A name with no extension: its permission tells a program apart.
     const QString source = node->hasAction ? node->action.src : node->relPath;
     const QFileInfo info(QDir(inventory->root).filePath(source));
-    if (!info.exists())
-        return label;
-    return typeLabel(node->name, false, info.permissions() & (QFile::ExeOwner | QFile::ExeGroup | QFile::ExeOther));
+    const bool executable = info.permissions() & (QFile::ExeOwner | QFile::ExeGroup | QFile::ExeOther);
+    return executable ? executableLabel : label;
 #endif
 }
 
@@ -530,13 +528,6 @@ void PreviewPanel::setPlan(std::shared_ptr<Inventory> newInventory, std::shared_
     plan = std::move(newPlan);
     std::shared_ptr<TreeNode> before, after;
     buildTrees(*inventory, *plan, order, displaced, before, after);
-    QVector<TreeNode *> pending = {before.get()};
-    while (!pending.isEmpty()) {
-        TreeNode *node = pending.takeLast();
-        if (node->isDir && displaced.contains(node->relPath))
-            node->diffState = "removed";
-        pending += node->children;
-    }
     setBadge(plan->actions.size());
     const std::shared_ptr<TreeNode> roots[] = {before, after};
     for (int i = 0; i < 2; ++i) {
@@ -720,10 +711,6 @@ void PreviewPanel::retargetFolder(TreeNode *node, const QString &newRel, QVector
         if (directory != node->relPath && !directory.startsWith(prefix))
             continue;
         const QString destination = newRel + directory.mid(node->relPath.size());
-        if (destination == directory) {
-            moved.remove(directory);
-            continue;
-        }
         moved.insert(directory);
         const bool covered = std::any_of(actions.begin(), actions.end(), [&](const PlanAction &action) {
             return action.dst.startsWith(destination + "/") || action.dst == destination;
@@ -831,10 +818,12 @@ bool PreviewPanel::commit(QVector<PlanAction> actions, std::optional<Order> newO
     for (const QString &path : inventory->entries)
         if (!sources.contains(path) && !sources.contains(path.section('/', 0, 0)))
             ++candidate->excludedCount;
-    // Let Qt finish closing the editor before resetting its model.
+    // Qt must close the editor before the model resets. The preview can change in the meantime.
     pendingEdit = true;
-    QTimer::singleShot(0, this, [this, candidate, newOrder, newDisplaced] {
+    QTimer::singleShot(0, this, [this, original = plan, candidate, newOrder, newDisplaced] {
         pendingEdit = false;
+        if (plan != original)
+            return;
         if (newOrder)
             order = newOrder;
         if (newDisplaced)

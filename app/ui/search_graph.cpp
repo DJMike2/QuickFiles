@@ -3,7 +3,6 @@
 #include <QFontMetrics>
 #include <QGraphicsSceneMouseEvent>
 #include <QHBoxLayout>
-#include <QJsonDocument>
 #include <QLabel>
 #include <QPainter>
 #include <QPushButton>
@@ -135,27 +134,24 @@ void GraphNode::paintSearchIcon(QPainter *painter, bool history) {
     }
 }
 
-void GraphNode::hoverEnterEvent(QGraphicsSceneHoverEvent *event) {
-    hovered = true;
-    setZValue(5);
-    setScale(1.055);
+void GraphNode::setHovered(bool value) {
+    hovered = value;
+    setZValue(hovered ? 5 : 2);
+    setScale(hovered ? 1.055 : 1.0);
     for (GraphConnection *connection : connections)
-        connection->setHighlighted(true);
+        connection->setHighlighted(hovered);
     update();
     if (onHover)
-        onHover(true);
+        onHover(hovered);
+}
+
+void GraphNode::hoverEnterEvent(QGraphicsSceneHoverEvent *event) {
+    setHovered(true);
     QGraphicsObject::hoverEnterEvent(event);
 }
 
 void GraphNode::hoverLeaveEvent(QGraphicsSceneHoverEvent *event) {
-    hovered = false;
-    setZValue(2);
-    setScale(1.0);
-    for (GraphConnection *connection : connections)
-        connection->setHighlighted(false);
-    update();
-    if (onHover)
-        onHover(false);
+    setHovered(false);
     QGraphicsObject::hoverLeaveEvent(event);
 }
 
@@ -217,7 +213,6 @@ std::pair<double, double> GraphCanvas::zoomLimits() const {
 }
 
 void GraphCanvas::zoom(double factor) {
-    // Limit zoom so every node stays visible.
     const double current = transform().m11();
     const auto [farthest, closest] = zoomLimits();
     const double target = qMax(farthest, qMin(closest, current * factor));
@@ -243,8 +238,7 @@ void GraphCanvas::resizeEvent(QResizeEvent *event) {
 }
 
 void GraphCanvas::mousePressEvent(QMouseEvent *event) {
-    // A background drag is a deliberate pan. Preserve it on future resizes
-    // until Fit is pressed, rather than automatically re-centering it.
+    // Preserve manual panning across resizes until the user presses Fit.
     if (event->button() == Qt::LeftButton && !itemAt(event->pos()))
         autoFit = false;
     QGraphicsView::mousePressEvent(event);
@@ -257,7 +251,6 @@ SearchGraphWidget::SearchGraphWidget(QWidget *parent) : QWidget(parent) {
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
-    // Visible controls complement wheel zoom and background-drag panning.
     toolbar = new QWidget(this);
     toolbar->setObjectName("graphToolbar");
     auto *toolsRow = new QHBoxLayout(toolbar);
@@ -310,6 +303,14 @@ void SearchGraphWidget::cancelTransition() {
     canvas->setInteractive(true);
 }
 
+static void fadeItems(const QList<QGraphicsItem *> &items, double opacity) {
+    for (QGraphicsItem *item : items) {
+        item->setOpacity(opacity);
+        if (dynamic_cast<GraphNode *>(item))
+            item->setScale(0.88 + 0.12 * opacity);
+    }
+}
+
 void SearchGraphWidget::animateSwitch(std::function<void()> render, std::function<void()> notify) {
     // Fade out, rebuild the scene, then fade in.
     if (transitioning)
@@ -325,34 +326,20 @@ void SearchGraphWidget::animateSwitch(std::function<void()> render, std::functio
     fadeOut->setEndValue(1.0);
     fadeOut->setEasingCurve(QEasingCurve::InCubic);
     connect(fadeOut, &QVariantAnimation::valueChanged, this, [oldItems](const QVariant &value) {
-        const double progress = value.toDouble();
-        for (QGraphicsItem *item : oldItems) {
-            item->setOpacity(1.0 - progress);
-            if (dynamic_cast<GraphNode *>(item))
-                item->setScale(1.0 - 0.12 * progress);
-        }
+        fadeItems(oldItems, 1.0 - value.toDouble());
     });
     connect(fadeOut, &QVariantAnimation::finished, this, [this, fadeOut, render, notify] {
         fadeOut->deleteLater();
         render();
         const QList<QGraphicsItem *> freshItems = scene->items();
-        for (QGraphicsItem *item : freshItems) {
-            item->setOpacity(0.0);
-            if (dynamic_cast<GraphNode *>(item))
-                item->setScale(0.88);
-        }
+        fadeItems(freshItems, 0.0);
         auto *fadeIn = new QVariantAnimation(this);
         fadeIn->setDuration(190);
         fadeIn->setStartValue(0.0);
         fadeIn->setEndValue(1.0);
         fadeIn->setEasingCurve(QEasingCurve::OutCubic);
         connect(fadeIn, &QVariantAnimation::valueChanged, this, [freshItems](const QVariant &value) {
-            const double progress = value.toDouble();
-            for (QGraphicsItem *item : freshItems) {
-                item->setOpacity(progress);
-                if (dynamic_cast<GraphNode *>(item))
-                    item->setScale(0.88 + 0.12 * progress);
-            }
+            fadeItems(freshItems, value.toDouble());
         });
         connect(fadeIn, &QVariantAnimation::finished, this, [this, fadeIn, notify] {
             fadeIn->deleteLater();
@@ -368,12 +355,10 @@ void SearchGraphWidget::animateSwitch(std::function<void()> render, std::functio
     fadeOut->start();
 }
 
-void SearchGraphWidget::showSearchResults(const QJsonObject &data) {
-    // New searches add history; showing an older entry does not.
+void SearchGraphWidget::showSearchResults(const QJsonObject &payload) {
     cancelTransition();
     emit fileHovered({}, false);
-    // Snapshot so another component can't mutate entries in history.
-    const QJsonObject payload = QJsonDocument::fromJson(QJsonDocument(data).toJson(QJsonDocument::Compact)).object();
+    // QJsonObject copies share data until modified.
     history.append(payload);
     currentIndex = history.size() - 1;
     showingHistory = false;
@@ -413,25 +398,20 @@ void SearchGraphWidget::showHistoryGraph() {
 }
 
 void SearchGraphWidget::drawHistory() {
-    // Rebuild midway through the fade transition.
     scene->clear();
-    // History keeps all searches from this session, but renders only the latest ten.
-    QVector<int> recent;
-    for (int index = history.size() - 1; index >= qMax(0, int(history.size()) - 10); --index)
-        recent.append(index);  // newest first
-    auto *center = new GraphNode("Search History", QString("Last %1 searches").arg(recent.size()), "history_center",
+    const int count = qMin(10, int(history.size()));
+    auto *center = new GraphNode("Search History", QString("Last %1 searches").arg(count), "history_center",
                                  [this] { returnToResults(); }, "#c4b5fd");
     center->setToolTip("Click to return to the selected search results");
     scene->addItem(center);
     center->setPos(0, 0);
-    // Every outer node represents one previous search, not one file.
-    for (int order = 0; order < recent.size(); ++order) {
-        const int historyIndex = recent[order];
+    for (int order = 0; order < count; ++order) {
+        const int historyIndex = history.size() - 1 - order;
         const QJsonObject record = history[historyIndex];
         auto *node = new GraphNode(record["query"].toString(), QString("%1 files").arg(record["results"].toArray().size()),
                                    "history_entry", [this, historyIndex] { showHistoryItem(historyIndex); }, "#c4b5fd");
         scene->addItem(node);
-        const double angle = recent.size() == 1 ? M_PI / 2 : 2 * M_PI * order / recent.size() - M_PI / 2;
+        const double angle = count == 1 ? M_PI / 2 : 2 * M_PI * order / count - M_PI / 2;
         const double radius = 350;
         node->setPos(radius * qCos(angle), radius * qSin(angle));
         scene->addItem(new GraphConnection(center, node));
@@ -523,14 +503,13 @@ void SearchGraphWidget::draw(const QJsonObject &payload) {
 void SearchGraphWidget::fitScene(bool keepResultsFrame) {
     QRectF frame = scene->itemsBoundingRect().adjusted(-80, -70, 80, 70);
     // History reuses the results framing, so its circles appear at the same scale.
-    if (keepResultsFrame && hasResultsFrame) {
+    if (keepResultsFrame && !resultsFrame.isEmpty()) {
         frame = frame.united(resultsFrame);
         const double halfWidth = qMax(-frame.left(), frame.right());
         const double halfHeight = qMax(-frame.top(), frame.bottom());
         frame = QRectF(-halfWidth, -halfHeight, 2 * halfWidth, 2 * halfHeight);
     } else {
         resultsFrame = frame;
-        hasResultsFrame = true;
     }
     scene->setSceneRect(frame);
     canvas->fitGraph();

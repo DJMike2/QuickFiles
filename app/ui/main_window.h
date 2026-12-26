@@ -68,10 +68,8 @@ private:
     bool watching() const;
     void armWatch();
     QString watchRoot() const;
-    void learnScan();
     void checkArrivals();
-    void askModel(const QString &root, const QStringList &names);
-    void started(const QString &kind);
+    void started(const QString &kind, const QString &message);
     void jobFinished(const QString &kind, const QString &error, bool stopped);
     void searchFinished(const QString &error, bool stopped);
     void showBanner(const QString &text);
@@ -82,8 +80,7 @@ private:
     QFileSystemWatcher *watcher;
     QTimer *arrivalTimer;
     QString jobKind;  // the operation the window started
-    bool cancelRequested = false, closePending = false, aiAvailable = false, undoAvailable = false;
-    bool watchReady = false;  // a scan of the watched folder has recorded what an apply needs
+    bool cancelRequested = false, closePending = false, aiAvailable = false;
     // Results held until the operation's end is reported.
     std::shared_ptr<Inventory> scannedInventory;
     std::shared_ptr<Plan> scannedPlan;

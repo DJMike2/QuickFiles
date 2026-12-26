@@ -7,23 +7,22 @@ from pathlib import Path
 import time
 import uuid
 
-_run = ContextVar("log_run", default=None)
+_run_id = ContextVar("log_run", default="-")
 
 
 class _RunFilter(logging.Filter):
     def filter(self, record):
-        run = _run.get()
-        record.run_id = run["id"] if run else "-"
+        record.run_id = _run_id.get()
         return True
 
 
 @contextmanager
 def log_run():
-    token = _run.set({"id": uuid.uuid4().hex[:8]})
+    token = _run_id.set(uuid.uuid4().hex[:8])
     try:
         yield
     finally:
-        _run.reset(token)
+        _run_id.reset(token)
 
 
 @contextmanager

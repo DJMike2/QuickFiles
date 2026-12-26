@@ -32,7 +32,10 @@ std::shared_ptr<TreeNode> tree(const Inventory &inventory, const Plan *plan, con
                 node->isDir = directory;
                 node->relPath = current;
                 node->parent = parent;
-                node->diffState = !action ? "unchanged" : (directory ? "created_dir" : "new");
+                if (action)
+                    node->diffState = directory ? "created_dir" : "new";
+                else if (!plan && directory && displaced.contains(current))
+                    node->diffState = "removed";
                 parent->children.append(node);
                 nodes.insert(current, node);
             }
@@ -45,9 +48,9 @@ std::shared_ptr<TreeNode> tree(const Inventory &inventory, const Plan *plan, con
         return node;
     };
 
-    // Existing folders remain even when their files are moved away.
+    // Displaced folders appear struck through in Before and are omitted from After.
     for (const QString &directory : inventory.directories) {
-        if (!displaced.contains(directory))
+        if (!plan || !displaced.contains(directory))
             insert(directory, true, nullptr);
     }
     QSet<QString> moves;
@@ -75,6 +78,8 @@ std::shared_ptr<TreeNode> tree(const Inventory &inventory, const Plan *plan, con
     }
 
     std::function<void(TreeNode *)> sort = [&](TreeNode *node) {
+        if (node->children.isEmpty())
+            return;
         QHash<QString, int> ranks;
         if (order) {
             const QStringList listed = order->value(node->relPath);
@@ -112,6 +117,6 @@ std::shared_ptr<TreeNode> tree(const Inventory &inventory, const Plan *plan, con
 
 void buildTrees(const Inventory &inventory, const Plan &plan, const std::optional<Order> &order,
                 const QSet<QString> &displaced, std::shared_ptr<TreeNode> &before, std::shared_ptr<TreeNode> &after) {
-    before = tree(inventory, nullptr, std::nullopt, {});
+    before = tree(inventory, nullptr, std::nullopt, displaced);
     after = tree(inventory, &plan, order, displaced);
 }

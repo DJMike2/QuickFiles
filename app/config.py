@@ -12,8 +12,6 @@ from app.core.api import APP_DATA_DIR_NAME, standard_folder
 
 DEFAULTS = {
     "theme": "light",
-    "allowed_root": str(Path.home() / "Desktop"),
-    "search_root": str(Path.home() / "Desktop"),
     "exclude_patterns": ["*.tmp", "~$*", "Thumbs.db", ".DS_Store"],
     "shortcuts_movable": True,
     "executables_movable": True,
@@ -43,19 +41,19 @@ class AppConfig:
         self._data = copy.deepcopy(DEFAULTS)
         desktop = desktop_path()
         self._data.update(allowed_root=str(desktop), search_root=str(desktop))
-        stored = None
         try:
-            loaded = json.loads(self._path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                stored = loaded
-                self._data.update({key: stored[key] for key in DEFAULTS if key in stored})
+            stored = json.loads(self._path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            pass
+            return
         except (OSError, ValueError) as exc:
             logging.getLogger(__name__).warning("Could not read preferences: %s", exc)
+            return
+        if not isinstance(stored, dict):
+            return
+        self._data.update({key: value for key, value in stored.items() if key in self._data})
         # Older settings used one switch for both shortcuts and executables.
-        if isinstance(stored, dict) and "executables_movable" not in stored:
-            self._data["executables_movable"] = bool(stored.get("shortcuts_movable", True))
+        if "executables_movable" not in stored:
+            self._data["executables_movable"] = bool(self._data["shortcuts_movable"])
         # Repair only the missing legacy default, never a custom selection.
         legacy = Path.home() / "Desktop"
         if desktop != legacy:
@@ -69,9 +67,6 @@ class AppConfig:
 
     def get(self, key, default=None):
         return self._data.get(key, default)
-
-    def set(self, key, value):
-        self.update({key: value})
 
     def update(self, values):
         self._data.update(values)

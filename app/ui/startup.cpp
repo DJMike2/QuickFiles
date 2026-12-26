@@ -35,9 +35,9 @@ QString findPythonHome() {
     return QFileInfo(home).isDir() ? home : QString();
 }
 
-QString findSitePackages(const QString &codebase) {
-    const QString shipped = findPythonHome() + "/site-packages";
-    if (QFileInfo(shipped).isDir())
+QString findSitePackages(const QString &codebase, const QString &pythonHome) {
+    const QString shipped = pythonHome + "/site-packages";
+    if (!pythonHome.isEmpty() && QFileInfo(shipped).isDir())
         return shipped;
     const QDir environment(codebase + "/.venv");
     if (environment.exists("Lib/site-packages"))

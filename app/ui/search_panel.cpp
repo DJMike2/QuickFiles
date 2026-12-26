@@ -16,18 +16,20 @@ namespace {
 const int QUERY_LIMIT = 80;
 const int SIDEBAR_WIDTH = 340;
 
-QHash<QString, QString> panelColors(bool dark) {
-    if (dark)
-        return {{"panel", "#172236"}, {"border", "#344562"}, {"text", "#e6edf7"}, {"sub", "#a9bcd6"}, {"field", "#bbcce2"},
-                {"faint", "#8fa8ca"}, {"warn", "#ffd060"}, {"input", "#27364e"}, {"input_text", "#ffffff"},
-                {"input_border", "#607594"}, {"button", "#324762"}, {"button_text", "#f8fafc"},
-                {"button_border", "#526b8a"}, {"button_hover", "#405c7e"}, {"disabled", "#8996a9"},
-                {"disabled_input", "#1d293b"}, {"prompt", "#264b87"}, {"bubble", "#26354b"}, {"bubble_text", "#f1f5f9"}};
-    return {{"panel", "#ffffff"}, {"border", "#d5dae1"}, {"text", "#1a1a1a"}, {"sub", "#5a6372"}, {"field", "#3d4654"},
-            {"faint", "#7a828f"}, {"warn", "#b7791f"}, {"input", "#f7f8fa"}, {"input_text", "#1a1a1a"},
-            {"input_border", "#b8c0cc"}, {"button", "#f0f2f5"}, {"button_text", "#1a1a1a"},
-            {"button_border", "#c4cad3"}, {"button_hover", "#e4e8ee"}, {"disabled", "#a0a6b0"},
-            {"disabled_input", "#eceff3"}, {"prompt", "#0066cc"}, {"bubble", "#eef1f5"}, {"bubble_text", "#1a1a1a"}};
+const QHash<QString, QString> &panelColors(bool dark) {
+    static const QHash<QString, QString> darkColors = {
+        {"panel", "#172236"}, {"border", "#344562"}, {"text", "#e6edf7"}, {"sub", "#a9bcd6"}, {"field", "#bbcce2"},
+        {"faint", "#8fa8ca"}, {"warn", "#ffd060"}, {"input", "#27364e"}, {"input_text", "#ffffff"},
+        {"input_border", "#607594"}, {"button", "#324762"}, {"button_text", "#f8fafc"},
+        {"button_border", "#526b8a"}, {"button_hover", "#405c7e"}, {"disabled", "#8996a9"},
+        {"disabled_input", "#1d293b"}, {"prompt", "#264b87"}, {"bubble", "#26354b"}, {"bubble_text", "#f1f5f9"}};
+    static const QHash<QString, QString> lightColors = {
+        {"panel", "#ffffff"}, {"border", "#d5dae1"}, {"text", "#1a1a1a"}, {"sub", "#5a6372"}, {"field", "#3d4654"},
+        {"faint", "#7a828f"}, {"warn", "#b7791f"}, {"input", "#f7f8fa"}, {"input_text", "#1a1a1a"},
+        {"input_border", "#b8c0cc"}, {"button", "#f0f2f5"}, {"button_text", "#1a1a1a"},
+        {"button_border", "#c4cad3"}, {"button_hover", "#e4e8ee"}, {"disabled", "#a0a6b0"},
+        {"disabled_input", "#eceff3"}, {"prompt", "#0066cc"}, {"bubble", "#eef1f5"}, {"bubble_text", "#1a1a1a"}};
+    return dark ? darkColors : lightColors;
 }
 
 // {name} stands for one of the panel colours.
@@ -44,12 +46,12 @@ QFrame#searchChatSidebar QLineEdit {
 QFrame#searchChatSidebar QLineEdit:disabled {
     background: {disabled_input}; color: {disabled}; border-color: {border};
 }
-QFrame#fileMetadataPanel QPushButton, QFrame#searchChatSidebar QPushButton {
+QFrame#searchChatSidebar QPushButton {
     background: {button}; color: {button_text}; border: 1px solid {button_border};
     border-radius: 8px; padding: 7px 9px;
 }
-QFrame#fileMetadataPanel QPushButton:hover, QFrame#searchChatSidebar QPushButton:hover { background: {button_hover}; }
-QFrame#fileMetadataPanel QPushButton:disabled, QFrame#searchChatSidebar QPushButton:disabled { color: {disabled}; }
+QFrame#searchChatSidebar QPushButton:hover { background: {button_hover}; }
+QFrame#searchChatSidebar QPushButton:disabled { color: {disabled}; }
 QFrame#searchChatSidebar QPushButton#searchSendButton {
     background: #2563eb; color: white; border: none; font-weight: 600; padding: 8px 12px;
 }
@@ -65,10 +67,24 @@ QFrame QLabel#responseBubble { background: {bubble}; color: {bubble_text}; borde
 
 QString panelStyle(bool dark) {
     QString style = QString::fromUtf8(PANEL_STYLE);
-    const QHash<QString, QString> colors = panelColors(dark);
+    const auto &colors = panelColors(dark);
     for (auto it = colors.begin(); it != colors.end(); ++it)
         style.replace("{" + it.key() + "}", it.value());
     return style;
+}
+
+QVBoxLayout *scrollRows(QVBoxLayout *panel) {
+    auto *scroll = new QScrollArea;
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setObjectName("panelScroll");
+    scroll->viewport()->setObjectName("panelContent");
+    auto *content = new QWidget;
+    content->setObjectName("panelContent");
+    auto *rows = new QVBoxLayout(content);
+    scroll->setWidget(content);
+    panel->addWidget(scroll, 1);
+    return rows;
 }
 
 QString formatFileSize(double bytes) {
@@ -154,14 +170,7 @@ QFrame *SearchPanel::buildMetadataPanel() {
     subheading->setWordWrap(true);
     frameLayout->addWidget(subheading);
 
-    auto *scroll = new QScrollArea;
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidgetResizable(true);
-    scroll->setObjectName("panelScroll");
-    scroll->viewport()->setObjectName("panelContent");
-    auto *content = new QWidget;
-    content->setObjectName("panelContent");
-    auto *rows = new QVBoxLayout(content);
+    auto *rows = scrollRows(frameLayout);
     rows->setContentsMargins(2, 6, 2, 3);
     rows->setSpacing(8);
     metaFileName = new QLabel("No file selected");
@@ -187,8 +196,6 @@ QFrame *SearchPanel::buildMetadataPanel() {
     metaAvailability->setStyleSheet("font-size:10px;");
     rows->addWidget(metaAvailability);
     rows->addStretch(1);
-    scroll->setWidget(content);
-    frameLayout->addWidget(scroll, 1);
     return metadata;
 }
 
@@ -207,14 +214,7 @@ QFrame *SearchPanel::buildChatPanel() {
     tip->setStyleSheet("font-size:11px;");
     side->addWidget(tip);
 
-    auto *scroll = new QScrollArea;
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidgetResizable(true);
-    scroll->setObjectName("panelScroll");
-    scroll->viewport()->setObjectName("panelContent");
-    auto *content = new QWidget;
-    content->setObjectName("panelContent");
-    auto *rows = new QVBoxLayout(content);
+    auto *rows = scrollRows(side);
     rows->setContentsMargins(0, 4, 0, 3);
     rows->setSpacing(9);
     latestPrompt = new QLabel("Your latest search will appear here.");
@@ -228,8 +228,6 @@ QFrame *SearchPanel::buildChatPanel() {
     response->setObjectName("responseBubble");
     rows->addWidget(response);
     rows->addStretch(1);
-    scroll->setWidget(content);
-    side->addWidget(scroll, 1);
 
     auto *footer = new QWidget(sidebar);
     footer->setObjectName("searchFooter");
