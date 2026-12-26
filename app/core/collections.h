@@ -1,5 +1,4 @@
-// A dict and a Counter as Python keeps them, in the order their keys were first given, and a sort
-// by a key as Python does it.
+// Insertion-ordered maps and counters keep ties deterministic across platforms.
 #pragma once
 
 #include "core.h"
@@ -11,6 +10,7 @@
 // sorted(items, key=key): each key is made once, and items with equal keys keep their order.
 template <typename Item, typename Key> void sort_by(std::vector<Item> &items, Key key) {
     std::vector<std::pair<decltype(key(items.front())), Item>> keyed;
+    keyed.reserve(items.size());
     for (Item &item : items)
         keyed.emplace_back(key(item), std::move(item));
     std::stable_sort(keyed.begin(), keyed.end(), [](const auto &one, const auto &other) { return one.first < other.first; });

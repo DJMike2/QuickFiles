@@ -1,8 +1,5 @@
-// QuickFiles native scanner, adapted from the supplied fastscan_mt.cpp.
-// Retains its Windows NtQueryDirectoryFile / relative NtOpenFile fast path,
-// shared directory queue and buffered, synchronized output. POSIX uses
-// readdir + fstatat + openat, without following links.
-// Build through: python tools/build_scanner.py
+// QuickFiles scanner, adapted from fastscan_mt.cpp. Workers open children relative to their parent directory handle
+// without following links, then write buffered JSONL records to the caller.
 #if !defined(_WIN32) && !defined(__linux__) && !defined(__APPLE__)
 #error "QuickFiles supports Windows, Linux and macOS"
 #endif
@@ -41,26 +38,22 @@
 #include <regex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_set>
 #include <vector>
 
 static constexpr int protocol = 2;
-static std::wstring wide(const std::string& value) {
 #ifdef _WIN32
-    std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> converter;
+using Utf8 = std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>>;
 #else
-    std::wstring_convert<std::codecvt_utf8<wchar_t>> converter;
+using Utf8 = std::wstring_convert<std::codecvt_utf8<wchar_t>>;
 #endif
-    return converter.from_bytes(value);
+static std::wstring wide(const std::string& value) {
+    return Utf8().from_bytes(value);
 }
 static std::string utf8(const std::wstring& value) {
-#ifdef _WIN32
-    std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> converter;
-#else
-    std::wstring_convert<std::codecvt_utf8<wchar_t>> converter;
-#endif
-    return converter.to_bytes(value);
+    return Utf8().to_bytes(value);
 }
 static std::wstring folded(std::wstring value) {
     std::transform(value.begin(), value.end(), value.begin(), std::towlower);
@@ -142,15 +135,16 @@ static bool valid_name(const std::wstring& name) {
     };
     if (name.empty() || name.size() > 255 || whitespace(name.front()) ||
         whitespace(name.back()) || name.back() == L'.') return false;
+    constexpr std::wstring_view forbidden = L"<>:\"/\\|?*";
     for (wchar_t c : name)
-        if (c < 32 || std::wstring(L"<>:\"/\\|?*").find(c) != std::wstring::npos) return false;
+        if (c < 32 || forbidden.find(c) != std::wstring_view::npos) return false;
     auto stem = folded(name.substr(0, name.find(L'.')));
     if (stem == L"con" || stem == L"prn" || stem == L"aux" || stem == L"nul" ||
         stem == L"conin$" || stem == L"conout$") return false;
     return !(stem.size() == 4 && (stem.substr(0, 3) == L"com" || stem.substr(0, 3) == L"lpt") &&
              stem[3] >= L'1' && stem[3] <= L'9');
 }
-static bool protected_name(const std::wstring& name, [[maybe_unused]] bool directory = false) {
+static bool protected_name(const std::wstring& name, [[maybe_unused]] bool directory) {
     auto n = folded(name);
 #ifdef __APPLE__
     if (protected_mac_name(utf8(n), directory)) return true;
@@ -190,6 +184,8 @@ using OpenFn = NtStatus (NTAPI*)(PHANDLE, ACCESS_MASK, NtObjectAttributes*, NtIo
 static QueryDirFn query_dir;
 static OpenFn open_dir;
 static constexpr ULONG share_all = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+// Some MinGW headers lack the recall-on-open and recall-on-data-access flags.
+static constexpr DWORD skip_attributes = FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_OFFLINE | 0x40000 | 0x400000;
 static void close_dir(Dir dir) { CloseHandle(dir); }
 #else
 using Dir = int;
@@ -199,8 +195,7 @@ static void close_dir(Dir dir) { close(dir); }
 
 struct Item {
     std::wstring name;
-    bool directory = false, link = false, regular = true;
-    unsigned long attributes = 0;
+    bool directory = false, link = false, regular = false;
     unsigned long long size = 0;
     double modified = 0;
 };
@@ -226,9 +221,14 @@ static void push_task(Task task) {
     ++outstanding;
     ready.notify_one();
 }
-static bool list_directory(const Task& task, std::vector<Item>& items) {
+static bool list_directory(const Task& task, std::vector<Item>& items, size_t& filtered) {
+    const auto skip_name = [&](const std::wstring& name, bool directory) {
+        if (!excluded(name) && valid_name(name) && !protected_name(name, directory)) return false;
+        if (!directory) ++filtered;
+        return true;
+    };
 #ifdef _WIN32
-    // Large directory queries and metadata in the same record, as in the supplied scanner.
+    // NtQueryDirectoryFile returns names and metadata together in batches.
     alignas(8) unsigned char buffer[64 * 1024];
     BOOLEAN restart = TRUE;
     for (;;) {
@@ -244,12 +244,12 @@ static bool list_directory(const Task& task, std::vector<Item>& items) {
             if (name != L"." && name != L"..") {
                 Item item;
                 item.name = std::move(name);
-                item.attributes = entry->FileAttributes;
-                item.directory = (item.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-                item.link = (item.attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+                item.directory = (entry->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                item.link = (entry->FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+                item.regular = (entry->FileAttributes & skip_attributes) == 0;
                 item.size = item.directory ? 0 : entry->EndOfFile.QuadPart;
                 item.modified = double(entry->LastWriteTime.QuadPart) / 10000000.0 - 11644473600.0;
-                items.push_back(std::move(item));
+                if (!skip_name(item.name, item.directory)) items.push_back(std::move(item));
             }
             if (!entry->NextEntryOffset) break;
             at += entry->NextEntryOffset;
@@ -278,13 +278,9 @@ static bool list_directory(const Task& task, std::vector<Item>& items) {
             ++skipped;
             continue;
         }
-        // Avoid metadata work for files that the policy already excludes.
-        if (entry->d_type != DT_DIR && (excluded(item.name) || !valid_name(item.name) || protected_name(item.name))) {
-            // Keep excluded names available without reading their metadata.
-            item.regular = false;
-            items.push_back(std::move(item));
-            continue;
-        }
+        // Filter file names before the stat. A directory may have additional package rules.
+        const bool checked_as_file = entry->d_type != DT_DIR;
+        if (checked_as_file && skip_name(item.name, false)) continue;
         struct stat info{};
         if (fstatat(task.dir, entry->d_name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
             ++errors;
@@ -303,6 +299,8 @@ static bool list_directory(const Task& task, std::vector<Item>& items) {
 #else
         const auto modified = info.st_mtim;
 #endif
+        // d_type can be unknown or stale. Use the actual type for directories.
+        if ((!checked_as_file || item.directory) && skip_name(item.name, item.directory)) continue;
         item.modified = double(modified.tv_sec) + double(modified.tv_nsec) / 1e9;
         items.push_back(std::move(item));
     }
@@ -330,32 +328,30 @@ static Dir child_dir(Dir parent, const std::wstring& name) {
     return openat(parent, utf8(name).c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 #endif
 }
-static void directory_record(char type, const Task& task, std::string& buffer) {
+static void directory_record(char type, const std::wstring& relative, std::string& buffer) {
     buffer += "{\"t\":\"";
     buffer += type;
-    buffer += "\",\"p\":" + quote(utf8(task.relative)) + "}\n";
+    buffer += "\",\"p\":" + quote(utf8(relative)) + "}\n";
 }
 static void process(const Task& task, std::string& buffer) {
     if (!task.relative.empty() && policy.restricted && !policy.filing.count(normalized_path(task.relative))) {
-        directory_record('P', task, buffer);
+        directory_record('P', task.relative, buffer);
         return;
     }
     std::vector<Item> items;
-    bool ok = list_directory(task, items);
+    size_t filtered = 0;
+    const bool ok = list_directory(task, items, filtered);
     if (!ok) ++errors;
     if (!task.relative.empty()) {
-        directory_record(ok ? 'D' : 'P', task, buffer);
+        directory_record(ok ? 'D' : 'P', task.relative, buffer);
         if (!ok) return;
     } else if (!ok) throw std::runtime_error("Cannot read selected folder");
+    skipped += filtered;
     for (const auto& item : items) {
         if (output_failed) return;
         const auto relative = task.relative.empty() ? item.name : task.relative + L'/' + item.name;
-        if (excluded(item.name) || excluded(relative) || !valid_name(item.name) || protected_name(item.name, item.directory)) {
-            if (!item.directory) ++skipped;
-            continue;
-        }
-        if (item.link || blocked(root + L'/' + relative) || (!item.directory &&
-            (!item.regular || (item.attributes & (0x4 | 0x1000 | 0x40000 | 0x400000))))) {
+        if ((!task.relative.empty() && excluded(relative)) || item.link || blocked(root + L'/' + relative) ||
+            (!item.directory && !item.regular)) {
             if (!item.directory) ++skipped;
             continue;
         }
@@ -363,7 +359,7 @@ static void process(const Task& task, std::string& buffer) {
             Dir child = child_dir(task.dir, item.name);
             if (child == invalid_dir) {
                 ++errors;
-                directory_record('P', {invalid_dir, relative}, buffer);
+                directory_record('P', relative, buffer);
             } else push_task({child, relative});
         } else {
             // LC_NUMERIC stays C; only LC_CTYPE is changed at startup.
@@ -408,7 +404,7 @@ static void worker() {
 static unsigned pick_threads(const std::wstring& path) {
 #ifdef _WIN32
     unsigned cap = std::max(1u, std::min(4u, std::thread::hardware_concurrency()));
-    // Preserve the supplied scanner's conservative HDD/network-drive selection.
+    // Only parallelize local drives that report no seek penalty.
     if (path.size() < 2 || path[1] != L':') return 1;
     std::wstring volume = L"\\\\.\\" + path.substr(0, 2);
     HANDLE device = CreateFileW(volume.c_str(), 0, share_all, nullptr, OPEN_EXISTING, 0, nullptr);

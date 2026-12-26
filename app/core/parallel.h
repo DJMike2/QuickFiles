@@ -10,8 +10,7 @@
 #include <system_error>
 #include <thread>
 
-// work(index) for every index below a count, on that many threads. When one fails, those not yet
-// started are left, and the error of the first that failed is thrown.
+// Stop claiming work on failure. After joining the workers, report the first error in input order.
 template <typename Work> void each_in_parallel(size_t count, int threads, Work work) {
     std::vector<std::exception_ptr> errors(count);
     std::atomic<size_t> next{0};
@@ -50,6 +49,7 @@ template <typename Item, typename Work> auto in_parallel(const std::vector<Item>
     std::vector<std::optional<Result>> results(items.size());
     each_in_parallel(items.size(), threads, [&](size_t index) { results[index] = work(items[index]); });
     std::vector<Result> ordered;
+    ordered.reserve(results.size());
     for (std::optional<Result> &result : results)
         ordered.push_back(std::move(*result));
     return ordered;
