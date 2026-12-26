@@ -4,12 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       qwen:
-        description: Run the 4.5 GB QuickFiles model check on Linux and macOS
+        description: Run the full Qwen benchmark (4.5 GB per runner)
         type: boolean
         default: false
-  push:
-    branches:
-      - 'feat/portable-inference'
   pull_request:
     paths:
       - '.github/workflows/inference.yml'
@@ -53,7 +50,7 @@ jobs:
         run: |
           git --version
           cmake --version
-          python -m unittest tools.llama.test_build tools.llama.test_runtime
+          python -m unittest discover -s tools/llama
 
       - name: Build and check the relocated server
         shell: pwsh
@@ -70,132 +67,13 @@ jobs:
           }
           python tools/llama/build.py --backend ${{ matrix.backend }} --jobs 3
 
-      - name: Generate text with the installed server
-        shell: python
+      - name: Generate text with the relocated server
         timeout-minutes: 5
-        run: |
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-          import socket
-          import subprocess
-          import sys
-          import time
-          import urllib.error
-          import urllib.request
+        run: python -m tools.llama.ci ${{ matrix.backend }}
 
-          exe = "llama-server.exe" if os.name == "nt" else "llama-server"
-          server, = Path("build/llama").resolve().glob(f"*/bin/{exe}")
-          backend = server.with_name("quickfiles-backend.txt").read_text(encoding="ascii").strip()
-          if backend != "${{ matrix.backend }}":
-              raise SystemExit(f"Unexpected backend tag: {backend!r}")
-          if sys.platform == "darwin":
-              arch = "arm64" if backend == "metal" else "x86_64"
-              subprocess.run(["lipo", server, "-verify_arch", arch], check=True)
-
-          # The tiny GGUF used by llama.cpp's server tests.
-          model = Path(os.environ["RUNNER_TEMP"]) / "stories260K.gguf"
-          url = ("https://huggingface.co/ggml-org-dev/stories260K/resolve/"
-                 "4fb9893521c60d5a5aea336c7d60e1c09dd39d4c/stories260K.gguf")
-          sha256 = "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d"
-          subprocess.run(["curl", "-qfsSL", "--retry", "3", "--max-time", "30", "-o", model, url], check=True)
-          if hashlib.sha256(model.read_bytes()).hexdigest() != sha256:
-              raise SystemExit("Unexpected stories260K.gguf checksum")
-
-          with socket.socket() as sock:
-              sock.bind(("127.0.0.1", 0))
-              port = sock.getsockname()[1]
-          base = f"http://127.0.0.1:{port}"
-          # Request Metal offload where available. The server logs device and layer placement.
-          layers = "99" if backend == "metal" else "0"
-          command = [server, "--model", model, "--host", "127.0.0.1", "--port", str(port),
-                     "--ctx-size", "512", "--parallel", "1", "--n-gpu-layers", layers]
-          with subprocess.Popen(command, cwd=server.parent) as process:
-              try:
-                  deadline = time.monotonic() + 90
-                  while time.monotonic() < deadline:
-                      if process.poll() is not None:
-                          raise SystemExit(f"Server exited during startup ({process.returncode})")
-                      try:
-                          with urllib.request.urlopen(base + "/health", timeout=2) as response:
-                              if json.load(response)["status"] == "ok":
-                                  break
-                      except urllib.error.HTTPError as error:
-                          if error.code != 503:
-                              raise
-                      except (urllib.error.URLError, TimeoutError):
-                          pass  # The listener may still be starting.
-                      time.sleep(0.5)
-                  else:
-                      raise TimeoutError("Server did not become ready")
-
-                  payload = {"prompt": "Once upon a time", "n_predict": 8, "temperature": 0, "stream": False}
-                  request = urllib.request.Request(base + "/completion", data=json.dumps(payload).encode(),
-                                                   headers={"Content-Type": "application/json"})
-                  with urllib.request.urlopen(request, timeout=30) as response:
-                      result = json.load(response)
-                  if result["timings"]["predicted_n"] < 1 or not result["content"].strip():
-                      raise SystemExit(f"Empty completion: {result}")
-                  print("Completion:", repr(result["content"]))
-              finally:
-                  process.terminate()
-                  try:
-                      process.wait(timeout=5)
-                  except subprocess.TimeoutExpired:
-                      process.kill()
-
-      - name: Verify QuickFiles file descriptions with Qwen3.5
-        if: runner.os != 'Windows' && (inputs.qwen || (github.event_name == 'push' && matrix.backend == 'metal'))
+      - name: Benchmark Qwen3.5 file descriptions
+        if: github.event_name == 'workflow_dispatch' && inputs.qwen
         timeout-minutes: 50
         env:
           LLAMA_ARG_LOG_VERBOSITY: '4'
-        shell: python
-        run: |
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-          import subprocess
-          import sys
-
-          temp = Path(os.environ["RUNNER_TEMP"])
-          server, = Path("build/llama").resolve().glob("*/bin/llama-server")
-          backend = "${{ matrix.backend }}"
-          if backend == "metal":
-              subprocess.run([server, "--list-devices"], check=True)
-              subprocess.run(["sysctl", "hw.memsize", "hw.logicalcpu", "kern.hv_vmm_present"])
-          model = json.loads(Path("models/settings.json").read_text())["model"]
-          for info in (model, model["mmproj"]):
-              path = temp / info["filename"]
-              subprocess.run(["curl", "-qfsSL", "--retry", "3", "--max-time", "600",
-                              "-o", path, info["url"]], check=True)
-              with path.open("rb") as stream:
-                  if hashlib.file_digest(stream, "sha256").hexdigest() != info["sha256"]:
-                      raise SystemExit(f"Checksum mismatch for {path.name}")
-              print("Verified", path.name, flush=True)
-
-          results = temp / "qwen.jsonl"
-          variants = []
-          if backend == "metal":
-              # Compare the same executable on the same host, including virtual Mac GPUs.
-              variants.append({"name": "cpu", "args": ["--device", "none", "--n-gpu-layers", "0",
-                                                       "--no-mmproj-offload"]})
-          variants.append({"name": backend, "args": []})
-          settings = temp / "variants.json"
-          settings.write_text(json.dumps(variants))
-          try:
-              subprocess.run([sys.executable, "tools/benchmark_llama.py", "--binary", server,
-                              "--backend", backend, "--rounds", "1", "--cache-prompt", "--variants", settings,
-                              "--model", temp / model["filename"], "--mmproj", temp / model["mmproj"]["filename"],
-                              "--output", results], check=True)
-          finally:
-              for log in temp.glob("qwen-*.log"):
-                  print(log.name)
-                  for line in log.read_text(errors="replace").splitlines():
-                      if any(word in line.lower() for word in ("offloaded", "device", "error", "failed", "eval time =")):
-                          print(line)
-          records = [json.loads(line) for line in results.read_text().splitlines()]
-          if len(records) != len(variants) or not all(row["results"] and all(item["valid"] for item in row["results"])
-                                                   for row in records):
-              raise SystemExit("Invalid file description")
+        run: python -m tools.llama.ci ${{ matrix.backend }} --qwen

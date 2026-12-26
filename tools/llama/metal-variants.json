@@ -1,0 +1,4 @@
+[
+  {"name": "cpu", "args": ["--device", "none", "--n-gpu-layers", "0", "--no-mmproj-offload"]},
+  {"name": "metal", "args": []}
+]
