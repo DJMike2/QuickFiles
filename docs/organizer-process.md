@@ -76,6 +76,8 @@ check the affected folders before retrying.
 ## Watch for new files
 
 Enable **Watch for new files** in Settings, scan the folder and keep QuickFiles open.
+**Apply** and **Undo** clear the active scan. Scan again to resume automatic filing.
+
 The app checks new files directly in that folder, ignores known partial downloads and
 waits for the same size on two checks. It can then **move files without a preview** into
 existing folders only. It keeps filenames, creates no folders and sends nothing to Trash.

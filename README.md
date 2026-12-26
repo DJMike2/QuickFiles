@@ -63,9 +63,9 @@ Metal when available. Intel Macs use the CPU.
 - Automatic groups need at least two files. Before moving anything, QuickFiles checks
   paths, conflicts and file changes. It verifies moved files with SHA-256 and records the batch for undo.
 
-**Watch for new files** is optional. After a scan, it can move new arrivals into existing
-folders automatically while QuickFiles is open. It skips the preview, keeps filenames
-and never sends duplicates to Trash. See the [organizer guide](docs/organizer-process.md)
+**Watch for new files** can move new arrivals into existing folders without a preview.
+It keeps filenames and never sends duplicates to Trash. After **Apply** or **Undo**,
+scan the folder again to resume automatic filing. See the [organizer guide](docs/organizer-process.md)
 for examples, limits and undo behavior.
 
 ### Find files with AI Search
@@ -241,7 +241,7 @@ in the platform's application data folder.
 
 ### Verification
 
-After building, install `pypdf` in the same environment and run the public scan regressions.
+On Linux, run the same scan tests as the release workflow from the build environment.
 
 ```sh
 python -m pip install pypdf
