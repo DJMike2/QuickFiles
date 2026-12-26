@@ -42,8 +42,39 @@ std::vector<ExistingFolder> existing_folders(const ScanInventory &inventory) {
     return existing;
 }
 
-// What the model is told of one file. nearby: the names next to it; series: the series it is in.
-Text request_text(const DescribedFile &file, const std::vector<Text> &nearby, const Text &series) {
+// A numbered series takes precedence over nearby names. Walk each sorted folder once
+// instead of searching the same list for every file.
+std::map<int, Text> name_context(const FileRows &rows) {
+    std::map<int, Text> context;
+    for (const FileRows &members : series_of(rows)) {
+        const Text series = "\nOne of a series of " + std::to_string(members.size()) + " files named " + members.front()->name + " to "
+                            + members.back()->name;
+        for (const FileRow row : members)
+            context[row->id] = series;
+    }
+    std::map<Text, FileRows> folders;
+    for (const FileRow row : rows)
+        folders[folder_part(row->rel_path)].push_back(row);
+    for (auto &[folder, files] : folders) {
+        sort_by(files, [](FileRow file) { return casefold(file->name); });
+        for (size_t index = 0; index < files.size(); ++index) {
+            Text &hint = context[files[index]->id];
+            if (!hint.empty())
+                continue;
+            const size_t first = index - std::min(index, NEIGHBOURS);
+            const size_t end = std::min(files.size(), index + 1 + NEIGHBOURS);
+            std::vector<Text> nearby;
+            for (size_t other = first; other < end; ++other)
+                if (other != index)
+                    nearby.push_back(files[other]->name);
+            if (!nearby.empty())
+                hint = "\nNearby files: " + join(nearby, " | ");
+        }
+    }
+    return context;
+}
+
+Text request_text(const DescribedFile &file, const Text &context) {
     Text request = "File: " + file.name + "\nType: " + type_label(file.name) + ", " + size_text(file.size) + ", modified "
                    + local_date(file.modified);
     if (!file.facts.empty())
@@ -61,10 +92,7 @@ Text request_text(const DescribedFile &file, const std::vector<Text> &nearby, co
         request += "\nContents: the attached picture shows four moments of this video.";
     else
         request += "\nContents: not readable; only the name and type are known.";
-    if (!series.empty())
-        request += "\n" + series;
-    else if (!nearby.empty())
-        request += "\nNearby files: " + join(nearby, " | ");
+    request += context;
     return request;
 }
 
@@ -139,19 +167,20 @@ void accept(DescribedFile &file, const FileAnswer &answer) {
     file.name_new = clear_name(file, answer);
 }
 
-// The groups of equal files as they were remembered for these files, when they are such groups.
+// An empty result means no copies. Each group must contain distinct paths from this comparison.
 std::optional<std::vector<std::vector<Text>>> equal_groups(const Json &stored, const std::vector<Text> &alike) {
     if (stored.type != Json::Array)
         return std::nullopt;
+    std::unordered_set<Text> remaining(alike.begin(), alike.end());
     std::vector<std::vector<Text>> groups;
     for (const Json &same : stored.items) {
-        if (same.type != Json::Array)
+        if (same.type != Json::Array || same.items.size() < 2)
             return std::nullopt;
-        groups.emplace_back();
+        auto &group = groups.emplace_back();
         for (const Json &path : same.items) {
-            if (path.type != Json::String || std::find(alike.begin(), alike.end(), path.text) == alike.end())
+            if (path.type != Json::String || !remaining.erase(path.text))
                 return std::nullopt;
-            groups.back().push_back(path.text);
+            group.push_back(path.text);
         }
     }
     return groups;
@@ -279,9 +308,7 @@ Planner::Copies Planner::copies(OrganizationPlan &plan, std::vector<DescribedFil
     return found;
 }
 
-// Trash actions for the exact duplicates directly inside the selected folder: loose files, and
-// whole subfolders whatever they hold. A program or project folder is never opened or changed
-// inside; it can only go as a whole when another folder equals it byte for byte.
+// Compare protected projects as whole folders. Their contents are never individually moved.
 std::vector<PlanAction> Planner::trash(const Text &root, const ScanInventory &inventory, const std::vector<DescribedFile> &files,
                                        const Copies &copies) const {
     std::map<int, const DescribedFile *> by_id;
@@ -309,27 +336,14 @@ std::vector<PlanAction> Planner::trash(const Text &root, const ScanInventory &in
 // What the model says each file is: its description, named things, category and a clear name.
 // A file stays without them when the model gave no usable answer.
 void Planner::describe(OrganizationPlan &plan, std::vector<DescribedFile> &files, const Copies &copies) {
-    // Names next to a file in its own folder, in name order.
-    std::map<Text, std::vector<Text>> beside;
     FileRows rows;
     std::map<int, DescribedFile *> by_id;
     for (DescribedFile &file : files) {
-        beside[folder_part(file.rel_path)].push_back(file.name);
         rows.push_back(&file);
-        by_id[file.id] = &file;
+        if (!copies.empty())
+            by_id[file.id] = &file;
     }
-    for (auto &[folder, names] : beside)
-        sort_by(names, casefold);
-    // A numbered series says more about a file than the two names next to it.
-    std::map<int, Text> series;
-    for (const FileRows &members : series_of(rows))
-        for (const FileRow row : members)
-            series[row->id] = "One of a series of " + std::to_string(members.size()) + " files named " + members.front()->name + " to "
-                              + members.back()->name;
-    const auto series_of_file = [&](const DescribedFile &file) {
-        const auto found = series.find(file.id);
-        return found == series.end() ? "" : found->second;
-    };
+    const auto context = name_context(rows);
     struct Pending {
         DescribedFile *file;
         Text request, key;
@@ -339,11 +353,7 @@ void Planner::describe(OrganizationPlan &plan, std::vector<DescribedFile> &files
     for (DescribedFile &file : files) {
         if (std::any_of(copies.begin(), copies.end(), [&](const std::pair<int, int> &copy) { return copy.first == file.id; }))
             continue;
-        const std::vector<Text> &order = beside[folder_part(file.rel_path)];
-        const size_t index = std::find(order.begin(), order.end(), file.name) - order.begin();
-        std::vector<Text> nearby(order.begin() + (index - std::min(index, NEIGHBOURS)), order.begin() + index);
-        nearby.insert(nearby.end(), order.begin() + index + 1, order.begin() + std::min(order.size(), index + 1 + NEIGHBOURS));
-        const Text request = request_text(file, nearby, series_of_file(file));
+        const Text request = request_text(file, context.at(file.id));
         // A picture is not in the request text; the file's identity stands for it in the key.
         const auto side = PICTURE_SIDE.find(file.basis);
         const Json shown = side == PICTURE_SIDE.end() ? Json() : Json::array({file.source_identity, side->second});
@@ -409,11 +419,8 @@ void Planner::describe(OrganizationPlan &plan, std::vector<DescribedFile> &files
                               + std::to_string(copies.size()));
 }
 
-// Where each file goes; an unchanged folder reuses its last grouping.
-//
-// Grouping depends only on these inputs, so an exact match of all of them (the folder, every
-// file's description, the existing folders, the prompts, the model and the grouping code version)
-// gives the same answer the model would give again.
+// Reuse the last grouping only when the file descriptions, destinations, prompts, model and
+// grouping rules still match. Paths outlive the IDs assigned during a single scan.
 std::map<int, Placement> Planner::group(OrganizationPlan &plan, const std::vector<DescribedFile> &files, const std::vector<ExistingFolder> &existing,
                                         bool existing_only) {
     std::map<Text, int> ids;

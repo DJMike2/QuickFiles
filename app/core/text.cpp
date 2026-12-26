@@ -64,10 +64,13 @@ QString wide(const char32_t *characters, size_t count) {
     QString text;
     text.reserve(static_cast<qsizetype>(count));
     for (size_t index = 0; index < count; ++index) {
-        if (QChar::requiresSurrogates(characters[index]))
-            text += QChar(QChar::highSurrogate(characters[index]));
-        text += QChar(QChar::requiresSurrogates(characters[index]) ? QChar::lowSurrogate(characters[index])
-                                                                    : static_cast<char16_t>(characters[index]));
+        const char32_t character = characters[index];
+        if (QChar::requiresSurrogates(character)) {
+            text += QChar(QChar::highSurrogate(character));
+            text += QChar(QChar::lowSurrogate(character));
+        } else {
+            text += QChar(static_cast<char16_t>(character));
+        }
     }
     return text;
 }
@@ -471,6 +474,7 @@ bool ends_with(const Text &text, std::string_view suffix) {
 }
 
 Text glob_expression(const Text &pattern) {
+    constexpr std::u32string_view special = U"()[]{}?*+-|^$\\.&~# \t\n\r\v\f";
     const Characters all = characters(pattern);
     // The pieces between the stars; a run of stars counts once.
     std::vector<Characters> fixed(1);
@@ -496,7 +500,7 @@ Text glob_expression(const Text &pattern) {
                 at = end;
             }
         } else {
-            if (Characters(U"()[]{}?*+-|^$\\.&~# \t\n\r\v\f").find(character) != Characters::npos)
+            if (special.find(character) != std::u32string_view::npos)
                 fixed.back() += U'\\';
             fixed.back() += character;
         }

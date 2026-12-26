@@ -23,7 +23,9 @@ std::vector<Row> rows_of(sqlite3 *connection, sqlite3_stmt *statement) {
     int state;
     while ((state = sqlite3_step(statement)) == SQLITE_ROW) {
         Row &row = rows.emplace_back();
-        for (int column = 0; column < sqlite3_column_count(statement); ++column) {
+        const int count = sqlite3_column_count(statement);
+        row.reserve(count);
+        for (int column = 0; column < count; ++column) {
             switch (sqlite3_column_type(statement, column)) {
             case SQLITE_NULL:
                 row.emplace_back();

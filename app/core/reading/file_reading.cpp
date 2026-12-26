@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace {
 
@@ -22,7 +23,7 @@ constexpr size_t TEXT_BYTES = 32 * 1024, OFFICE_BYTES = 256 * 1024, TEXT_CHARS =
 constexpr size_t OFFICE_MEMBERS = 60;
 // Limit the size of files passed to the in-process PDFium fallback.
 constexpr long long PDF_BYTES = 50LL * 1024 * 1024;
-constexpr int PDF_TOOL_SECONDS_PER_PAGE = 4, WAIT_MILLISECONDS = 50;
+constexpr int PDF_TOOL_SECONDS = 4 * PDF_PREVIEW_PAGES, WAIT_MILLISECONDS = 50;
 // An archive's own index is parsed whole, so only one of bounded size is.
 constexpr size_t INDEX_ENTRIES = 8192, INDEX_BYTES = 1024 * 1024, SUMMARY_NAMES = 40;
 const Text REPLACEMENT = "\xEF\xBF\xBD";
@@ -326,10 +327,7 @@ Text html_text(const Text &html) {
             break;
         at = end;
     }
-    Text text;
-    for (size_t index = 0; index < parts.size(); ++index)
-        text += (index ? " " : "") + parts[index];
-    return text;
+    return join(parts, " ");
 }
 
 // ---- PDFs
@@ -340,17 +338,17 @@ QString pdf_tool() {
 }
 
 // An empty result means the document opened but had no text. A failed reader returns no result.
-std::optional<Text> pdf_tool_text(const Text &path, int pages, double deadline, const Cancelled &cancelled) {
+std::optional<Text> pdf_tool_text(const Text &path, double deadline, const Cancelled &cancelled) {
     const QString tool = pdf_tool();
     if (tool.isEmpty())
         return std::nullopt;
     Program process;
-    process.start(tool, {QStringLiteral("-f"), QStringLiteral("1"), QStringLiteral("-l"), QString::number(pages),
+    process.start(tool, {QStringLiteral("-f"), QStringLiteral("1"), QStringLiteral("-l"), QString::number(PDF_PREVIEW_PAGES),
                          QStringLiteral("-nopgbrk"), QString::fromStdString(path), QStringLiteral("-")});
     do {
         stop_if(cancelled);
         if (monotonic() >= deadline)
-            throw Failure::io("The PDF text tool took longer than " + std::to_string(PDF_TOOL_SECONDS_PER_PAGE * pages) + " seconds");
+            throw Failure::io("The PDF text tool took longer than " + std::to_string(PDF_TOOL_SECONDS) + " seconds");
     } while (!process.waitForFinished(WAIT_MILLISECONDS) && process.state() != QProcess::NotRunning);
     if (process.error() == QProcess::FailedToStart)
         throw Failure::io("Could not start the PDF text tool: " + process.errorString().toStdString());
@@ -359,20 +357,19 @@ std::optional<Text> pdf_tool_text(const Text &path, int pages, double deadline, 
                                      + strip(decoded(process.readAllStandardError().left(2048).toStdString())));
         return std::nullopt;
     }
-    const Text text = decoded(process.readAllStandardOutput().left(static_cast<qsizetype>(PDF_PAGE_CHARS) * pages).toStdString());
+    const Text text = decoded(process.readAllStandardOutput().left(PDF_PREVIEW_LIMIT).toStdString());
     return strip(text).empty() ? "" : text;
 }
 
 ContentEvidence pdf_words(const Text &path, const Cancelled &cancelled, InkSkim *pdfs) {
-    constexpr int pages = 3;
     stop_if(cancelled);
-    const double deadline = monotonic() + PDF_TOOL_SECONDS_PER_PAGE * pages;
+    const double deadline = monotonic() + PDF_TOOL_SECONDS;
     const auto preview = pdfs ? pdfs->read(path, deadline, cancelled) : std::nullopt;
     bool opened = preview.has_value();
     if (preview) {
         if (preview->drawings_only || !strip(preview->text).empty())
             return {"content", preview->text};
-    } else if (auto text = pdf_tool_text(path, pages, deadline, cancelled)) {
+    } else if (auto text = pdf_tool_text(path, deadline, cancelled)) {
         opened = true;
         if (!text->empty())
             return {"content", std::move(*text)};
@@ -381,7 +378,7 @@ ContentEvidence pdf_words(const Text &path, const Cancelled &cancelled, InkSkim 
     if (info_of(path).size > PDF_BYTES)
         return {opened ? "no_text" : "unreadable", ""};
     try {
-        return {"content", pdf_text(path, pages, cancelled)};
+        return {"content", pdf_text(path, cancelled)};
     } catch (const Failure &error) {
         log(Level::Warning, LOG, "PDF reader failed for " + path + ": " + error.text());
         return {dynamic_cast<const PdfPasswordRequired *>(&error) ? "locked" : "unreadable", ""};
@@ -401,22 +398,20 @@ Text number_in(const Text &name, std::string_view before, std::string_view after
 // The archive's members named with a number between two fixed parts, without repeats.
 std::vector<Text> numbered(const ZipArchive &archive, std::string_view before, std::string_view after) {
     std::vector<Text> names;
+    std::unordered_set<std::string_view> seen;
     for (const ZipMember &member : archive.members)
-        if (!number_in(member.name, before, after).empty() && std::find(names.begin(), names.end(), member.name) == names.end())
+        if (!number_in(member.name, before, after).empty() && seen.insert(member.name).second)
             names.push_back(member.name);
     return names;
 }
 
-// A presentation's slides in the order they are shown.
+// Sort slide numbers by digit count and then spelling, even when too large for an integer.
 std::vector<Text> slides(const ZipArchive &archive) {
     std::vector<Text> names = numbered(archive, "ppt/slides/slide", ".xml");
-    const auto number = [](const Text &name) {
-        const Text digits = number_in(name, "ppt/slides/slide", ".xml");
-        return digits.substr(std::min(digits.find_first_not_of('0'), digits.size() - 1));
-    };
-    std::stable_sort(names.begin(), names.end(), [&](const Text &one, const Text &other) {
-        const Text first = number(one), second = number(other);
-        return first.size() != second.size() ? first.size() < second.size() : first < second;
+    sort_by(names, [](const Text &name) {
+        Text digits = number_in(name, "ppt/slides/slide", ".xml");
+        digits.erase(0, std::min(digits.find_first_not_of('0'), digits.size() - 1));
+        return std::pair{digits.size(), std::move(digits)};
     });
     if (names.size() > OFFICE_MEMBERS)
         names.resize(OFFICE_MEMBERS);
@@ -558,10 +553,11 @@ std::optional<Text> plain_text(const Text &path) {
     else
         text = decoded(all.substr(starts_with(bytes, "\xEF\xBB\xBF") ? 3 : 0));
     // Older text files use the system's own code page (an operating system setting).
-    if (garbled(text))
+    if (garbled(text)) {
         text = locale_decoded(bytes);
-    if (garbled(text))
-        return std::nullopt;
+        if (garbled(text))
+            return std::nullopt;
+    }
     return text;
 }
 

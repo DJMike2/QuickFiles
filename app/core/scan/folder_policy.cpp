@@ -31,14 +31,14 @@ struct Totals {
     Counter<Text> types;
     bool truncated = false;
 
-    void add(const Totals &other) {
-        files += other.files;
-        folders += other.folders;
-        size += other.size;
-        depth = std::max(depth, other.depth);
-        for (const auto &[type, count] : other.types)
+    void add_folder(const Totals &inner) {
+        files += inner.files;
+        folders += inner.folders + 1;
+        size += inner.size;
+        depth = std::max(depth, inner.depth + 1);
+        for (const auto &[type, count] : inner.types)
             types.add(type, count);
-        truncated |= other.truncated;
+        truncated |= inner.truncated;
     }
 
     Text amount() const {
@@ -92,7 +92,7 @@ Totals walk(const Text &path, size_t budget, const Cancelled &cancelled) {
 // What a folder directly holds.
 struct Contents {
     size_t entries = 0;            // how many entries it has
-    std::vector<Text> folders;     // the names of the folders among them
+    Text wrapped;                   // the sole subfolder of a wrapper, if any
     Totals totals;                 // with everything below them
     std::vector<Text> lines;       // the first entries, one line each
     Json facts = Json::array();    // [name, identity..., mode] of every entry
@@ -100,29 +100,23 @@ struct Contents {
 
 // Direct entries (folders first, each with its recursive totals) and the folder's own totals.
 Contents listing(const Text &path, const Cancelled &cancelled, const Included &include, size_t shown, size_t budget) {
-    struct Entry {
-        Text name, folded;
-        Info info;
-    };
-    std::vector<Entry> entries;
-    for (auto &[name, info] : list_entries(path))
-        if (!include || include(joined(path, name)))
-            entries.push_back({name, casefold(name), info});
-    std::stable_sort(entries.begin(), entries.end(), [](const Entry &one, const Entry &other) {
-        return std::pair(!one.info.directory(), one.folded) < std::pair(!other.info.directory(), other.folded);
-    });
+    auto entries = list_entries(path);
+    if (include) {
+        const auto excluded = [&](const auto &entry) { return !include(joined(path, entry.first)); };
+        entries.erase(std::remove_if(entries.begin(), entries.end(), excluded), entries.end());
+    }
+    sort_by(entries, [](const auto &entry) { return std::pair(!entry.second.directory(), casefold(entry.first)); });
     Contents contents;
     contents.entries = entries.size();
-    for (const Entry &entry : entries)
-        if (entry.info.directory())
-            contents.folders.push_back(entry.name);
+    const size_t folders = std::count_if(entries.begin(), entries.end(), [](const auto &entry) { return entry.second.directory(); });
+    if (folders == 1 && entries.size() <= 3)
+        contents.wrapped = entries.front().first;
     // Each subfolder gets a fair share of one overall budget; folders past it count as '+'.
-    const size_t share = std::max<size_t>(2000, budget / std::max<size_t>(1, contents.folders.size()));
-    long long remaining = static_cast<long long>(budget);
+    const size_t share = std::max<size_t>(2000, budget / std::max<size_t>(1, folders));
+    size_t remaining = budget;
     Totals &totals = contents.totals;
     for (size_t index = 0; index < entries.size(); ++index) {
-        const Text &name = entries[index].name;
-        const Info &info = entries[index].info;
+        const auto &[name, info] = entries[index];
         if (cancelled && cancelled())
             throw Interrupted("Folder inspection stopped");
         Json facts = Json::array({name});
@@ -130,30 +124,30 @@ Contents listing(const Text &path, const Cancelled &cancelled, const Included &i
         facts.items.insert(facts.items.end(), identified.items.begin(), identified.items.end());
         facts.items.push_back(info.mode);
         contents.facts.items.push_back(std::move(facts));
-        Text line;
         if (info.symlink()) {
-            line = name + " (link)";
+            if (index < shown)
+                contents.lines.push_back(name + " (link)");
         } else if (info.directory()) {
             Totals inner;
-            if (remaining > 0)
-                inner = walk(joined(path, name), std::min(share, static_cast<size_t>(remaining)), cancelled);
-            inner.truncated |= remaining <= 0;
-            remaining -= static_cast<long long>(inner.seen);
-            totals.add(inner);
-            ++totals.folders;
-            totals.depth = std::max(totals.depth, inner.depth + 1);
-            if (inner.files || inner.folders)
-                line = name + "/ (" + inner.amount() + ", " + size_text(inner.size) + ")";
+            if (remaining)
+                inner = walk(joined(path, name), std::min(share, remaining), cancelled);
             else
-                line = name + (inner.truncated ? "/ (not counted)" : "/ (empty)");
+                inner.truncated = true;
+            remaining -= inner.seen;
+            totals.add_folder(inner);
+            if (index >= shown)
+                continue;
+            if (inner.files || inner.folders)
+                contents.lines.push_back(name + "/ (" + inner.amount() + ", " + size_text(inner.size) + ")");
+            else
+                contents.lines.push_back(name + (inner.truncated ? "/ (not counted)" : "/ (empty)"));
         } else {
             ++totals.files;
             totals.size += info.size;
             totals.types.add(extension_of(name));
-            line = name + " (" + size_text(info.size) + (!WINDOWS && (info.mode & 0111) ? " executable" : "") + ")";
+            if (index < shown)
+                contents.lines.push_back(name + " (" + size_text(info.size) + (!WINDOWS && (info.mode & 0111) ? " executable" : "") + ")");
         }
-        if (index < shown)
-            contents.lines.push_back(line);
     }
     if (entries.size() > shown)
         contents.lines.push_back("... and " + std::to_string(entries.size() - shown) + " more");
@@ -203,8 +197,8 @@ FolderEvidence folder_evidence(const Text &path, const Cancelled &cancelled, con
         for (const Text &line : contents.lines)
             lines.push_back("  " + line);
         // A wrapper folder (one subfolder, little else) is judged by what it wraps.
-        if (contents.folders.size() == 1 && contents.entries <= 3) {
-            const Text &wrapped = contents.folders[0];
+        if (!contents.wrapped.empty()) {
+            const Text &wrapped = contents.wrapped;
             try {
                 const Contents inside = listing(joined(path, wrapped), cancelled, include, SHOWN_INSIDE, budget);
                 lines.push_back("Contents of " + wrapped + "/ (" + std::to_string(inside.entries) + "):");

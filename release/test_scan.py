@@ -75,6 +75,33 @@ class ScanTests(unittest.TestCase):
             self.assertEqual([(a.type, a.src_rel) for a in plan.actions], [("trash", "App copy")])
             self.assertEqual(plan.excluded_count, count)
 
+    def test_invalid_cached_duplicate_groups_are_recomputed(self):
+        files = [self.write(name).resolve() for name in ("Receipt1.txt", "Receipt2-copy.txt")]
+        key = api.cache_key("equal-files-v1", [[str(path), api.identity(path.stat())] for path in files])
+        cache = api.LocalCache(self.cache)
+        original, copy = map(str, files)
+        for invalid in ([[]], [[original]], [[original, original]], [[original, copy], [copy, original]],
+                        [[original, "unknown.txt"]]):
+            with self.subTest(groups=invalid):
+                cache.put(key, invalid)
+                _, plan = self.scan()
+                self.assertEqual([(a.type, a.src_rel) for a in plan.actions], [("trash", files[1].name)])
+                self.assertEqual(cache.get(key), [[original, copy]])
+
+    def test_descriptions_use_series_or_nearby_names(self):
+        for name in ("Alpha", "Lab1", "Lab2", "Lab3", "Lab4", "Notes"):
+            self.write(name + ".txt", name.encode())
+        self.model.name_series = Mock(return_value="")
+        with patch.object(self.model, "describe_file", wraps=self.model.describe_file) as describe:
+            self.scan()
+        requests = [call.args[0] for call in describe.call_args_list]
+        self.assertEqual(len(requests), 6)
+        self.assertTrue(requests[0].endswith("Nearby files: Lab1.txt | Lab2.txt"))
+        for request in requests[1:5]:
+            self.assertTrue(request.endswith("One of a series of 4 files named Lab1.txt to Lab4.txt"))
+            self.assertNotIn("Nearby files:", request)
+        self.assertTrue(requests[5].endswith("Nearby files: Lab3.txt | Lab4.txt"))
+
     def test_files_in_a_duplicate_folder_are_not_described_or_renamed(self):
         self.model.folder_role = "collection"
         self.model.folder_contents = "dump"
@@ -178,15 +205,15 @@ class ScanTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "requires symlinks")
     def test_link_substitution_before_comparison_and_rendering(self):
+        self.write("1223.txt")
+        outside = self.root.parent / "outside"
+        outside.write_bytes(b"private")
         for stage in ("Reading files… 2", "Reading what"):
             with self.subTest(stage=stage):
                 self.cache = self.cache.with_name(stage + ".db")
                 picture = self.write("picture.jpg")
-                self.write("1223.txt")
-                outside = self.root.parent / "outside"
-                outside.write_bytes(b"private")
 
-                def replace(message):
+                def replace(message, stage=stage, picture=picture):
                     if message.startswith(stage) and not picture.is_symlink():
                         picture.unlink()
                         picture.symlink_to(outside)

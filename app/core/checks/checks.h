@@ -19,7 +19,7 @@ Text relative(const Text &value);
 
 // ---- protected locations (blocked_paths.cpp)
 
-// Path(path).expanduser().resolve()
+// Expand the home directory and resolve links before checking a location.
 Text resolve_safe(const Text &path);
 std::vector<Text> blocked_roots();
 // System locations ignore case on Mac and Windows. User path containment stays strict on Mac.
@@ -57,25 +57,12 @@ private:
 
 // ---- folders (folders.cpp)
 
-// What is compared of an entry: a folder is its identity (its contents have their own record, and
-// moves change its times), a file also its size and times.
-State entry_state(const Info &info);
-// entry_state as the list the journal holds.
-Json recorded_state(const Info &info);
 // What a plan remembers of a source: [device, inode, size, modified, changed].
 Json identity(const Info &info);
 
-struct Listing {
-    Info info;
-    std::vector<std::pair<Text, Info>> entries;
-};
-
-// The folder and every entry directly inside it.
-Listing read_directory(const Text &path);
 // The folder's identity and the state of every entry directly inside it, as the journal holds them:
 // {"identity": [...], "entries": {name: [...]}}.
 Json directory_state(const Text &path);
-FolderRecord record_of(const Listing &listing);
 // The records as the journal holds them: {key: {"identity": [...], "entries": {name: [...]}}}.
 FolderRecords folder_records(const Json &authorization);
 

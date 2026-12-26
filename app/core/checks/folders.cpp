@@ -79,7 +79,32 @@ std::optional<State> state_of(const Json *value) {
     return state;
 }
 
-// directory_state(path) == record
+struct Listing {
+    Info info;
+    std::vector<std::pair<Text, Info>> entries;
+};
+
+State entry_state(const Info &info) {
+    State state;
+    push(state, info.mode);
+    push(state, info.device);
+    push(state, info.inode, info.inode_high);
+    if (!info.directory()) {
+        push_signed(state, info.size);
+        push_signed(state, info.modified);
+        push_signed(state, info.changed);
+    }
+    return state;
+}
+
+Json recorded_state(const Info &info) {
+    Json values = Json::array({info.mode});
+    const Json rest = info.directory() ? Json::array({info.device, inode(info)}) : identity(info);
+    values.items.insert(values.items.end(), rest.items.begin(), rest.items.end());
+    return values;
+}
+
+// Directory timestamps change as we move files. Check identity and each child instead.
 bool same_listing(const Listing &listing, const FolderRecord &record) {
     if (!record.complete || !record.state || entry_state(listing.info) != *record.state
         || listing.entries.size() != record.entries.size())
@@ -108,32 +133,6 @@ bool names_match(const Text &path, const FolderRecord &record) {
            && std::all_of(names.begin(), names.end(), [&](const Text &name) { return record.entries.count(name) > 0; });
 }
 
-}  // namespace
-
-State entry_state(const Info &info) {
-    State state;
-    push(state, info.mode);
-    push(state, info.device);
-    push(state, info.inode, info.inode_high);
-    if (!info.directory()) {
-        push_signed(state, info.size);
-        push_signed(state, info.modified);
-        push_signed(state, info.changed);
-    }
-    return state;
-}
-
-Json recorded_state(const Info &info) {
-    Json values = Json::array({info.mode});
-    const Json rest = info.directory() ? Json::array({info.device, inode(info)}) : identity(info);
-    values.items.insert(values.items.end(), rest.items.begin(), rest.items.end());
-    return values;
-}
-
-Json identity(const Info &info) {
-    return Json::array({info.device, inode(info), info.size, info.modified, info.changed});
-}
-
 Listing read_directory(const Text &path) {
     if (is_link(path))
         throw Failure::value("Folder became a link");
@@ -152,15 +151,11 @@ Listing read_directory(const Text &path) {
     return listing;
 }
 
-static Json directory_state(const Listing &listing) {
+Json listing_json(const Listing &listing) {
     Json entries = Json::object();
     for (const auto &[name, info] : listing.entries)
         entries.members.emplace_back(name, recorded_state(info));
     return Json::object({{"identity", recorded_state(listing.info)}, {"entries", std::move(entries)}});
-}
-
-Json directory_state(const Text &path) {
-    return directory_state(read_directory(path));
 }
 
 FolderRecord record_of(const Listing &listing) {
@@ -173,28 +168,9 @@ FolderRecord record_of(const Listing &listing) {
     return record;
 }
 
-FolderRecords folder_records(const Json &authorization) {
-    FolderRecords records;
-    for (const auto &[record_key, fields] : authorization.members) {
-        FolderRecord record;
-        const Json *identity = fields.get("identity"), *entries = fields.get("entries");
-        if (identity) {
-            record.identity = *identity;
-            record.state = state_of(identity);
-        }
-        const bool listed = entries && entries->type == Json::Object;
-        if (listed)
-            for (const auto &[name, state] : entries->members)
-                record.entries[name] = state_of(&state);
-        record.complete = listed && identity && fields.members.size() == 2;
-        records.emplace_back(record_key, std::move(record));
-    }
-    return records;
-}
-
 // Accept file churn in an already surveyed directory, never a new or replaced directory.
 // A link replacing a file stays visible in the snapshot but cannot participate in a move.
-static bool changed_files(const FolderRecord &before, const Listing &now, std::vector<Text> &changed) {
+bool changed_files(const FolderRecord &before, const Listing &now, std::vector<Text> &changed) {
     if (!before.complete || !before.state || *before.state != entry_state(now.info))
         return false;
     std::unordered_set<Text> present;
@@ -224,6 +200,35 @@ static bool changed_files(const FolderRecord &before, const Listing &now, std::v
     return true;
 }
 
+}  // namespace
+
+Json identity(const Info &info) {
+    return Json::array({info.device, inode(info), info.size, info.modified, info.changed});
+}
+
+Json directory_state(const Text &path) {
+    return listing_json(read_directory(path));
+}
+
+FolderRecords folder_records(const Json &authorization) {
+    FolderRecords records;
+    for (const auto &[record_key, fields] : authorization.members) {
+        FolderRecord record;
+        const Json *identity = fields.get("identity"), *entries = fields.get("entries");
+        if (identity) {
+            record.identity = *identity;
+            record.state = state_of(identity);
+        }
+        const bool listed = entries && entries->type == Json::Object;
+        if (listed)
+            for (const auto &[name, state] : entries->members)
+                record.entries[name] = state_of(&state);
+        record.complete = listed && identity && fields.members.size() == 2;
+        records.emplace_back(record_key, std::move(record));
+    }
+    return records;
+}
+
 void refresh_preview(OrganizationPlan &plan, Json &authorization) {
     if (plan.actions.empty())
         return;
@@ -248,7 +253,7 @@ void refresh_preview(OrganizationPlan &plan, Json &authorization) {
             for (const Text &name : names)
                 changed.insert(key == "." ? item_key(name) : key + "/" + item_key(name));
             before = record_of(now);
-            authorization.members[i].second = directory_state(now);
+            authorization.members[i].second = listing_json(now);
         } catch (const Failure &) {
             // Leave the original record for the validator to reject.
         }
@@ -362,9 +367,8 @@ const std::vector<std::pair<Text, Text>> &FolderAuthorization::folders_above(con
     return chains.emplace(parent, std::move(chain)).first->second;
 }
 
-// While moves are applied, every entry of a folder is read again at least every
-// COMPLETE_CHECK_SECONDS. In between, a move confirms the folder's names: reading every entry
-// around every move made applying slower with each file the folder holds.
+// Recheck names between full listings. Reading every entry around every move would
+// make a batch of moves in the same folder quadratic.
 bool FolderAuthorization::unchanged(const Text &folder, const Text &folder_key, const FolderRecord &record) {
     const double now = monotonic();
     const auto read = read_at.find(folder_key);

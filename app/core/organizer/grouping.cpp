@@ -51,20 +51,15 @@ Words kind_words(const Text &text) {
     return words;
 }
 
-Words shared(const Words &one, const Words &other) {
-    Words both;
-    std::set_intersection(one.begin(), one.end(), other.begin(), other.end(), std::inserter(both, both.end()));
-    return both;
-}
-
 bool all_in(const Words &words, const Words &others) {
     return std::includes(others.begin(), others.end(), words.begin(), words.end());
 }
 
-// Whether two sets of words share one that few labels have.
-bool share_a_telling_word(const Words &one, const Words &other, const Counter<Text> &spread) {
-    const Words both = shared(one, other);
-    return std::any_of(both.begin(), both.end(), [&](const Text &word) { return spread.of(word) <= COMMON_WORD_LABELS; });
+// When comparing labels, ignore words shared by too many of them.
+bool share_word(const Words &one, const Words &other, const Counter<Text> *spread = nullptr) {
+    return std::any_of(one.begin(), one.end(), [&](const Text &word) {
+        return other.count(word) && (!spread || spread->of(word) <= COMMON_WORD_LABELS);
+    });
 }
 
 std::pair<Text, Text> in_order(const Text &one, const Text &other) {
@@ -90,7 +85,6 @@ Text spaced(Text name) {
     return name;
 }
 
-// str.capitalize() for a word without case.
 Text capitalized(const Text &word) {
     const Text initial = first(word, 1);
     return upper(initial) + lower(word.substr(initial.size()));
@@ -565,10 +559,12 @@ Grouping::Verdicts Grouping::unify(const std::vector<Label> &labels, Verdicts ve
     std::vector<Words> words(labels.size());
     Counter<Text> spread;
     for (size_t index = 0; index < labels.size(); ++index) {
-        if (!verdicts[index] || verdicts[index]->kind != wanted || label_key(verdicts[index]->folder).empty())
+        if (!verdicts[index] || verdicts[index]->kind != wanted)
+            continue;
+        keys[index] = label_key(verdicts[index]->folder);
+        if (keys[index].empty())
             continue;
         found.push_back(index);
-        keys[index] = label_key(verdicts[index]->folder);
         words[index] = words_of(labels[index].text + " " + verdicts[index]->folder);
         for (const Text &word : words[index])
             spread.add(word);
@@ -577,7 +573,7 @@ Grouping::Verdicts Grouping::unify(const std::vector<Label> &labels, Verdicts ve
     std::vector<Pair> pairs;
     for (const size_t one : found)
         for (const size_t other : found)
-            if (one < other && keys[one] != keys[other] && share_a_telling_word(words[one], words[other], spread))
+            if (one < other && keys[one] != keys[other] && share_word(words[one], words[other], &spread))
                 pairs.emplace_back(one, other);
     const std::vector<std::optional<bool>> answers = in_parallel(pairs, slots, [&](const Pair &pair) -> std::optional<bool> {
         const Label &one = labels[pair.first], &other = labels[pair.second];
@@ -739,8 +735,10 @@ Text Grouping::resolve(const Text &answer, bool may_be_new) const {
         return known->second;
     if (const auto planned = new_folders.find(key); planned != new_folders.end())
         return planned->second;
+    if (!may_be_new || !allow_new)
+        return "";
     const Text name = folder_name(answer);
-    return may_be_new && allow_new && !taken.count(normcase(name)) ? name : "";
+    return taken.count(normcase(name)) ? "" : name;
 }
 
 // Where folders are already kept, each loose file is first offered to them with all of them in
@@ -750,13 +748,9 @@ Text Grouping::resolve(const Text &answer, bool may_be_new) const {
 void Grouping::existing_first(const FileRows &rows) {
     if (existing.empty())
         return;
-    Text listing = "Folders:", paths = "Folders:";
-    for (const auto &[path, folder] : existing) {
+    Text listing = "Folders:";  // bound_existing already capped this list at EXISTING_CHARS.
+    for (const auto &[path, folder] : existing)
         listing += "\n" + existing_line(path);
-        paths += "\n- " + path;
-    }
-    if (length(listing) > LISTING_CHARS)
-        listing = paths;
     const std::vector<Text> homes = in_parallel(rows, slots, [&](FileRow row) -> Text {
         Text path;
         try {
@@ -845,18 +839,20 @@ void Grouping::join_named(const FileRows &rows) {
     };
     std::vector<Candidate> candidates;
     for (const FileRow row : rows) {
+        if (is_placed(row))
+            continue;
         std::vector<Text> named;
         std::set<Text> found;
         for (size_t position = 0; position < row->things.size(); ++position) {
             const Text key = label_key(row->things[position]);
             const auto known = folders.find(key);
-            // The first thing was the file's own label: where that led was decided in step 1.
+            // The first thing was already judged as this file's label.
             if (known == folders.end() || (position == 0 && things.count(key)))
                 continue;
             named.push_back(row->things[position]);
             found.insert(known->second.begin(), known->second.end());
         }
-        if (!is_placed(row) && found.size() == 1)
+        if (found.size() == 1)
             candidates.push_back({row, named[0], *found.begin()});
     }
     const std::vector<bool> confirmed = in_parallel(candidates, slots, [&](const Candidate &candidate) {
@@ -1095,8 +1091,8 @@ Text Grouping::narrow(const Text &path, FileRow row) {
 Grouping::Planned Grouping::planned_folders(const FileRows &rows) const {
     Planned planned;
     for (const FileRow row : rows)
-        if (is_placed(row) && !existing.count(folder_of(row)))
-            planned[folder_of(row)].push_back(row);
+        if (const Placement *home = placed.find(row->id); home && !existing.count(home->folder))
+            planned[home->folder].push_back(row);
     return planned;
 }
 
@@ -1178,7 +1174,7 @@ void Grouping::merge_folders(const FileRows &rows) {
     }
     for (const Text &one : names)
         for (const Text &other : names)
-            if (one < other && share_a_telling_word(words[one], words[other], spread) && !different.count(in_order(label_key(one), label_key(other))))
+            if (one < other && share_word(words[one], words[other], &spread) && !different.count(in_order(label_key(one), label_key(other))))
                 pairs.insert(joining(one, other));
     const std::vector<Pair> candidates(pairs.begin(), pairs.end());
     const std::vector<bool> joins = in_parallel(candidates, slots, [&](const Pair &pair) {
@@ -1371,7 +1367,7 @@ Text Grouping::parent_text(const Text &parent, const std::vector<Text> &names) c
            + subfolder_line(parent, names, 12) + (folder.about.empty() ? "" : "\nAbout: " + folder.about);
 }
 
-// Every file planned for one new folder goes to another instead.
+// Move the selected members and redirect references to their planned folder.
 void Grouping::rename_folder(const Text &old_path, const Text &new_path, const FileRows &rows) {
     for (const FileRow row : rows)
         if (folder_of(row) == old_path)
@@ -1390,8 +1386,8 @@ void Grouping::into_subfolders(const FileRows &rows) {
     const std::map<Text, std::vector<Text>> kept = subfolders();
     std::map<Text, FileRows> direct;
     for (const FileRow row : rows)
-        if (kept.count(folder_of(row)))
-            direct[folder_of(row)].push_back(row);
+        if (const Text parent = folder_of(row); kept.count(parent))
+            direct[parent].push_back(row);
     for (const auto &bound : direct) {
         const Text &parent = bound.first;
         const FileRows &members = bound.second;
@@ -1493,7 +1489,7 @@ void Grouping::beside_siblings(const FileRows &rows) {
         // The name in the siblings' style must still be this folder's own: one that shares no word
         // with it (a sibling's name copied by mistake) is not used.
         name = folder_name(name);
-        if (shared(words_of(name), words_of(path)).empty())
+        if (!share_word(words_of(name), words_of(path)))
             name = path;
         return sibling ? parent + "/" + name : "";
     });
@@ -1504,28 +1500,25 @@ void Grouping::beside_siblings(const FileRows &rows) {
             continue;
         const FileRows &members = members_of(planned, path);
         const Text kind = only_media(folder_part(inside));
-        FileRows others;
-        for (const FileRow row : members)
-            if (!kind.empty() && media_kind(row->name) != kind)
+        FileRows moving, others;
+        for (const FileRow row : members) {
+            if (kind.empty() || media_kind(row->name) == kind)
+                moving.push_back(row);
+            else
                 others.push_back(row);
-        if (others.size() == members.size())
+        }
+        if (moving.empty())
             continue;
-        log(Level::Info, LOG, "Folder goes beside its kind: " + path + " -> " + inside + " (" + std::to_string(members.size() - others.size())
+        log(Level::Info, LOG, "Folder goes beside its kind: " + path + " -> " + inside + " (" + std::to_string(moving.size())
                                   + " of " + std::to_string(members.size()) + " files)");
+        rename_folder(path, inside, moving);
         if (others.size() == 1) {
             // One file of another kind cannot keep the old folder by itself.
             placed.erase(others[0]->id);
             left = true;
-        }
-        std::vector<std::pair<int, Placement>> keep;
-        for (const FileRow row : others)
-            if (is_placed(row))
-                keep.emplace_back(row->id, *placed.find(row->id));
-        rename_folder(path, inside, rows);
-        for (const auto &[id, placement] : keep)
-            placed[id] = placement;
-        if (!keep.empty())
+        } else if (!others.empty()) {
             new_folders[label_key(path)] = path;
+        }
     }
     if (left)
         place_leftovers(rows);

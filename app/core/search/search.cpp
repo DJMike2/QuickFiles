@@ -1,7 +1,7 @@
 #include "search/search.h"
 
 #include "checks/checks.h"
-#include "constants.h"
+#include "filesystem/file_kinds.h"
 #include "parallel.h"
 #include "reading/file_reading.h"
 #include "reading/inkskim.h"
@@ -36,7 +36,7 @@ constexpr size_t REVIEW_EXCERPT = 600, REVIEW_BATCH = 5;
 constexpr int READERS = 4;
 constexpr size_t READ_CHUNK = 64, EMBED_BATCH = 8;
 
-// A letter as a keyword holds it, [^\W\d_] to Python's re: a letter, or a number that is no digit.
+// Keyword boundaries treat letters and non-decimal Unicode numbers alike.
 const char *const LETTER = "[\\p{L}\\p{Nl}\\p{No}]";
 
 // One file as the index holds it.
@@ -62,7 +62,7 @@ QString wide(const Text &text) {
     return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
 }
 
-// list(dict.fromkeys(texts)): each text once, where it first stood.
+// Keep the first occurrence of each term.
 std::vector<Text> distinct(const std::vector<Text> &texts) {
     std::vector<Text> once;
     std::set<Text> seen;
@@ -78,12 +78,11 @@ bool word_character(char32_t character) {
     return is_word(character) && character != '_';
 }
 
-// str.isdigit()
 bool digits(const Characters &word) {
     return std::all_of(word.begin(), word.end(), [](char32_t character) { return QChar::digitValue(character) != -1; });
 }
 
-// re.findall(r'[^\W\d_]+|\d+', text): the runs of letters and the runs of digits.
+// Split digit runs from letters so "HW02" can match "hw 2".
 std::vector<Characters> runs(const Text &text) {
     std::vector<Characters> found;
     enum { Neither, Letters, Digits } before = Neither;
@@ -98,13 +97,13 @@ std::vector<Characters> runs(const Text &text) {
     return found;
 }
 
-// len(re.findall(r'[^\W_]+', text))
 size_t word_count(const Text &text) {
     size_t count = 0;
     bool inside = false;
     for (const char32_t character : characters(text)) {
-        count += word_character(character) && !inside;
-        inside = word_character(character);
+        const bool word = word_character(character);
+        count += word && !inside;
+        inside = word;
     }
     return count;
 }
@@ -135,7 +134,6 @@ std::optional<QRegularExpression> keyword_pattern(const Text &keyword) {
     return QRegularExpression(wide(Text("(?<!") + LETTER + ")" + utf8(body) + end));
 }
 
-// len(pattern.findall(text))
 long long occurrences(const QRegularExpression &pattern, const QString &text) {
     long long count = 0;
     for (QRegularExpressionMatchIterator found = pattern.globalMatch(text); found.hasNext(); found.next())
@@ -168,17 +166,10 @@ Text kinds_of(const Text &extension) {
     return kinds.empty() ? "other" : join(kinds, " ");
 }
 
-const Extensions &extensions_named(const Text &kind) {
-    for (const auto &[known, extensions] : SEARCH_KINDS)
-        if (known == kind)
-            return extensions;
-    throw Failure::key(kind);
-}
-
 // "image" or "video" for a file that is described by what it shows.
 Text visual_kind(const Text &extension) {
     for (const char *kind : {"image", "video"})
-        if (extensions_named(kind).count(extension))
+        if (extensions_of(kind).count(extension))
             return kind;
     return "";
 }
@@ -205,8 +196,10 @@ Bytes stored(const std::vector<float> &vector) {
 }
 
 std::vector<float> vector_of(const Text &bytes) {
-    std::vector<float> vector(bytes.size() % sizeof(float) ? 0 : bytes.size() / sizeof(float));
-    std::memcpy(vector.data(), bytes.data(), vector.size() * sizeof(float));
+    if (bytes.empty() || bytes.size() % sizeof(float))
+        return {};
+    std::vector<float> vector(bytes.size() / sizeof(float));
+    std::memcpy(vector.data(), bytes.data(), bytes.size());
     return vector;
 }
 
@@ -243,8 +236,9 @@ private:
     }
     static std::vector<Text> texts_of(const Json *list) {
         std::vector<Text> texts;
-        for (const Json &item : list ? list->items : std::vector<Json>())
-            texts.push_back(item.text);
+        if (list)
+            for (const Json &item : list->items)
+                texts.push_back(item.text);
         return texts;
     }
 };
@@ -287,7 +281,7 @@ Text filters_of(const Request &request) {
 std::vector<const Indexed *> filtered(const std::vector<Indexed> &rows, const Request &request) {
     Extensions include(request.extensions.begin(), request.extensions.end());
     for (const Text &kind : request.kinds) {
-        const Extensions &extensions = extensions_named(kind);
+        const Extensions &extensions = extensions_of(kind);
         include.insert(extensions.begin(), extensions.end());
     }
     const Extensions exclude(request.exclude_extensions.begin(), request.exclude_extensions.end());
@@ -324,7 +318,7 @@ std::vector<const Indexed *> filtered(const std::vector<Indexed> &rows, const Re
 
 // ---- ranking
 
-// np.argsort(-values, kind='stable'): the positions of the highest values first, equal ones in order.
+// Rank best scores first, breaking ties in walk order.
 std::vector<size_t> highest_first(const std::vector<double> &values) {
     std::vector<size_t> order(values.size());
     std::iota(order.begin(), order.end(), size_t(0));
@@ -583,7 +577,7 @@ public:
             Indexed file{std::get<Text>(row[0]), std::get<long long>(row[1]), std::get<long long>(row[2]), std::get<Text>(row[3]),
                          vector_of(std::get<Text>(row[4])), std::get<Text>(row[5])};
             const Text path = file.path;
-            cached.emplace(path, std::move(file));
+            unseen.emplace(path, std::move(file));
         }
         walk(root, "");
         index_walked();
@@ -592,9 +586,8 @@ public:
         flush();
         stop_if(search.cancelled);
         Transaction removing(database);
-        for (const auto &[path, file] : cached)
-            if (!seen.count(path))
-                database.run("DELETE FROM search_files WHERE root=? AND path=?", {root, path});
+        for (const auto &[path, file] : unseen)
+            database.run("DELETE FROM search_files WHERE root=? AND path=?", {root, path});
         removing.commit();
         if (scope)
             log(Level::Info, LOG, "Search scope: requests=" + std::to_string(scope->calls) + " cached=" + std::to_string(scope->cached)
@@ -609,10 +602,6 @@ private:
     struct Walked {
         Indexed file;
         Text path;  // where a new or changed file is read; empty for one the index still holds
-    };
-    struct Pending {
-        Indexed file;
-        Text document;  // what is embedded for it
     };
     struct Visual {
         Indexed file;
@@ -647,7 +636,7 @@ private:
         }
     }
 
-    // os.walk(root): a folder's files before the folders inside it, every name in order.
+    // Visit files before subfolders, each in name order.
     void walk(const Text &directory, const Text &below) {
         std::vector<std::pair<Text, Info>> entries;
         try {
@@ -688,12 +677,13 @@ private:
                 const Info info = info_of(path);
                 if (!info.regular())
                     continue;
-                seen.insert(relative);
-                const auto old = cached.find(relative);
-                if (old != cached.end() && old->second.modified == info.modified && old->second.size == info.size
-                    && old->second.vector.size() == dimensions && reusable(old->second.encoder, extension_of(relative))) {
-                    walked.push_back({std::move(old->second), ""});
-                    continue;
+                if (auto old = unseen.extract(relative); !old.empty()) {
+                    Indexed &file = old.mapped();
+                    if (file.modified == info.modified && file.size == info.size && file.vector.size() == dimensions
+                        && reusable(file.encoder, extension_of(relative))) {
+                        walked.push_back({std::move(file), ""});
+                        continue;
+                    }
                 }
                 walked.push_back({{relative, info.modified, info.size, "", {}, ""}, path});
                 if (walked.size() >= READ_CHUNK)
@@ -745,10 +735,10 @@ private:
                         file.encoder = described;  // Cache successful text-only routing too.
                 }
                 if (!kind.empty()) {
-                    visual.push_back({file, kind});  // Described after the walk, with progress.
+                    visual.push_back({std::move(file), std::move(kind)});  // Described after the walk, with progress.
                     continue;
                 }
-                pending.push_back({file, document(file.path, file.text)});
+                pending.push_back(std::move(file));
                 if (pending.size() == EMBED_BATCH)
                     flush();
             } catch (const ModelFailure &) {
@@ -767,13 +757,13 @@ private:
         stop_if(search.cancelled);
         tell(search.status, "Indexing file contents… " + grouped(std::to_string(current.size())) + " files checked");
         std::vector<Text> documents;
-        for (const Pending &item : pending)
-            documents.push_back(item.document);
-        const std::vector<std::vector<float>> vectors = search.embedder.embed(documents);
+        for (const Indexed &file : pending)
+            documents.push_back(document(file.path, file.text));
+        auto vectors = search.embedder.embed(documents);
         stop_if(search.cancelled);
         Transaction storing(database);
         for (size_t index = 0; index < pending.size(); ++index) {
-            Indexed &file = pending[index].file;
+            Indexed &file = pending[index];
             Info info;
             try {
                 info = info_of(item_path(root, file.path));
@@ -782,7 +772,7 @@ private:
             }
             if (info.modified != file.modified || info.size != file.size)
                 continue;  // An edited file is refreshed on the next search.
-            file.vector = vectors[index];
+            file.vector = std::move(vectors[index]);
             const Text made_by = (file.encoder.empty() ? encoder : file.encoder) + (extension_of(file.path) == ".pdf" ? PDF_TEXT_VERSION : "");
             database.run("INSERT OR REPLACE INTO search_files VALUES(?,?,?,?,?,?,?)",
                          {root, file.path, file.modified, file.size, file.text, stored(file.vector), made_by});
@@ -808,11 +798,10 @@ private:
                 stop_if(search.cancelled);
                 tell(search.status, "Describing photos, videos and scans… " + grouped(std::to_string(done + 1)) + "/"
                                         + grouped(std::to_string(visual.size())));
-                Indexed file = visual[done].file;
+                Indexed &file = visual[done].file;
                 file.text = descriptions.next();
                 file.encoder = described;
-                const Text embedded = document(file.path, file.text);
-                pending.push_back({std::move(file), embedded});
+                pending.push_back(std::move(file));
                 ++done;
                 if (pending.size() == EMBED_BATCH)
                     flush();
@@ -821,7 +810,7 @@ private:
             // Index the rest without descriptions; they are described on a later search.
             log(Level::Warning, LOG, "Image description failed; indexing remaining media without descriptions: " + failure.text());
             for (; done < visual.size(); ++done)
-                pending.push_back({visual[done].file, document(visual[done].file.path, visual[done].file.text)});
+                pending.push_back(std::move(visual[done].file));
         }
     }
 
@@ -835,10 +824,9 @@ private:
     WalkCheck may_read;
     std::vector<Glob> excluded_names;
     std::optional<SearchScope> scope;
-    std::unordered_map<Text, Indexed> cached;  // what the index held, by path
-    std::set<Text> seen;                       // the paths found on the walk
+    std::unordered_map<Text, Indexed> unseen;  // old rows still unaccounted for on this walk
     std::vector<Walked> walked;
-    std::vector<Pending> pending;  // read, waiting to be embedded
+    std::vector<Indexed> pending;  // read, waiting to be embedded
     std::vector<Visual> visual;    // read, waiting to be described
 };
 

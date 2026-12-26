@@ -1,6 +1,7 @@
 #include "reading/inkskim.h"
 
 #include "filesystem/files.h"
+#include "reading/pdf.h"
 #include "text.h"
 
 #include <QFileInfo>
@@ -73,7 +74,7 @@ std::optional<InkSkim::Preview> InkSkim::read(const Text &path, double deadline,
                     return failed();
                 const char *last = reply.constData() + end;
                 const auto parsed = std::from_chars(reply.constData() + 5, last, needed);
-                if (parsed.ec != std::errc() || parsed.ptr != last || needed > 36000)
+                if (parsed.ec != std::errc() || parsed.ptr != last || needed > PDF_PREVIEW_LIMIT)
                     return failed();
                 reply.remove(0, end + 1);
             } else if (reply.size() > 10) {

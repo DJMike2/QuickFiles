@@ -24,8 +24,8 @@ Text text(const Value &value) {
     return held ? *held : "";
 }
 
-bool has_column(Database &database, const Text &table, const Text &name) {
-    for (const Row &column : database.run(("PRAGMA table_info(" + table + ")").c_str()))
+bool has_column(const std::vector<Row> &columns, const Text &name) {
+    for (const Row &column : columns)
         if (text(column[1]) == name)
             return true;
     return false;
@@ -41,7 +41,8 @@ Journal::Journal(Text file) : path(std::move(file)) {
         CREATE TABLE IF NOT EXISTS journal_batch (
             id INTEGER PRIMARY KEY, batch_uuid TEXT NOT NULL UNIQUE,
             root TEXT NOT NULL, applied_at REAL NOT NULL,
-            action_count INTEGER DEFAULT 0, undone INTEGER DEFAULT 0
+            action_count INTEGER DEFAULT 0, undone INTEGER DEFAULT 0,
+            authorization TEXT NOT NULL DEFAULT '{}'
         );
         CREATE TABLE IF NOT EXISTS journal_op (
             id INTEGER PRIMARY KEY,
@@ -50,15 +51,16 @@ Journal::Journal(Text file) : path(std::move(file)) {
             src_abs TEXT NOT NULL, dst_abs TEXT NOT NULL,
             src_existed INTEGER DEFAULT 1, dst_existed_pre INTEGER DEFAULT 0,
             succeeded INTEGER DEFAULT 0, error_msg TEXT DEFAULT '',
-            undone INTEGER DEFAULT 0
+            undone INTEGER DEFAULT 0, sha256 TEXT DEFAULT ''
         );
     )");
     // Older journals lacked the per-operation undo flag, the checksum and the folders.
-    if (!has_column(database, "journal_op", "undone"))
+    const auto operations = database.run("PRAGMA table_info(journal_op)");
+    if (!has_column(operations, "undone"))
         database.run("ALTER TABLE journal_op ADD COLUMN undone INTEGER DEFAULT 0");
-    if (!has_column(database, "journal_op", "sha256"))
+    if (!has_column(operations, "sha256"))
         database.run("ALTER TABLE journal_op ADD COLUMN sha256 TEXT DEFAULT ''");
-    if (!has_column(database, "journal_batch", "authorization"))
+    if (!has_column(database.run("PRAGMA table_info(journal_batch)"), "authorization"))
         database.run("ALTER TABLE journal_batch ADD COLUMN authorization TEXT NOT NULL DEFAULT '{}'");
 }
 
