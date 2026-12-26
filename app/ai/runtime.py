@@ -13,7 +13,6 @@ from app.ai.prompts import (BELONGS_PROMPT, CATEGORY_PROMPT, DISCOVER_PROMPT, FI
                             SIBLING_PROMPT, SUBFOLDER_PROMPT,
                             SEARCH_NAME_REVIEW_PROMPT, SEARCH_REVIEW_PROMPT, SEARCH_SCOPE_PROMPT, SEARCH_SCOPE_ROLES,
                             SEARCH_TERMS_PROMPT)
-from app.ai.search_query import rewrite_search
 
 # Below this much GPU memory the model runs one request at a time.
 PARALLEL_VRAM_GB = 7.5
@@ -59,27 +58,49 @@ FILE_SCHEMA = _schema(what=_text(200, 1), things={'type': 'array', 'maxItems': 4
 FILE_TOKENS = 220
 
 
-def _local_cuda_server(binaries, models):
-    """An explicit path opts in to the file-draft build for this engine and model."""
-    path = os.environ.get("QUICKFILES_CUDA_SERVER")
-    if not path or sys.platform != "linux" or ENGINE_RELEASE != "b12911":
+def _matches_backend(binary, backend):
+    # Older builds have no tag. A present tag must agree with the hardware
+    # choice, including when the override is a symlink to another build.
+    for directory in {binary.parent, binary.resolve(strict=True).parent}:
+        tag = directory / "quickfiles-backend.txt"
+        try:
+            if tag.read_text(encoding="ascii").strip() != backend:
+                return False
+        except FileNotFoundError:
+            if tag.is_symlink():
+                return False
+    return True
+
+
+def _local_server(binaries, models):
+    """Opt in to the matching file-draft build without replacing Setup AI's engine."""
+    backend = getattr(getattr(binaries, "hardware", None), "backend", None)
+    cuda = backend == "cuda" and sys.platform in {"linux", "win32"}
+    path = os.environ.get("QUICKFILES_LLAMA_SERVER")
+    if not path and cuda:
+        path = os.environ.get("QUICKFILES_CUDA_SERVER")
+    if not path or ENGINE_RELEASE != "b12911" or sys.platform not in {"linux", "win32", "darwin"}:
+        return None
+    # The hardware probe selects Metal only on Apple silicon. Vulkan stays on
+    # the installed engine, even when a shared override is set.
+    if not (cuda or backend == "cpu" or (backend == "metal" and sys.platform == "darwin")):
         return None
     settings = models.runtime_settings
     if (models.model_info.get("label") != "Qwen3.5-4B Q6_K" or settings.get("speculative") != "draft-mtp"
-            or not settings.get("n_gpu_layers") or binaries.hardware.backend != "cuda"):
+            or (backend != "cpu" and not settings.get("n_gpu_layers"))):
         return None
     binary = Path(path)
-    if not binary.is_absolute() or not os.access(binary, os.X_OK):
+    if not binary.is_absolute() or (sys.platform == "win32" and binary.suffix.lower() != ".exe"):
         return None
     try:
-        if not binary.is_file():
+        if not binary.is_file() or not os.access(binary, os.X_OK) or not _matches_backend(binary, backend):
             return None
         # Never pass custom draft settings to an alias of an installed server.
         for installed in (binaries.cpu_binary_path, binaries.gpu_binary_path):
             if installed and installed.is_file() and binary.samefile(installed):
                 return None
-    except OSError:
-        # An inaccessible or disappearing override must leave normal startup available.
+    except (OSError, UnicodeError):
+        # Inaccessible builds and malformed tags leave normal startup available.
         return None
     return binary
 
@@ -89,12 +110,12 @@ class AIRuntime(ModelRuntime):
         super().__init__()
         self.binary_manager = binary_manager
         self.model_manager = model_manager
-        self.cuda_server = _local_cuda_server(binary_manager, model_manager)
+        self.local_server = _local_server(binary_manager, model_manager)
 
     def _new_server(self):
         return LLMServer(self.binary_manager, self.model_manager.model_path,
                          {**self.model_manager.runtime_settings, 'parallel': self.slots},
-                         mmproj=self.model_manager.mmproj_path, cuda_server=self.cuda_server)
+                         mmproj=self.model_manager.mmproj_path, local_server=self.local_server)
 
     @property
     def slots(self):
@@ -134,11 +155,20 @@ class AIRuntime(ModelRuntime):
         return raw
 
     @property
+    def local_server_identity(self):
+        if not self.local_server:
+            return None
+        server = self._server
+        if server and server.binary is not None and server.binary != self.local_server:
+            # An installed fallback has the same cache as an ordinary stock launch.
+            return None
+        return {"backend": self.binary_manager.hardware.backend, "path": str(self.local_server)}
+
+    @property
     def model_cache_key(self):
         key = {'model': self.model_manager.model_info, 'settings': self.model_manager.runtime_settings}
-        if self.cuda_server:
-            # Separate the optional build's answers from the installed engine's cache.
-            key['cuda_server'] = str(self.cuda_server)
+        if identity := self.local_server_identity:
+            key['local_server'] = identity
         return json.dumps(key, sort_keys=True)
 
     def _answer(self, system, user, schema, max_tokens, status_cb, cancelled, images=()):
@@ -294,6 +324,9 @@ class AIRuntime(ModelRuntime):
             raise LLMServerError('The local model returned an invalid search folder classification') from error
 
     def rewrite_query(self, query, status_cb=None, cancelled=None, today=None):
+        # Only the search planner needs the native file kind catalog.
+        from app.ai.search_query import rewrite_search
+
         settings = self.model_manager.search_settings
 
         def generate(system, user, **kwargs):

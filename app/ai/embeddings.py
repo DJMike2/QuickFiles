@@ -1,6 +1,4 @@
 """Small embeddings through the installed llama.cpp engine, on the GPU when it has room."""
-import numpy as np
-
 from app.ai.llm_server import ContextTooLargeError, LLMServer, LLMServerError
 from app.ai.model_runtime import ModelRuntime
 
@@ -47,6 +45,8 @@ class EmbeddingRuntime(ModelRuntime):
             raise
 
     def _embed(self, texts, status_cb, progress_cb, cancelled, *, query):
+        import numpy as np
+
         cancelled = cancelled or (lambda: False)
         if cancelled():
             raise InterruptedError('Search stopped')

@@ -1,4 +1,4 @@
-"""Own one llama-server subprocess; GPU startup can fall back to CPU."""
+"""Own one llama-server subprocess with startup fallback to the installed engines."""
 from __future__ import annotations
 
 import atexit
@@ -43,13 +43,13 @@ class IncompleteResponseError(LLMServerError):
 
 
 class LLMServer:
-    def __init__(self, binary_manager, model_path, settings, *, embedding=False, mmproj=None, cuda_server=None):
+    def __init__(self, binary_manager, model_path, settings, *, embedding=False, mmproj=None, local_server=None):
         self.binary_manager = binary_manager
         self.model_path = model_path
         self.settings = settings
         self.embedding = embedding
         self.mmproj = mmproj
-        self.cuda_server = cuda_server
+        self.local_server = None if embedding else local_server
         self._process = None
         self._output = None
         self._interrupted = threading.Event()
@@ -57,6 +57,7 @@ class LLMServer:
         self._context_in_use = 0
         self.port = 0
         self.backend = "cpu"
+        self.binary = None
 
     @property
     def is_running(self):
@@ -72,16 +73,8 @@ class LLMServer:
         manager = self.binary_manager
         if not manager.is_available or not self.model_path.is_file():
             raise LLMServerError("AI engine or model is missing")
-        attempts = []
-        layers = self.settings["n_gpu_layers"]
-        gpu = manager.gpu_binary_path
-        if layers and self.cuda_server and manager.hardware.backend == "cuda" and not self.embedding:
-            attempts.append((self.cuda_server, layers, "cuda", ["--spec-draft-n-max", "8"]))
-        if layers and gpu:
-            attempts.append((gpu, layers, manager.hardware.backend, []))
-        attempts.append((manager.cpu_binary_path, 0, "cpu", []))
         errors = []
-        for binary, layers, backend, options in attempts:
+        for binary, layers, backend in self._attempts():
             if cancelled():
                 raise InterruptedError("Model loading stopped")
             try:
@@ -93,10 +86,13 @@ class LLMServer:
                     sock.bind(("127.0.0.1", 0))
                     self.port = sock.getsockname()[1]
                 self._output = tempfile.TemporaryFile()
-                if options:
-                    log.info("Using local CUDA build for file drafts")
+                command = self._command(binary, layers)
+                if binary == self.local_server:
+                    log.info("Using local %s build for file drafts", backend.upper())
+                    if backend == "cuda":
+                        command += ["--spec-draft-n-max", "8"]
                 self._process = subprocess.Popen(
-                    self._command(binary, layers) + options,
+                    command,
                     stdout=self._output, stderr=subprocess.STDOUT, cwd=binary.parent, env=engine_environment(binary),
                     creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
                 )
@@ -112,10 +108,15 @@ class LLMServer:
                     try:
                         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=1) as response:
                             if response.status == 200:
+                                if cancelled():
+                                    raise InterruptedError("Model loading stopped")
+                                self.binary = binary
                                 self.backend = backend
                                 log.info("AI engine ready: backend=%s model=%s startup_seconds=%.3f",
                                          backend, self.model_path.name, time.monotonic() - started)
                                 return
+                    except InterruptedError:
+                        raise
                     except (OSError, urllib.error.URLError):
                         pass
                     status_cb("Starting local AI…")
@@ -133,6 +134,21 @@ class LLMServer:
                 self.stop()
                 status_cb("Starting local AI…")
         raise LLMServerError("; ".join(errors))
+
+    def _attempts(self):
+        manager = self.binary_manager
+        layers = self.settings["n_gpu_layers"]
+        if self.local_server:
+            backend = manager.hardware.backend
+            if backend == "cpu":
+                yield self.local_server, 0, "cpu"
+            elif layers and backend in {"cuda", "metal"}:
+                yield self.local_server, layers, backend
+        gpu = manager.gpu_binary_path
+        if layers and gpu:
+            yield gpu, layers, manager.hardware.backend
+        # Metal uses the same installed executable for both attempts.
+        yield manager.cpu_binary_path, 0, "cpu"
 
     def _command(self, binary, layers):
         command = [str(binary), "--model", str(self.model_path), "--host", "127.0.0.1",
@@ -284,6 +300,7 @@ class LLMServer:
 
     def stop(self):
         atexit.unregister(self.stop)
+        self.binary = None
         if self._process is not None:
             if self._process.poll() is None:
                 self._process.terminate()

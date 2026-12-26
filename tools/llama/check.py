@@ -1,22 +1,29 @@
-"""Exercise the optional CUDA build with synthetic text, an image and grouping."""
+"""Exercise the opted-in llama-server with synthetic text, an image and grouping."""
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
-from pathlib import Path
-
-from PIL import Image
 
 from app.ai.binary_manager import BinaryManager
 from app.ai.hardware_probe import probe
 from app.ai.model_manager import ModelManager
 from app.ai.runtime import AIRuntime
-from app.config import app_data_path
 
 
 def main():
+    from app.config import app_data_path
+
+    hardware = probe()
     data = app_data_path()
-    runtime = AIRuntime(BinaryManager(data, probe()), ModelManager(data / "models"))
-    if not runtime.available or not runtime.cuda_server:
-        raise SystemExit("Finish Setup AI and set QUICKFILES_CUDA_SERVER to the new server's absolute path.")
+    runtime = AIRuntime(BinaryManager(data, hardware), ModelManager(data / "models"))
+    check_runtime(runtime)
+
+
+def check_runtime(runtime):
+    hardware = runtime.binary_manager.hardware
+    if not runtime.available:
+        raise SystemExit("Finish Setup AI before checking the local build.")
+    if not runtime.local_server:
+        raise SystemExit(f"No eligible override for {hardware.backend}. Set QUICKFILES_LLAMA_SERVER to the "
+                         "new server's absolute path (QUICKFILES_CUDA_SERVER also works for CUDA).")
 
     texts = (
         "File: notes.txt\nLake Victoria water quality meeting in Nairobi.",
@@ -24,12 +31,14 @@ def main():
         "File: tareas.txt\nRevisar las facturas del proyecto y enviar el presupuesto actualizado.",
         "File: schedule.txt\nTrain departs from Central Station at 10 AM on Saturday.",
     )
-    image = BytesIO()
-    Image.new("RGB", (224, 224), "skyblue").save(image, "JPEG")
     try:
         server = runtime.prestart().result()
-        if server.backend != "cuda" or Path(server._process.args[0]) != runtime.cuda_server:
+        if server.backend != hardware.backend or server.binary != runtime.local_server:
             raise SystemExit("QuickFiles fell back to an installed engine.")
+        from PIL import Image
+
+        image = BytesIO()
+        Image.new("RGB", (224, 224), "skyblue").save(image, "JPEG")
         # Each call goes through the app's schema validation. Switch between
         # drafting and grouping to exercise graph reuse across different tasks.
         runtime.describe_file(texts[0])
@@ -40,7 +49,8 @@ def main():
         runtime.describe_file("File: swatch.jpg", picture=image.getvalue())
         runtime.judge_named("1. Atlas (meeting notes)\n2. Apollo (invoices)", 1, "Atlas")
         runtime.describe_file(texts[2])
-        print(f"Text, image and grouping requests passed with {runtime.slots} server slot(s).")
+        print(f"Text, image and grouping requests passed on {server.backend.upper()} "
+              f"with {runtime.slots} server slot(s).")
     finally:
         runtime.shutdown()
 

@@ -30,9 +30,12 @@ class VisionDescriptions:
     @property
     def fingerprint(self):
         manager = self.runtime.model_manager
-        source = json.dumps([manager.model_info['sha256'], manager.model_info['mmproj']['sha256'],
-                             manager.runtime_settings['image_max_tokens'], VISION_PROMPTS, MAX_TOKENS,
-                             media.IMAGE_SIDE, media.SCAN_SIDE, media.VIDEO_FRAMES], sort_keys=True)
+        inputs = [manager.model_info['sha256'], manager.model_info['mmproj']['sha256'],
+                  manager.runtime_settings['image_max_tokens'], VISION_PROMPTS, MAX_TOKENS,
+                  media.IMAGE_SIDE, media.SCAN_SIDE, media.VIDEO_FRAMES]
+        if identity := getattr(self.runtime, 'local_server_identity', None):
+            inputs.append(identity)
+        source = json.dumps(inputs, sort_keys=True)
         return hashlib.sha256(source.encode()).hexdigest()[:16]
 
     def needs_pdf_image(self, path, text, status_cb=None, cancelled=None):
