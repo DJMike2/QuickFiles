@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 
 log = logging.getLogger(__name__)
+REQUEST_TIMEOUT = 600
 
 
 def engine_environment(binary):
@@ -270,7 +271,7 @@ class LLMServer:
             headers={"Content-Type": "application/json"},
         )
         try:
-            with urllib.request.urlopen(request, timeout=600) as response:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
                 return json.load(response)
         except urllib.error.HTTPError as exc:
             if self._interrupted.is_set():

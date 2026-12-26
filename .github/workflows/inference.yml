@@ -146,8 +146,10 @@ jobs:
                       process.kill()
 
       - name: Verify QuickFiles file descriptions with Qwen3.5
-        if: runner.os != 'Windows' && (github.event_name == 'push' || inputs.qwen)
-        timeout-minutes: 25
+        if: runner.os != 'Windows' && (inputs.qwen || (github.event_name == 'push' && matrix.backend == 'metal'))
+        timeout-minutes: 50
+        env:
+          LLAMA_ARG_LOG_VERBOSITY: '4'
         shell: python
         run: |
           import hashlib
@@ -159,6 +161,10 @@ jobs:
 
           temp = Path(os.environ["RUNNER_TEMP"])
           server, = Path("build/llama").resolve().glob("*/bin/llama-server")
+          backend = "${{ matrix.backend }}"
+          if backend == "metal":
+              subprocess.run([server, "--list-devices"], check=True)
+              subprocess.run(["sysctl", "hw.memsize", "hw.logicalcpu", "kern.hv_vmm_present"])
           model = json.loads(Path("models/settings.json").read_text())["model"]
           for info in (model, model["mmproj"]):
               path = temp / info["filename"]
@@ -167,18 +173,29 @@ jobs:
               with path.open("rb") as stream:
                   if hashlib.file_digest(stream, "sha256").hexdigest() != info["sha256"]:
                       raise SystemExit(f"Checksum mismatch for {path.name}")
+              print("Verified", path.name, flush=True)
 
           results = temp / "qwen.jsonl"
+          variants = []
+          if backend == "metal":
+              # Compare the same executable on the same host, including virtual Mac GPUs.
+              variants.append({"name": "cpu", "args": ["--device", "none", "--n-gpu-layers", "0",
+                                                       "--no-mmproj-offload"]})
+          variants.append({"name": backend, "args": []})
+          settings = temp / "variants.json"
+          settings.write_text(json.dumps(variants))
           try:
               subprocess.run([sys.executable, "tools/benchmark_llama.py", "--binary", server,
-                              "--backend", "${{ matrix.backend }}", "--rounds", "1", "--cache-prompt",
+                              "--backend", backend, "--rounds", "1", "--cache-prompt", "--variants", settings,
                               "--model", temp / model["filename"], "--mmproj", temp / model["mmproj"]["filename"],
                               "--output", results], check=True)
           finally:
               for log in temp.glob("qwen-*.log"):
+                  print(log.name)
                   for line in log.read_text(errors="replace").splitlines():
-                      if any(word in line.lower() for word in ("offload", "device", "error", "failed")):
+                      if any(word in line.lower() for word in ("offloaded", "device", "error", "failed", "eval time =")):
                           print(line)
           records = [json.loads(line) for line in results.read_text().splitlines()]
-          if not records or not all(item["valid"] for row in records for item in row["results"]):
+          if len(records) != len(variants) or not all(row["results"] and all(item["valid"] for item in row["results"])
+                                                   for row in records):
               raise SystemExit("Invalid file description")

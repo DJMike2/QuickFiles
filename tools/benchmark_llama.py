@@ -18,7 +18,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app.ai.llm_server import LLMServer, engine_environment
+from app.ai.llm_server import LLMServer, REQUEST_TIMEOUT, engine_environment
 from app.ai.prompts import FILE_PROMPT
 from app.ai.runtime import FILE_SCHEMA, FILE_TOKENS, _valid
 
@@ -38,7 +38,7 @@ def request(port, endpoint, payload=None):
     req = urllib.request.Request(f'http://127.0.0.1:{port}/{endpoint}',
         data=None if payload is None else json.dumps(payload).encode(),
         headers={'Content-Type': 'application/json'})
-    with urllib.request.urlopen(req, timeout=180) as response:
+    with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT if payload is not None else 180) as response:
         return json.load(response)
 
 
