@@ -63,8 +63,8 @@ int main(int argc, char **argv) {
     if (arguments.value(1) == "--app-data")
         options.appDataDir = arguments.value(2);
     options.codebase = findCodebase();
-    options.sitePackages = findSitePackages(options.codebase);
     options.pythonHome = findPythonHome();
+    options.sitePackages = findSitePackages(options.codebase, options.pythonHome);
     if (arguments.value(1) == "--check")
         return checkPackage(options, arguments.value(2), arguments.value(3));
 
