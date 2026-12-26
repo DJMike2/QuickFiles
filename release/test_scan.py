@@ -75,6 +75,19 @@ class ScanTests(unittest.TestCase):
             self.assertEqual([(a.type, a.src_rel) for a in plan.actions], [("trash", "App copy")])
             self.assertEqual(plan.excluded_count, count)
 
+    def test_invalid_cached_duplicate_groups_are_recomputed(self):
+        files = [self.write(name).resolve() for name in ("Receipt1.txt", "Receipt2-copy.txt")]
+        key = api.cache_key("equal-files-v1", [[str(path), api.identity(path.stat())] for path in files])
+        cache = api.LocalCache(self.cache)
+        original, copy = map(str, files)
+        for invalid in ([[]], [[original]], [[original, original]], [[original, copy], [copy, original]],
+                        [[original, "unknown.txt"]]):
+            with self.subTest(groups=invalid):
+                cache.put(key, invalid)
+                _, plan = self.scan()
+                self.assertEqual([(a.type, a.src_rel) for a in plan.actions], [("trash", files[1].name)])
+                self.assertEqual(cache.get(key), [[original, copy]])
+
     def test_files_in_a_duplicate_folder_are_not_described_or_renamed(self):
         self.model.folder_role = "collection"
         self.model.folder_contents = "dump"

@@ -139,19 +139,20 @@ void accept(DescribedFile &file, const FileAnswer &answer) {
     file.name_new = clear_name(file, answer);
 }
 
-// The groups of equal files as they were remembered for these files, when they are such groups.
+// An empty result means no copies. Each group must contain distinct paths from this comparison.
 std::optional<std::vector<std::vector<Text>>> equal_groups(const Json &stored, const std::vector<Text> &alike) {
     if (stored.type != Json::Array)
         return std::nullopt;
+    std::unordered_set<Text> remaining(alike.begin(), alike.end());
     std::vector<std::vector<Text>> groups;
     for (const Json &same : stored.items) {
-        if (same.type != Json::Array)
+        if (same.type != Json::Array || same.items.size() < 2)
             return std::nullopt;
-        groups.emplace_back();
+        auto &group = groups.emplace_back();
         for (const Json &path : same.items) {
-            if (path.type != Json::String || std::find(alike.begin(), alike.end(), path.text) == alike.end())
+            if (path.type != Json::String || !remaining.erase(path.text))
                 return std::nullopt;
-            groups.back().push_back(path.text);
+            group.push_back(path.text);
         }
     }
     return groups;
@@ -279,9 +280,7 @@ Planner::Copies Planner::copies(OrganizationPlan &plan, std::vector<DescribedFil
     return found;
 }
 
-// Trash actions for the exact duplicates directly inside the selected folder: loose files, and
-// whole subfolders whatever they hold. A program or project folder is never opened or changed
-// inside; it can only go as a whole when another folder equals it byte for byte.
+// Compare protected projects as whole folders. Their contents are never individually moved.
 std::vector<PlanAction> Planner::trash(const Text &root, const ScanInventory &inventory, const std::vector<DescribedFile> &files,
                                        const Copies &copies) const {
     std::map<int, const DescribedFile *> by_id;

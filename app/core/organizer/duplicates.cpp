@@ -151,8 +151,9 @@ struct Groups {
 class Content {
 public:
     explicit Content(const Text &path) {
-        if (!is_folder(path)) {
-            files.emplace_back(path, info_of(path).size);
+        const Info info = info_of(path);
+        if (!info.directory()) {
+            files.emplace_back(path, info.size);
             return;
         }
         const auto entries = walk(path);
@@ -262,7 +263,7 @@ std::vector<std::vector<Text>> equal_by_hash(const std::vector<Text> &alike, con
     return equal;
 }
 
-// shutil.copytree(source, destination), for a folder of plain files and folders.
+// Restore a duplicate folder, copying each directory's metadata after its children.
 void copy_tree(const Text &source, const Text &destination) {
     make_folder(destination);
     for (const auto &[name, info] : list_entries(source)) {
