@@ -175,8 +175,10 @@ void add_carriers(py::module_ &module) {
                      list = builtins.attr("list"), dict = builtins.attr("dict");
     const auto fresh = [&](const py::object &type) { return dataclasses.attr("field")(py::arg("default_factory") = type); };
     const auto add = [&](const char *name, const py::tuple &fields, const py::dict &members = py::dict()) {
-        module.add_object(name, dataclasses.attr("make_dataclass")(name, fields, py::arg("namespace") = members,
-                                                                   py::arg("module") = module.attr("__name__")));
+        // Python 3.10 and 3.11 lack the module keyword on make_dataclass.
+        py::object type = dataclasses.attr("make_dataclass")(name, fields, py::arg("namespace") = members);
+        type.attr("__module__") = module.attr("__name__");
+        module.add_object(name, type);
     };
 
     py::dict entry_members, inventory_members;
@@ -716,7 +718,7 @@ PYBIND11_MODULE(api, module) {
         return named(py::arg("status") = text(evidence.status), py::arg("text") = text(evidence.text));
     }, py::arg("entry"), py::kw_only(), py::arg("cancelled") = py::none(),
                "What a file says, bounded, for the organizer to describe it from.\n"
-               "status: content, archive_listing, no_text, unsupported or unreadable.");
+               "status: content, archive_listing, no_text, unsupported, locked or unreadable.");
     module.def("pdf_layout", [](py::handle path, py::object cancelled) {
         const Text file = fs(path);
         const Cancelled stopped = cancelled_of(cancelled);

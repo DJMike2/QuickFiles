@@ -1,94 +1,106 @@
 # How QuickFiles organizes your files
 
-**Choose a folder → review the preview → apply when ready.**
-
 [Setup](../README.md#get-started) · [Measured performance](benchmarks.md)
 
-> [!TIP]
-> Analysis runs locally. Scanning never moves your files; internet access is needed
-> to download the engine and model.
+**Scan** creates a preview without moving anything. Compare **Before** and **After**,
+adjust the proposed changes, then choose **Apply**. Only the optional
+[watch mode](#watch-for-new-files) files new arrivals automatically.
 
 ```mermaid
 flowchart LR
-    A[Check folders] --> A2[Set duplicates aside]
-    A2 --> B[Read text and pictures]
-    B --> C[Describe and name each file]
-    C --> D[Group by named thing]
-    D --> E[Group by purpose or kind]
-    E --> F[Tidy and confirm]
-    F --> G[Before / After]
-    G -->|You approve| H[Apply and verify]
-    H --> I[Undo]
+    A[Check folders] --> B[Read loose files]
+    B --> C[Set duplicates aside]
+    C --> D[Describe and group files]
+    D --> E[Validate preview]
+    E -->|You approve| F[Apply and verify]
+    F --> G[Undo]
 ```
 
-## From folder to preview
+## What a scan includes
 
-| Step | What happens |
+| Location | What QuickFiles does |
 | --- | --- |
-| **Check the location** | Resolve the selected folder and skip system paths, exclusions and links. The model is told where it is (your Downloads folder, the top of a removable drive). |
-| **Understand folders** | Your home and standard folders are yours by definition. Any other folder is judged from a bounded listing: a place where you keep files, or one unit (an app, project, dataset, backup). Units are never entered. |
-| **Set exact duplicates aside** | Files and whole subfolders with identical bytes (compared byte for byte) are offered for the Trash and never sent to the model. The shortest name stays. |
-| **Read loose files** | Document text and ZIP member names are read. Pictures and PDFs without text are shown to the model as an image. |
-| **Describe each file** | One short model answer per file: what it is, up to four named things it is about, its kind, and a clear name. |
-| **Give vague names a real one** | `5038.jpg` or `scan0012.pdf` gets the clear name; `lab3 writeup.docx` keeps its own. See the rule below. |
-| **Group by named thing** | Files about the same course, project, client or event share a folder. Spellings, codes and titles are matched; owners and dates never become folders. |
-| **Group by purpose or kind** | Readable files for one purpose (a trip, an apartment, a job) share a folder; then files of one useful kind (photos, screenshots, installers). |
-| **Tidy and confirm** | Duplicate folders merge after a check of the pair. Every remaining file, and every move into one of your existing folders, is confirmed on its own. A new folder needs two files. |
-| **Validate the preview** | Paths, collisions, file identities and folder snapshots are checked before any move is offered. |
+| Selected folder | Checks the location, skips excluded paths and links, and looks for loose files. A project or application selected as the root can be refused. |
+| Mixed collection | Considers loose files in a subfolder if it appears to hold unrelated items. |
+| Organized folder | Leaves its files in place and considers it as a destination for related files. |
+| Project, application, dataset or backup | Keeps the contents together. An identical folder can still be offered for duplicate cleanup as a unit. |
 
-**When a name counts as vague.** A name says something when one of its words (three letters or
-more, or a number of two digits or more) appears in what the file was found to be.
+**Duplicate cleanup** compares eligible files and whole folders directly inside the
+selected folder. Folders must match in structure and file contents. QuickFiles keeps
+the shortest name, breaking ties by name, and sets extra copies aside before asking
+the model for file descriptions. Check the proposed Trash items in the preview.
 
-- Only documents and pictures whose contents were seen are renamed.
-- Code, configuration and data files keep their names.
-- Nothing is renamed in **Watch for new files**.
+## What the model sees
 
-**Existing folders.** A file confirmed for one of your folders goes into its matching subfolder
-when there is one (`Taxes/2025`). A new group that belongs in a folder organized by subfolders
-becomes a new subfolder there (`School/CSE 331` next to `School/PHYS 211`).
+The local model gets the filename, type, size and modification date. Nearby filenames
+or a numbered series can provide context. The reader adds evidence when available.
 
-## When evidence is limited
-
-| Situation | Behavior |
+| File | Evidence used for organization |
 | --- | --- |
-| Readable document | Contents take priority over a misleading filename. |
-| Picture or scanned PDF | Shown to the model as an image; receipts, forms, screenshots and photos are filed by what they show. |
-| Unreadable or unsupported file | Described from its name and type only; it can still join files of the same kind. |
-| ZIP archive | Member names are read without unpacking. Oversized ZIPs or archive indexes fall back to name and type. |
-| Application, project or uncertain folder | Not entered and not offered as a destination. |
-| No supported folder | The file stays where it is. |
+| Document or text file | Up to 1,500 characters of extracted text. PDF text comes from the first three pages. |
+| Picture or scanned PDF | A picture up to 1,024 pixels on its longest side, or the first PDF page up to 1,280 pixels if the reader found no text. |
+| Video | Up to four frames combined into one image, plus available metadata. |
+| Audio | Available metadata, such as duration and tags. The app does not listen to the recording. |
+| ZIP archive | Member names without unpacking the archive. Large listings can fall back to filename and type. |
+| Unsupported format | Filename, type and available file facts. The file may still join a group of the same kind. |
+| Unreadable file, locked PDF or failed media preview | QuickFiles leaves the file in place and reports a warning. |
+
+## Names and destinations
+
+- **Renaming** applies to documents, spreadsheets, presentations and pictures whose
+  content was seen. A word of at least three letters or a number of at least two digits
+  in the original name can preserve it if it appears in the description, subject or proposed name.
+  For example, `lab3 writeup.docx` can keep its name while `5038.jpg` gets a clearer one.
+- **Grouping** looks for a shared subject such as a course, client or project, then a
+  common purpose or file type. A new automatic group needs at least two files.
+- **Existing folders** can take files directly or through a matching subfolder such as
+  `Taxes/2025`. A new group can sit alongside similar folders, such as `School/CSE 331`
+  next to `School/PHYS 211`.
+- **Uncertain matches** stay in place. Review the proposed names and destinations
+  before applying, especially when several folders have similar names.
 
 ## Applying and undoing
 
-- **Folder changes require another scan.** Before each move the file itself and the names in its folders are checked again, and every folder is read completely at least every two seconds while applying; the app accounts for its own changes within the batch.
-- **No overwrites.** Occupied destinations are rejected. Completed moves are checked with SHA-256 and recorded in a local journal.
-- **Duplicates go to the Trash, not away for good.** Each is compared with the copy that stays again, right before removal. Undo copies it back.
-- **Undo touches journalled paths only.** It checks folder identities, file hashes and occupied original locations. Changed files and nonempty created folders are preserved.
+1. **Recheck the preview.** QuickFiles checks paths, conflicts, file identities and
+   folder snapshots. A change since the preview can require another scan.
+2. **Apply approved changes.** QuickFiles rejects occupied destinations, verifies moved
+   files with SHA-256 and records the operations in a local journal. It checks duplicate
+   contents again before sending a copy to the system Trash.
+3. **Undo the latest batch** while the app is open. Undo skips changed files, occupied
+   original paths and newly created folders that are no longer empty. It recreates a
+   trashed duplicate from the retained copy. If that copy has changed, use the system Trash.
 
-Filesystem changes and journal commits are separate operations; crash-atomic
-recovery is not promised. Older journal records may lack hashes or folder snapshots.
+A filesystem change and its journal entry are separate operations. After an interruption,
+check the affected folders before retrying.
+
+## Watch for new files
+
+Enable **Watch for new files** in Settings, scan the folder and keep QuickFiles open.
+**Apply** and **Undo** clear the active scan. Scan again to resume automatic filing.
+
+The app checks new files directly in that folder, ignores known partial downloads and
+waits for the same size on two checks. It can then **move files without a preview** into
+existing folders only. It keeps filenames, creates no folders and sends nothing to Trash.
 
 ## Follow-up scans
 
-File contents, file descriptions, folder judgments and the finished grouping are cached locally,
-so an unchanged folder is not asked about again. Changed files, prompts, models or settings
-invalidate them; uncertain folder judgments and files that failed to read are tried again.
-
-Models load when work begins and unload after **five idle minutes**. Optional
-**Watch for new files** uses the same folder checks, descriptions and apply checks, placing
-arrivals into existing folders only, each confirmed file by file.
+QuickFiles caches extracted content, descriptions, folder decisions and grouping results
+locally. An unchanged scan can reuse them. Changed inputs can trigger fresh work, and
+failed reads are retried. Models unload after five idle minutes.
 
 <details>
-<summary><strong>Evidence limits and implementation</strong></summary>
+<summary><strong>Implementation and limits</strong></summary>
 
-| Area | Bound |
-| --- | --- |
-| Folder role | Up to 24 direct entries with bounded recursive totals; no file contents. At most 200 folders are judged per scan, top levels first. |
-| File contents | The first 1,500 characters of text; pictures at up to 1,024 px; a text-less PDF's first page at up to 1,280 px. Videos and audio are judged by name. |
-| Model answers | Small JSON objects with fixed fields; a folder name is one valid path component. Any answer outside its form leaves that file in place. |
+- The folder survey considers up to 200 subfolders, starting at the top. Each description
+  shows up to 24 direct entries and bounded recursive totals. If a folder has at most
+  three entries and exactly one subfolder, up to 16 entries from that subfolder can also appear.
+- During a batch, subsequent checks of a recently inspected folder can compare its names.
+  Once two seconds have elapsed, the next check reads the full listing again.
 
-[Folder checks](../app/core/scan/folder_policy.cpp) · [Path and plan checks](../app/core/checks/checks.h) · [Evidence](../app/core/organizer/preparation.cpp) ·
-[Duplicates](../app/core/organizer/duplicates.cpp) · [Planning](../app/core/organizer/planner.cpp) · [Grouping](../app/core/organizer/grouping.cpp) · [Apply](../app/core/apply/executor.cpp) ·
-[Undo](../app/core/apply/undo.cpp)
+[Folder survey](../app/core/scan/folder_policy.cpp) · [Reading](../app/core/organizer/preparation.cpp) ·
+[Duplicates](../app/core/organizer/duplicates.cpp) · [Planning](../app/core/organizer/planner.cpp) ·
+[Grouping](../app/core/organizer/grouping.cpp) · [Validation](../app/core/checks/validator.cpp) ·
+[Apply](../app/core/apply/executor.cpp) · [Undo](../app/core/apply/undo.cpp) ·
+[Watch](../app/core/organizer/arrival.cpp)
 
 </details>

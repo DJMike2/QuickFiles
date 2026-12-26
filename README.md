@@ -8,7 +8,7 @@
 
 Windows 10/11 · Ubuntu 22.04+ · macOS · Local AI · Native C++ Scanner
 
-[Get Started](#get-started) · [How It Works](#how-it-works) · [Development](#development)
+[Get started](#get-started) · [How it works](#how-it-works) · [Build from source](#build-from-source) · [Benchmarks](docs/benchmarks.md)
 
 </div>
 
@@ -16,49 +16,84 @@ Windows 10/11 · Ubuntu 22.04+ · macOS · Local AI · Native C++ Scanner
 
 ## What you can do
 
-| | Feature |
+| Feature | What it does |
 | --- | --- |
-| **Organize** | Group loose files by what they are for, reading their text and looking at pictures and scanned PDFs before trusting a filename. |
-| **Clean up** | Offer exact duplicate files and folders for the Trash, and give files with meaningless names (`5038.jpg`, `scan0012.pdf`) a clear one. |
+| **Organize** | Group loose files by subject or purpose using text, pictures and scanned pages. |
+| **Clean up** | Review exact duplicates and clearer names for files such as `5038.jpg` and `scan0012.pdf`. |
 | **Preview** | Compare Before/After trees, rename items, drag files, or move them into a new folder. |
-| **Search** | Describe what you need; browse matching files in an interactive graph. |
+| **Search** | Describe what you need and browse matching files in an interactive graph. |
 | **Visual search** | Search images, video frames, and scanned PDFs using the same local AI model. |
-| **Undo** | Restore the most recent batch, preserving files that have since changed or would conflict. |
+| **Undo** | Reverse the latest batch from this session. Changed files and occupied paths are protected. |
 
 ## Get started
 
 | Download target | Minimum system |
 | --- | --- |
 | Windows x64 | Windows 10 version 1809+ or Windows 11 |
-| Linux x64 | Ubuntu 22.04 LTS or newer; other distributions require glibc 2.35+ and are not yet validated |
+| Linux x64 | Ubuntu 22.04 LTS or newer. Other distributions with glibc 2.35+ are unverified. |
 | macOS arm64 / x64 | macOS 15 on Apple silicon or Intel |
 
-Windows 7/8.x are unsupported. Linux CUDA acceleration requires Ubuntu 24.04+
-or equivalent libraries; older supported systems use CPU inference. A compatible GPU
-and driver are also required. Linux builds run natively without Wine.
+A [source build](#build-from-source) requires development tools. A packaged build
+includes Python, Qt and the scanner.
 
-**Requirements:** Python 3.10+ with its development headers, a C++17 compiler, CMake 3.21+ and the
-Qt 6 development files (Qt 6.12 is the last series that supports Windows 10).
+1. Open QuickFiles and choose **Setup AI**. This installs the local engine, **Qwen3.5-4B Q6_K**
+   and its image projector. The model and projector together take about 4.48 GB.
+2. Select a folder and click **Scan**. Compare the **Before** and **After** trees.
+   Rename items, drag files or right-click a file and choose **Move to new folder…**.
+3. Review any proposed duplicates and click **Apply**. **Undo** is available for the
+   latest batch while the app stays open.
 
-The window is a C++ program built with Qt. The organizer and search are C++ as well: the files of
-`app/core`, which `tools/build_ui.py` builds together with the window as the Python module `app.core.api`.
-The model code in `app/ai` runs in Python inside the window.
-The same build fetches and builds [InkSkim](https://github.com/DJMike2/inkskim) for PDF text.
-The organizer and search read the first three pages using up to half the available logical CPUs
-(one to eight workers). If InkSkim cannot read a PDF, QuickFiles can try an installed
-`pdftotext` and the bundled PDFium library. PDFium also renders scanned pages for vision.
+> **Your files stay on your computer.** Setup and model downloads need internet access.
+> Analysis, search, cached content and the undo journal stay local.
 
-If Qt is not installed system-wide, `python tools/install_qt.py` downloads it (needs `pip install py7zr`)
-and prints its folder. Set `CMAKE_PREFIX_PATH` to that folder before building; on Windows also add
-its `bin` folder to `PATH` before running the program.
+QuickFiles uses a compatible GPU when available and retries on the CPU if GPU startup fails.
+Linux CUDA acceleration requires Ubuntu 24.04+ or equivalent libraries. Apple silicon uses
+Metal when available. Intel Macs use the CPU.
+
+## How it works
+
+### Built-in safeguards
+
+- QuickFiles groups loose files in the selected folder and in subfolders it identifies as mixed collections.
+  It leaves sorted folders intact and can use them as destinations.
+- Projects and applications stay together. A whole duplicate folder can still appear in
+  the preview. QuickFiles checks each duplicate against the retained copy again before sending it to Trash.
+- Password-protected PDFs and unreadable files stay in place. A file with no supported
+  content reader can still be grouped by name and type. Settings control programs and shortcuts.
+- Automatic groups need at least two files. Before moving anything, QuickFiles checks
+  paths, conflicts and file changes. It verifies moved files with SHA-256 and records the batch for undo.
+
+**Watch for new files** can move new arrivals into existing folders without a preview.
+It keeps filenames and never sends duplicates to Trash. After **Apply** or **Undo**,
+scan the folder again to resume automatic filing. See the [organizer guide](docs/organizer-process.md)
+for examples, limits and undo behavior.
+
+### Find files with AI Search
+
+Open **AI Search**, select a folder and describe what you want. You can filter by file type,
+size and date. Searching never moves files.
+
+The first search downloads an embedding model (about 46 MB). The shared Qwen model can
+describe pictures, sample video frames and read the first page of a scanned PDF.
+QuickFiles caches descriptions and does not listen to audio.
+
+Models load on demand and unload after five idle minutes. Opening the app alone does not load them.
+
+## Build from source
+
+Use Python 3.10+ with development headers and a C++17 compiler. The commands below
+install Qt 6.12, which requires **CMake 3.25+**. If you already use Qt 6.11, use CMake 3.22+.
+The release workflow uses Python 3.12. The build downloads native dependencies,
+including [InkSkim](https://github.com/DJMike2/inkskim) for PDF text.
 
 | Platform | Compiler |
 | --- | --- |
-| Windows | Visual Studio 2022 with the C++ workload for the window; MinGW-w64 with POSIX threads, such as MSYS2's mingw64 toolchain, for the scanner |
+| Windows | Visual Studio 2022 with the C++ workload for the window and MinGW-w64 with POSIX threads for the scanner |
 | Linux | `g++` with static runtime libraries |
 | macOS | Apple Clang from Xcode Command Line Tools |
 
-Run these commands from the repository folder:
+Run these commands from the repository root. If you already have a compatible Qt
+installation, skip the Qt download and point `CMAKE_PREFIX_PATH` at your installation.
 
 <details open>
 <summary><strong>Linux</strong></summary>
@@ -66,7 +101,8 @@ Run these commands from the repository folder:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt pybind11
+python -m pip install -r requirements.txt pybind11 py7zr
+export CMAKE_PREFIX_PATH="$(python tools/install_qt.py)"
 python tools/build_scanner.py
 python tools/build_ui.py
 build/ui/quickfiles
@@ -85,7 +121,7 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt pybind11 py7zr
 export SSL_CERT_FILE=$(python -m certifi)
 python tools/build_scanner.py
-export CMAKE_PREFIX_PATH=$(python tools/install_qt.py build/qt)
+export CMAKE_PREFIX_PATH="$(python tools/install_qt.py)"
 python tools/build_ui.py
 python release/package.py "$CMAKE_PREFIX_PATH"
 open dist/QuickFiles.app
@@ -109,7 +145,9 @@ you choose when macOS asks.
 ```bat
 python -m venv .venv
 .venv\Scripts\activate
-python -m pip install -r requirements.txt pybind11
+python -m pip install -r requirements.txt pybind11 py7zr
+for /f "delims=" %Q in ('python tools\install_qt.py') do set "CMAKE_PREFIX_PATH=%Q"
+set "PATH=%CMAKE_PREFIX_PATH%\bin;%PATH%"
 python tools\build_scanner.py
 python tools\build_ui.py
 build\ui\quickfiles.exe
@@ -117,36 +155,15 @@ build\ui\quickfiles.exe
 
 </details>
 
-On first launch, choose **Setup AI** to download the local engine and **Qwen3.5-4B Q6_K** with its image projector (about 4.48 GB total). One model handles text and images. Apple silicon tries Metal. Intel Macs use the CPU. If GPU startup fails, the app retries on the CPU. AI setup is required for organization.
-
-QuickFiles supplies its own light/dark themes. Desktops such as XFCE can run without
-the optional desktop Settings portal; its absence is recorded in the app log.
-
-Models load when you scan or search, stay ready for follow-up work, and unload after five idle minutes. Opening the app alone does not load them.
-
-> **Your files stay on your computer.** Internet is needed for engine and model downloads; planning, search, and cached file content stay local.
-
-## How it works
-
-1. **Choose a folder and scan.** QuickFiles reads supported file contents, looks at pictures and proposes related groups, clearer names and duplicates to remove.
-2. **Review the preview.** Edit names, drag items, or right-click a file → **Move to new folder…**.
-3. **Apply when ready.** Files move only after you apply the preview. Use **Undo** to reverse the latest batch.
-
-### Built-in safeguards
-
-- Organizes loose files; existing folder contents and protected project/application folders stay in place.
-- Uncertain matches stay put. Unreadable contents allow broad grouping without invented subjects, and such files keep their names.
-- Settings decide whether programs and shortcuts may be moved. Downloads still in progress, libraries and live databases never are.
-- New groups need at least two assigned files. Paths, collisions, and file changes are checked before moving.
-- Moves are verified with SHA-256 and recorded for undo. Nothing is deleted outright: an exact duplicate goes to the system Trash only after its contents are compared again, and Undo brings it back.
-
-### Find files with AI Search
-
-Open **AI Search**, select a folder, and describe the files you want. Search supports file-type, size, and date filters and never moves files.
-
-The first search downloads a small embedding model (about 46 MB). The shared Qwen model also describes images, samples video frames, and reads the first page of scanned PDFs. Descriptions are cached; audio contents are not inspected.
-
 ## Development
+
+The Qt window embeds Python. The organizer and search live in the C++ extension
+`app.core.api`. Python code in `app/ai` manages the model.
+
+InkSkim reads up to three PDF pages. QuickFiles assigns one worker per two logical CPUs,
+with a minimum of one and a maximum of eight. Fallback readers
+include an installed `pdftotext` and the bundled PDFium library. PDFium also renders
+scanned pages for the vision model.
 
 The [optional CUDA build](tools/llama/README.md) adds batched file drafts for Qwen3.5-4B on Linux.
 Setup AI continues to install the standard llama.cpp release.
@@ -154,7 +171,7 @@ Setup AI continues to install the standard llama.cpp release.
 <details>
 <summary><strong>Native scanner builds</strong></summary>
 
-Rebuild after changing the C++ source:
+Rebuild the standalone scanner after changing `fastscan_mt.cpp`.
 
 ```sh
 python tools/build_scanner.py
@@ -163,12 +180,11 @@ python tools/build_scanner.py
 | Platform | Output |
 | --- | --- |
 | Windows | `app/core/scan/bin/fastscan.exe` |
-| Linux | `app/core/scan/bin/fastscan` — native ELF; no Wine required |
-| macOS | `app/core/scan/bin/fastscan` |
+| Linux and macOS | `app/core/scan/bin/fastscan` |
 
 Include the matching binary when distributing the app. Preserve executable permissions on Linux and macOS.
 
-Cross-compile Windows x64 from Linux with MinGW-w64:
+To cross-compile Windows x64 from Linux, use MinGW-w64.
 
 ```sh
 python tools/build_scanner.py --target windows --cxx x86_64-w64-mingw32-g++-posix
@@ -179,7 +195,7 @@ python tools/build_scanner.py --target windows --cxx x86_64-w64-mingw32-g++-posi
 <details>
 <summary><strong>Backend C++ module</strong></summary>
 
-The organizer and search are the C++ files of `app/core`. Rebuild after changing them:
+Rebuild the window and extension together after changing their C++ sources.
 
 ```sh
 python tools/build_ui.py
@@ -190,31 +206,30 @@ python tools/build_ui.py
 | Windows | `app/core/api.*.pyd` |
 | Linux and macOS | `app/core/api.*.so` |
 
-The module is built for the Python that runs `tools/build_ui.py`; the backend imports it as
-`app.core.api` and does not start without it.
+Use the same Python environment to build and run QuickFiles.
 
-| Folder of `app/core` | What is in it |
+| Folder under `app/core` | Responsibility |
 | --- | --- |
-| `filesystem` | Files and folders by each system's own calls, hashes, file kinds, where a folder is |
-| `storage` | The SQLite database and the cache kept in it |
-| `reading` | What a file says: text, PDFs, archives, media facts |
-| `scan` | The scanner program, the inventory it gives, and which folders may be entered |
-| `checks` | The checks every path, folder and plan passes before anything is read or moved |
-| `organizer` | Planning: what was read of each file, grouping, duplicates, new files in a watched folder |
-| `apply` | Applying a plan, undo, and the journal both rely on |
-| `search` | Search and the folders it enters |
-| `binding` | The Python module `app.core.api` |
+| `filesystem` | Native file access, hashes, file types and locations |
+| `storage` | SQLite access and caching |
+| `reading` | Text extraction, PDFs, archive listings and media metadata |
+| `scan` | Scanner executable, inventory and folder selection |
+| `checks` | Path validation, folder snapshots and plan checks |
+| `organizer` | File descriptions, grouping, duplicates and watched arrivals |
+| `apply` | Moves, undo and the journal |
+| `search` | Indexing, search scope and ranking |
+| `binding` | Python bindings for `app.core.api` |
 
-The files directly in `app/core` are what every folder shares: text, JSON, the model interface.
+Shared text, JSON and model interfaces live directly in `app/core`.
 
 </details>
 
 <details>
 <summary><strong>Settings and local data</strong></summary>
 
-Model defaults: [`models/settings.json`](models/settings.json). Prompts: [`app/ai/prompts.py`](app/ai/prompts.py).
-
-Preferences, logs, downloaded models, search caches, and the undo journal are stored outside the repository:
+See [model defaults](models/settings.json) and [prompts](app/ai/prompts.py).
+QuickFiles stores preferences, logs, downloaded models, search caches and the undo journal
+in the platform's application data folder.
 
 | Platform | Location |
 | --- | --- |
@@ -224,8 +239,17 @@ Preferences, logs, downloaded models, search caches, and the undo journal are st
 
 </details>
 
-Public CI builds the Windows, Linux and Mac scanners. Models, caches, and
-generated binaries are excluded from version control.
+### Verification
+
+On Linux, run the same scan tests as the release workflow from the build environment.
+
+```sh
+python -m pip install pypdf
+python -m unittest release.test_scan
+```
+
+CI builds the Windows, Linux and Mac scanners. Models, caches and generated binaries
+are excluded from version control.
 
 Release checks launch the packaged app on Ubuntu 22.04 and 24.04, Windows Server 2022,
 and macOS 15 on Intel and Apple silicon. They exercise the window, themes, file readers
@@ -238,7 +262,7 @@ Windows 10 and 11 are the desktop targets. CI uses Windows Server for compatibil
 
 QuickFiles is **source-available** under the [Sustainable Use License 1.0](LICENSE).
 Personal use, internal business use, and modifications for those purposes are allowed.
-Sharing must be free of charge and for noncommercial purposes; selling copies or
+Sharing must be free of charge and for noncommercial purposes. Selling copies or
 charging others for hosted access requires separate permission.
 
 Third-party dependencies and model weights retain their respective licenses.
