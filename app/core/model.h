@@ -124,7 +124,9 @@ public:
     // The model and its picture settings: a stored description is used again only under the same ones.
     virtual Text fingerprint() = 0;
     // Whether a PDF with this text must be looked at to know what it holds.
-    virtual bool needs_pdf_image(const Text &path, const Text &text) = 0;
+    virtual bool needs_pdf_image(const Text &path, const Text &text, const Text &layout) = 0;
+    // Optional early decoding for this search. False leaves the regular description path in charge.
+    virtual bool prepare_frame(const Text &path, const Text &kind) = 0;
     // One line about what the file shows (kind: image, video or scan); nothing when it cannot be shown.
     virtual Text describe(const Text &path, const Text &kind) = 0;
 };

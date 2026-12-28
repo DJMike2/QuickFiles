@@ -45,5 +45,6 @@ htmlcov/
 !/tools/build_scanner.py
 !/tools/build_ui.py
 !/tools/install_qt.py
+!/tools/inkskim/
 !/tools/benchmark_llama.py
 !/tools/llama/

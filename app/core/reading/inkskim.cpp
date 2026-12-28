@@ -24,6 +24,7 @@ int pdf_workers() {
 }
 
 std::optional<InkSkim::Preview> InkSkim::read(const Text &path, double deadline, const Cancelled &cancelled) {
+    layout.clear();
     if (binary.isEmpty() || path.find('\0') != NONE)
         return std::nullopt;
     const auto failed = [&]() -> std::optional<Preview> {
@@ -44,7 +45,7 @@ std::optional<InkSkim::Preview> InkSkim::read(const Text &path, double deadline,
             environment.insert(QStringLiteral("INKSKIM_DISABLE_MMAP"), QStringLiteral("1"));
             process->setProcessEnvironment(environment);
         }
-        process->start(binary, {});
+        process->start(binary, inspect_layout ? QStringList{QStringLiteral("--layout")} : QStringList{});
     }
     // PDF1 takes one NUL-terminated path and replies with a header and a byte-counted body.
     const qint64 bytes = static_cast<qint64>(path.size()) + 1;
@@ -52,6 +53,7 @@ std::optional<InkSkim::Preview> InkSkim::read(const Text &path, double deadline,
         return failed();
     QByteArray reply;
     int needed = -1;
+    bool plain = false;
     while (true) {
         if (cancelled && cancelled()) {
             process.reset();
@@ -70,19 +72,28 @@ std::optional<InkSkim::Preview> InkSkim::read(const Text &path, double deadline,
                     return std::nullopt;
                 if (reply == "PDF1 paths\n")
                     return Preview{"", true};
-                if (!reply.startsWith("PDF1 ") || end <= 5 || end > 10 || reply[5] == '-')
+                if (inspect_layout && reply == "PDF1 painted\n") {
+                    layout = "painted";
+                    return Preview{"", true};
+                }
+                plain = inspect_layout && reply.startsWith("PDF1 plain ");
+                const auto offset = plain ? 11 : 5;
+                if (!reply.startsWith("PDF1 ") || end <= offset || end > offset + 5 || reply[offset] == '-')
                     return failed();
                 const char *last = reply.constData() + end;
-                const auto parsed = std::from_chars(reply.constData() + 5, last, needed);
+                const auto parsed = std::from_chars(reply.constData() + offset, last, needed);
                 if (parsed.ec != std::errc() || parsed.ptr != last || needed > PDF_PREVIEW_LIMIT)
                     return failed();
                 reply.remove(0, end + 1);
-            } else if (reply.size() > 10) {
+            } else if (reply.size() > 16) {
                 return failed();
             }
         }
-        if (needed >= 0 && reply.size() == needed)
+        if (needed >= 0 && reply.size() == needed) {
+            if (plain && needed)
+                layout = "plain";
             return Preview{decoded(reply.toStdString()), false};
+        }
         if ((needed >= 0 && reply.size() > needed) || process->state() == QProcess::NotRunning)
             return failed();
     }

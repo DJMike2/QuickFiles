@@ -6,15 +6,19 @@ import subprocess
 import sys
 import tempfile
 import traceback
+import zlib
 
 
-def _pdf(text):
+def _pdf(text, *, compress=False):
     """A one-page PDF with one line of text."""
     content = b"BT /F1 12 Tf 72 720 Td (" + text.encode("ascii") + b") Tj ET"
+    if compress:
+        content = zlib.compress(content)
+    encoding = b"/Filter /FlateDecode " if compress else b""
     objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-               b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content),
+               b"<< %s/Length %d >>\nstream\n%s\nendstream" % (encoding, len(content), content),
                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
     data = b"%PDF-1.4\n"
     offsets = []
@@ -174,13 +178,16 @@ def _run_checks(engine):
         # Exercise the standalone worker directly so the text fallback cannot mask a broken package.
         worker = scanner_binary().with_name("inkskim-worker.exe" if sys.platform == "win32" else "inkskim-worker")
         document_path = files / "document.pdf"
-        document_path.write_bytes(_pdf("QuickFiles compatibility check"))
+        document_path.write_bytes(_pdf("QuickFiles compatibility check", compress=True))
         second = root / "café.pdf"
         second.write_bytes(_pdf("Second"))
         request = b"".join(str(path).encode("utf-8") + b"\0" for path in (document_path, second))
-        output = subprocess.check_output([str(worker)], input=request, timeout=15,
-                                         creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        output = subprocess.check_output([str(worker)], input=request, timeout=15, creationflags=flags)
         assert output == b"PDF1 32\nQuickFiles compatibility check\n\nPDF1 8\nSecond\n\n"
+        # Only the first document has a fully decoded, single Flate stream.
+        hints = subprocess.check_output([str(worker), "--layout"], input=request, timeout=15, creationflags=flags)
+        assert hints == b"PDF1 plain 32\nQuickFiles compatibility check\n\nPDF1 8\nSecond\n\n"
         assert pdf_layout(document_path) == {"images": 0, "shapes": 0, "image_coverage": 0}
         Image.new("RGB", (32, 32), "white").save(files / "picture.png")
         # Import both modules explicitly so a missing one cannot silently fall back to Pillow.
