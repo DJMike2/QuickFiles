@@ -35,15 +35,24 @@ class VisionDescriptions:
                              media.IMAGE_SIDE, media.SCAN_SIDE, media.VIDEO_FRAMES], sort_keys=True)
         return hashlib.sha256(source.encode()).hexdigest()[:16]
 
-    def needs_pdf_image(self, path, text, status_cb=None, cancelled=None):
+    accepts_layout_hints = True
+
+    def needs_pdf_image(self, path, text, status_cb=None, cancelled=None, layout_hint=None):
         if cancelled and cancelled():
             raise InterruptedError('Search stopped')
+        # Only conclusive worker results can avoid a second parse. Short labels still need a shape check.
+        stripped = text.strip()
+        short = len(stripped) < 40
+        if layout_hint == 'painted' and not stripped:
+            return True
+        if layout_hint == 'plain' and not short:
+            return False
         try:
             layout = pdf_layout(path, cancelled=cancelled)
-            if not text.strip():
+            if not stripped:
                 return bool(layout['images'] or layout['shapes'])
             # Short labels can conceal vector charts; keep their visual review.
-            if layout['shapes'] and len(text.strip()) < 40:
+            if layout['shapes'] and short:
                 return True
             if layout['image_coverage'] < .4:
                 return False

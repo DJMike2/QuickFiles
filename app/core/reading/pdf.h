@@ -16,6 +16,9 @@ constexpr int PDF_PREVIEW_PAGES = 3, PDF_PREVIEW_LIMIT = 36'000;
 // The text of the first pages, a space between them.
 Text pdf_text(const Text &path, const Cancelled &cancelled = nullptr);
 
+// Check PDFium can resolve the preview pages before relying on another reader's layout hint.
+bool pdf_preview_valid(const Text &path, const Cancelled &cancelled = nullptr);
+
 struct PdfLayout {
     int images = 0, shapes = 0;
     double image_coverage = 0;  // the largest part of a page that pictures cover, 0 to 1

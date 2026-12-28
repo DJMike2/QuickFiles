@@ -87,7 +87,7 @@ private:
 };
 
 // Every object of a page; the objects inside one that holds others (form) come right after it.
-void each_object(FPDF_PAGE page, FPDF_PAGEOBJECT form, int level, const std::function<void(FPDF_PAGEOBJECT, int)> &visit) {
+template <typename Visit> void each_object(FPDF_PAGE page, FPDF_PAGEOBJECT form, int level, const Visit &visit) {
     const int count = form ? FPDFFormObj_CountObjects(form) : FPDFPage_CountObjects(page);
     if (count < 0)
         throw Failure::runtime("Failed to get number of pageobjects.");
@@ -127,6 +127,24 @@ Text pdf_text(const Text &path, const Cancelled &cancelled) {
     return first(text, PDF_PREVIEW_LIMIT);
 }
 
+bool pdf_preview_valid(const Text &path, const Cancelled &cancelled) {
+    bool valid = false;
+    const Turn turn(cancelled);
+    try {
+        const Document document(path);
+        valid = FPDF_DocumentHasValidCrossReferenceTable(document);
+        for (int index = 0; valid && index < std::min(PDF_PREVIEW_PAGES, document.pages); ++index) {
+            stop_if(cancelled);
+            FS_SIZEF size{};
+            valid = FPDF_GetPageSizeByIndexF(document, index, &size) && size.width > 0 && size.height > 0;
+        }
+    } catch (const Failure &) {
+        valid = false;
+    }
+    stop_if(cancelled);
+    return valid;
+}
+
 PdfLayout pdf_layout(const Text &path, const Cancelled &cancelled) {
     PdfLayout layout;
     {
@@ -137,8 +155,12 @@ PdfLayout pdf_layout(const Text &path, const Cancelled &cancelled) {
             const Page page(FPDF_LoadPage(document, index), "Failed to load page.");
             const double width = FPDF_GetPageWidthF(page), height = FPDF_GetPageHeightF(page);
             double image_area = 0;
+            // Poll on the first object and in small batches, including nested forms.
+            // Each poll can acquire the Python GIL on pages with thousands of paths.
+            size_t visited = 0;
             each_object(page, nullptr, 0, [&](FPDF_PAGEOBJECT object, int type) {
-                stop_if(cancelled);
+                if (visited++ % 64 == 0)
+                    stop_if(cancelled);
                 if (type == FPDF_PAGEOBJ_PATH || type == FPDF_PAGEOBJ_SHADING)
                     ++layout.shapes;
                 if (type != FPDF_PAGEOBJ_IMAGE)

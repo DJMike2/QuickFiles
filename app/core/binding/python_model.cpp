@@ -238,8 +238,10 @@ public:
         const py::gil_scoped_acquire python;
         return said(vision.attr("fingerprint"));
     }
-    bool needs_pdf_image(const Text &path, const Text &words) override {
+    bool needs_pdf_image(const Text &path, const Text &words, const Text &layout) override {
         const py::gil_scoped_acquire python;
+        if (!layout.empty() && truth(py::getattr(vision, "accepts_layout_hints", py::none())))
+            return truth(asked(vision.attr("needs_pdf_image"), text(path), text(words), status, cancelled, text(layout)));
         return truth(asked(vision.attr("needs_pdf_image"), text(path), text(words), status, cancelled));
     }
     Text describe(const Text &path, const Text &kind) override {

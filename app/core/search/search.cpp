@@ -5,6 +5,7 @@
 #include "parallel.h"
 #include "reading/file_reading.h"
 #include "reading/inkskim.h"
+#include "reading/pdf.h"
 #include "search/search_scope.h"
 #include "storage/database.h"
 #include "text.h"
@@ -603,6 +604,9 @@ private:
         Indexed file;
         Text path;  // where a new or changed file is read; empty for one the index still holds
     };
+    struct Excerpt {
+        Text text, layout;
+    };
     struct Visual {
         Indexed file;
         Text kind;  // image, video or scan
@@ -707,14 +711,15 @@ private:
         const bool has_pdfs = std::any_of(unread.begin(), unread.end(), [](const Walked *item) {
             return extension_of(item->file.path) == ".pdf";
         });
-        InOrder<Text> texts(unread.size(), has_pdfs ? pdf_workers() : READERS, [&] {
-            return [&, pdfs = InkSkim(search.pdf_binary)](size_t index) mutable {
+        InOrder<Excerpt> excerpts(unread.size(), has_pdfs ? pdf_workers() : READERS, [&] {
+            return [&, pdfs = InkSkim(search.pdf_binary, vision != nullptr)](size_t index) mutable {
                 FileEntry entry;
                 entry.rel_path = unread[index]->file.path;
                 entry.extension = extension_of(entry.rel_path);
                 entry.abs_path = unread[index]->path;
                 entry.size_bytes = unread[index]->file.size;
-                return read_content(entry, 64 * 1024, search.excerpt_chars, search.cancelled, &pdfs);
+                Text words = read_content(entry, 64 * 1024, search.excerpt_chars, search.cancelled, &pdfs);
+                return Excerpt{std::move(words), entry.extension == ".pdf" ? pdfs.layout_hint() : Text{}};
             };
         });
         for (Walked &item : walked) {
@@ -725,13 +730,17 @@ private:
                 continue;
             }
             try {
-                file.text = texts.next();
+                auto excerpt = excerpts.next();
+                file.text = std::move(excerpt.text);
                 const Text extension = extension_of(file.path);
                 Text kind = vision ? visual_kind(extension) : "";
                 if (vision && extension == ".pdf") {
-                    if (vision->needs_pdf_image(item.path, file.text))
+                    // The two readers can disagree about damaged page trees.
+                    if (!excerpt.layout.empty() && !pdf_preview_valid(item.path, search.cancelled))
+                        excerpt.layout.clear();
+                    if (vision->needs_pdf_image(item.path, file.text, excerpt.layout)) {
                         kind = "scan";
-                    else
+                    } else
                         file.encoder = described;  // Cache successful text-only routing too.
                 }
                 if (!kind.empty()) {
