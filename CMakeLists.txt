@@ -83,6 +83,7 @@ file(DOWNLOAD https://codeload.github.com/DJMike2/inkskim/tar.gz/8ec3b737ab2d3b7
   TLS_VERIFY ON)
 FetchContent_Declare(inkskim URL "${inkskim_archive}")
 FetchContent_MakeAvailable(inkskim)
+include(tools/inkskim/worker.cmake)
 file(COPY "${inkskim_SOURCE_DIR}/LICENSE" "${inkskim_SOURCE_DIR}/NOTICE.md" "${inkskim_SOURCE_DIR}/licenses"
   DESTINATION "${CMAKE_BINARY_DIR}/inkskim")
 set_target_properties(inkskim-poppler inkskim-deflate pdftotext-batch PROPERTIES AUTOMOC OFF)
