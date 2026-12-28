@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
 
 #if defined(__x86_64__) || defined(_M_X64)
 #define SHA_INSTRUCTIONS
@@ -166,13 +167,15 @@ Text sha256(const Text &bytes) {
 Text file_hash(const Text &path, const Cancelled &cancelled) {
     Reader file(path);
     Sha256 digest;
-    Text chunk(1024 * 1024, '\0');
+    // The reader fills every byte used by the digest, even on a short read.
+    constexpr size_t capacity = 1024 * 1024;
+    std::unique_ptr<char[]> chunk(new char[capacity]);
     while (true) {
         if (cancelled && cancelled())
             throw Interrupted("File verification stopped");
-        const size_t count = file.read(chunk.data(), chunk.size());
+        const size_t count = file.read(chunk.get(), capacity);
         if (!count)
             return digest.hexdigest();
-        digest.update(chunk.data(), count);
+        digest.update(chunk.get(), count);
     }
 }

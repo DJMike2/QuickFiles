@@ -26,6 +26,11 @@ struct ExecutionResult {
     QStringList errors;
 };
 
+struct UndoTarget {
+    qint64 id = 0;
+    QString root;
+};
+
 struct UndoResult {
     int reversed = 0, skipped = 0;
     QStringList errors;
@@ -42,7 +47,7 @@ public:
     // Background operations. Each returns false when another one is still running.
     bool scan(const QString &root);
     bool apply(const QVector<PlanAction> &actions);
-    bool undo();
+    bool undo(const UndoTarget &confirmed);
     bool fileArrivals(const QString &root, const QStringList &names);
     bool search(const QString &root, const QString &query);
     bool install();
@@ -68,7 +73,7 @@ public:
 
     // The plan on screen.
     bool checkEdit(const QVector<PlanAction> &actions, QVector<PlanAction> &valid, QString &reason);
-    QString undoableRoot() const;  // the folder of the batch Undo would reverse; empty when there is none
+    UndoTarget undoTarget() const;  // empty root when there is nothing to undo
 
     // New files in the watched folder.
     void notePresent(const QString &root);

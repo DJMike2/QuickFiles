@@ -44,6 +44,8 @@ public:
     void mark_op_verification_failed(long long op_id, const Text &message, const Json &authorization);
     void mark_op_undone(long long op_id);
     void mark_batch_undone(long long batch_id);
+    // Only the fields needed for the Undo button and confirmation dialog.
+    std::optional<std::pair<long long, Text>> undo_target(double since);
     // The newest batch that is not undone.
     std::optional<JournalBatch> get_latest_batch();
     std::optional<JournalBatch> get_batch_by_id(long long batch_id);

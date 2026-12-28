@@ -68,7 +68,8 @@ Database &Journal::connection() {
     if (!database) {
         database.emplace(path);
         try {
-            database->script("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON");
+            // Reuse a small WAL during a run of durable, single-operation commits.
+            database->script("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA wal_autocheckpoint=32");
         } catch (...) {
             database.reset();
             throw;
@@ -107,11 +108,15 @@ long long Journal::record_op(const JournalOp &op) {
 void Journal::finish_op(long long op_id, const Text &error, const Json &authorization) {
     const std::lock_guard<std::mutex> guard(lock);
     Database &database = connection();
+    const auto finish = [&] { database.run("UPDATE journal_op SET succeeded=1,error_msg=? WHERE id=?", {error, op_id}); };
+    if (authorization.null()) {
+        finish();
+        return;
+    }
     Transaction transaction(database);
-    database.run("UPDATE journal_op SET succeeded=1,error_msg=? WHERE id=?", {error, op_id});
-    if (!authorization.null())
-        database.run("UPDATE journal_batch SET authorization=? WHERE id=(SELECT batch_id FROM journal_op WHERE id=?)",
-                     {authorization.dump(), op_id});
+    finish();
+    database.run("UPDATE journal_batch SET authorization=? WHERE id=(SELECT batch_id FROM journal_op WHERE id=?)",
+                 {authorization.dump(), op_id});
     transaction.commit();
 }
 
@@ -133,6 +138,20 @@ void Journal::mark_op_undone(long long op_id) {
 
 void Journal::mark_batch_undone(long long batch_id) {
     write("UPDATE journal_batch SET undone=1 WHERE id=?", {batch_id});
+}
+
+std::optional<std::pair<long long, Text>> Journal::undo_target(double since) {
+    const std::lock_guard<std::mutex> guard(lock);
+    // Only the newest pending batch qualifies. Its operations are normally at the end of the journal,
+    // so look backwards for its first remaining success without scanning every older batch.
+    const auto rows = connection().run(
+        "SELECT id,root FROM journal_batch AS b WHERE id=(SELECT max(id) FROM journal_batch WHERE undone=0) "
+        "AND applied_at>=? AND (SELECT 1 FROM journal_op WHERE batch_id=b.id AND succeeded=1 AND undone=0 "
+        "ORDER BY id DESC LIMIT 1)",
+        {since});
+    if (rows.empty())
+        return std::nullopt;
+    return std::make_pair(integer(rows.front()[0]), text(rows.front()[1]));
 }
 
 std::optional<JournalBatch> Journal::get_latest_batch() {
