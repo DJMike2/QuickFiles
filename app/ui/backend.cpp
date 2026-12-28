@@ -245,11 +245,13 @@ bool Backend::apply(const QVector<PlanAction> &actions) {
     });
 }
 
-bool Backend::undo() {
-    if (undoableRoot().isEmpty())
+bool Backend::undo(const UndoTarget &confirmed) {
+    // Another window or a watched folder may have added a batch during confirmation.
+    const UndoTarget current = undoTarget();
+    if (current.root.isEmpty() || current.id != confirmed.id || current.root != confirmed.root)
         return false;
-    return run("undo", [this] {
-        objects->arguments = py::make_tuple(objects->operations.attr("undoable_batch")(objects->context, openedAt));
+    return run("undo", [this, confirmed] {
+        objects->arguments = py::make_tuple(objects->path(confirmed.root.toStdString()), confirmed.id);
     }, "undo", [this] {
         const py::object result = objects->result;
         emit undone({result.attr("reversed_ok").cast<int>(), result.attr("skipped").cast<int>(), strings(result.attr("errors"))});
@@ -399,12 +401,18 @@ bool Backend::checkEdit(const QVector<PlanAction> &actions, QVector<PlanAction> 
     return true;
 }
 
-QString Backend::undoableRoot() const {
-    if (!ready)
+UndoTarget Backend::undoTarget() const {
+    if (!ready || !kind.isEmpty())
         return {};
     py::gil_scoped_acquire gil;
-    const py::object batch = objects->operations.attr("undoable_batch")(objects->context, openedAt);
-    return batch.is_none() ? QString() : toText(batch.attr("root"));
+    try {
+        const py::object batch = objects->context.attr("journal").attr("undo_target")(openedAt);
+        if (!batch.is_none())
+            return {batch.attr("id").cast<qint64>(), toText(batch.attr("root"))};
+    } catch (const std::exception &error) {
+        qWarning("Could not check the undo journal: %s", error.what());
+    }
+    return {};
 }
 
 // ---- new files in the watched folder

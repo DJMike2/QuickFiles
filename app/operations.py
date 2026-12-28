@@ -73,18 +73,8 @@ def apply(context, plan, status, progress, cancelled):
     return _executor(context, Path(plan.root), progress, cancelled).apply(plan)
 
 
-def undoable_batch(context, since):
-    """The latest batch applied after `since` that still has something to undo, or None."""
-    batch = context.journal.get_latest_batch()
-    if batch is None or batch.applied_at < since:
-        return None
-    if not any(op.succeeded and not op.undone for op in batch.ops):
-        return None
-    return batch
-
-
-def undo(context, batch, status, progress, cancelled):
-    return UndoEngine(Path(batch.root), context.journal, progress).undo_batch(batch.id)
+def undo(context, root, batch_id, status, progress, cancelled):
+    return UndoEngine(root, context.journal, progress).undo_batch(batch_id)
 
 
 def file_arrivals(context, root, names, status, progress, cancelled):

@@ -256,7 +256,7 @@ void MainWindow::buttons() {
         backendLabel->setText(QString("  %1  ").arg(backend->backendLabel()));
     }
     apply->setEnabled(idle && aiAvailable && plan && !plan->actions.isEmpty());
-    undo->setEnabled(idle && !backend->undoableRoot().isEmpty());
+    undo->setEnabled(idle && !backend->undoTarget().root.isEmpty());
     const bool scanning = jobKind == "scan";
     scan->setText(scanning ? "Stop" : "Scan");
     scan->setObjectName(scanning ? "stopBtn" : "");
@@ -410,16 +410,20 @@ void MainWindow::applyPlan() {
 void MainWindow::undoBatch() {
     if (!backend->isReady() || !jobKind.isEmpty())
         return;
-    const QString root = backend->undoableRoot();
-    if (root.isEmpty())
+    const UndoTarget target = backend->undoTarget();
+    if (target.root.isEmpty())
         return;
-    const QString question = QString("Undo the most recent batch in %1?\nConflicting files will be skipped.").arg(root);
+    const QString question = QString("Undo the most recent batch in %1?\nConflicting files will be skipped.").arg(target.root);
     const bool agreed = confirm ? confirm("Undo batch", question)
                                 : QMessageBox::question(this, "Undo batch", question, QMessageBox::Yes | QMessageBox::Cancel) == QMessageBox::Yes;
-    if (!agreed)
+    if (!agreed || !jobKind.isEmpty())
         return;
+    if (!backend->undo(target)) {
+        status->setText("The latest batch changed. Check Undo again.");
+        buttons();
+        return;
+    }
     started("undo", "Undoing…");
-    backend->undo();
 }
 
 void MainWindow::started(const QString &kind, const QString &message) {

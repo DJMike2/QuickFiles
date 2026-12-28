@@ -1014,6 +1014,16 @@ PYBIND11_MODULE(api, module) {
             const py::gil_scoped_release release;
             self.close();
         }, "Nothing stays open between operations; the next call opens the file again.")
+        .def("undo_target", [](Journal &self, double since) -> py::object {
+            std::optional<std::pair<long long, Text>> target;
+            {
+                const py::gil_scoped_release release;
+                target = self.undo_target(since);
+            }
+            if (!target)
+                return py::none();
+            return named(py::arg("id") = target->first, py::arg("root") = text(target->second));
+        }, py::arg("since"))
         .def("get_latest_batch", [](Journal &self) {
             std::optional<JournalBatch> batch;
             {
