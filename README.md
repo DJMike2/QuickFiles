@@ -193,18 +193,17 @@ python tools/build_scanner.py --target windows --cxx x86_64-w64-mingw32-g++-posi
 </details>
 
 <details>
-<summary><strong>Backend C++ module</strong></summary>
+<summary><strong>Backend C++ modules</strong></summary>
 
-Rebuild the window and extension together after changing their C++ sources.
+Rebuild the window and native modules together after changing their C++ sources.
 
 ```sh
 python tools/build_ui.py
 ```
 
-| Platform | Output |
-| --- | --- |
-| Windows | `app/core/api.*.pyd` |
-| Linux and macOS | `app/core/api.*.so` |
+The build places `api`, `_preview` and `_pngdecode` in `app/core` as Python extensions
+(`.pyd` on Windows, `.so` on Linux and macOS). The preview modules accelerate
+common image formats. Pillow handles unsupported formats and resize operations.
 
 Use the same Python environment to build and run QuickFiles.
 
@@ -212,7 +211,7 @@ Use the same Python environment to build and run QuickFiles.
 | --- | --- |
 | `filesystem` | Native file access, hashes, file types and locations |
 | `storage` | SQLite access and caching |
-| `reading` | Text extraction, PDFs, archive listings and media metadata |
+| `reading` | Text extraction, PDFs, archive listings, previews and media metadata |
 | `scan` | Scanner executable, inventory and folder selection |
 | `checks` | Path validation, folder snapshots and plan checks |
 | `organizer` | File descriptions, grouping, duplicates and watched arrivals |
@@ -266,6 +265,7 @@ Sharing must be free of charge and for noncommercial purposes. Selling copies or
 charging others for hosted access requires separate permission.
 
 Third-party dependencies and model weights retain their respective licenses.
+Thumbnail sampling follows [Pillow](docs/Pillow-LICENSE.txt).
 The standalone InkSkim worker is distributed under GPL v2 or v3 with MIT-licensed components.
 Release packages include its matching source archive, license and notices in `inkskim/`.
 

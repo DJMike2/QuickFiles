@@ -24,15 +24,17 @@ QT_PLUGINS = ("platforms", "platforminputcontexts", "platformthemes", "xcbglinte
 
 def copy_backend():
     shutil.copy2(ROOT / "LICENSE", DIST / "LICENSE")
+    shutil.copy2(ROOT / "docs" / "Pillow-LICENSE.txt", DIST / "Pillow-LICENSE.txt")
     for path in (ROOT / "app").rglob("*.py"):
         target = DIST / path.relative_to(ROOT)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, target)
     shutil.copytree(ROOT / "app" / "ui" / "themes", DIST / "app" / "ui" / "themes")
-    # The core's module and the PDF library it loads from beside itself.
+    # Keep the native modules and PDF library together under app/core.
     (DIST / "app" / "core").mkdir(parents=True, exist_ok=True)
     pdfium = {"darwin": "libpdfium.dylib", "win32": "pdfium.dll"}.get(sys.platform, "libpdfium.so")
-    for name in ("api" + sysconfig.get_config_var("EXT_SUFFIX"), pdfium):
+    suffix = sysconfig.get_config_var("EXT_SUFFIX")
+    for name in ("api" + suffix, "_preview" + suffix, "_pngdecode" + suffix, pdfium):
         shutil.copy2(ROOT / "app" / "core" / name, DIST / "app" / "core" / name)
     tools = Path("app/core/scan/bin")
     (DIST / tools).mkdir(parents=True, exist_ok=True)

@@ -124,6 +124,28 @@ def _check_mac_files(root):
         journal.close()
 
 
+def _check_thumbnail(path):
+    import io
+    from PIL import Image
+    from app.ai.media import image_frame
+
+    # Exercise packed RGB rows and odd thumbnail dimensions. EXIF requires the Pillow path.
+    image = Image.frombytes("RGB", (97, 59), bytes(i % 251 for i in range(97 * 59 * 3)))
+    for orientation in (None, 6):
+        if orientation:
+            exif = Image.Exif()
+            exif[274] = orientation
+            image.save(path, exif=exif)
+            expected = image.transpose(Image.Transpose.ROTATE_270)
+        else:
+            image.save(path)
+            expected = image.copy()
+        expected.thumbnail((53, 53))
+        output = io.BytesIO()
+        expected.save(output, "JPEG", quality=85)
+        assert image_frame(path, side=53) == output.getvalue()
+
+
 def _run_checks(engine):
     import av
     import numpy as np
@@ -133,6 +155,7 @@ def _run_checks(engine):
     from app.ai.media import image_frame, recording_facts, scanned_page
     from app.bootstrap import AppContext
     from app.config import AppConfig
+    from app.core import _pngdecode, _preview
     from app.core.api import Preparation, Scanner, media_facts, pdf_layout, read_content, scanner_binary
     from app.logging_setup import setup_logging
     from app.platforms import glibc_version, require_supported_platform
@@ -160,6 +183,12 @@ def _run_checks(engine):
         assert output == b"PDF1 32\nQuickFiles compatibility check\n\nPDF1 8\nSecond\n\n"
         assert pdf_layout(document_path) == {"images": 0, "shapes": 0, "image_coverage": 0}
         Image.new("RGB", (32, 32), "white").save(files / "picture.png")
+        # Import both modules explicitly so a missing one cannot silently fall back to Pillow.
+        encoded = (files / "picture.png").read_bytes()
+        assert _pngdecode.decode(encoded, 32, 32, 3) == bytes([255]) * (32 * 32 * 4)
+        assert _pngdecode.decode(encoded[:-1], 32, 32, 3) is None
+        assert _preview.tile(b"short", 64, 64, 192, 32, 32, 1) is None
+        _check_thumbnail(root / "thumbnail.png")
         assert image_frame(files / "picture.png").startswith(b"\xff\xd8")
         assert scanned_page(document_path).startswith(b"\xff\xd8")
         project = files / "project"
