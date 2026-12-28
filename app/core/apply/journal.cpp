@@ -68,7 +68,8 @@ Database &Journal::connection() {
     if (!database) {
         database.emplace(path);
         try {
-            database->script("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON");
+            // Reuse a small WAL during a run of durable, single-operation commits.
+            database->script("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA wal_autocheckpoint=32");
         } catch (...) {
             database.reset();
             throw;
@@ -107,11 +108,15 @@ long long Journal::record_op(const JournalOp &op) {
 void Journal::finish_op(long long op_id, const Text &error, const Json &authorization) {
     const std::lock_guard<std::mutex> guard(lock);
     Database &database = connection();
+    const auto finish = [&] { database.run("UPDATE journal_op SET succeeded=1,error_msg=? WHERE id=?", {error, op_id}); };
+    if (authorization.null()) {
+        finish();
+        return;
+    }
     Transaction transaction(database);
-    database.run("UPDATE journal_op SET succeeded=1,error_msg=? WHERE id=?", {error, op_id});
-    if (!authorization.null())
-        database.run("UPDATE journal_batch SET authorization=? WHERE id=(SELECT batch_id FROM journal_op WHERE id=?)",
-                     {authorization.dump(), op_id});
+    finish();
+    database.run("UPDATE journal_batch SET authorization=? WHERE id=(SELECT batch_id FROM journal_op WHERE id=?)",
+                 {authorization.dump(), op_id});
     transaction.commit();
 }
 
