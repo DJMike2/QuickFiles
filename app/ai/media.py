@@ -125,30 +125,73 @@ def image_frame(path, side=IMAGE_SIDE):
         return None
 
 
+def _video_tile(frame, tile):
+    from PIL import Image
+    # Read row padding directly to avoid the intermediate copies in PyAV's to_image().
+    rgb = frame.to_rgb()
+    plane = rgb.planes[0]
+    if plane.line_size > 0 and max(rgb.width, rgb.height) > tile >= 32:
+        try:
+            from app.core import _preview
+            w, h = rgb.width, rgb.height
+            x, y = _thumbnail_size(w, h, tile)
+            fx, fy = max(1, w // (2 * x)), max(1, h // (2 * y))
+            if fx == fy and fx in (1, 2):
+                raw = _preview.tile(plane, w, h, plane.line_size, x, y, fx)
+                if raw is not None:
+                    return Image.frombytes('RGB', (x, y), raw, 'raw', 'RGBX')
+        except _PREVIEW_ERRORS:
+            pass
+    try:
+        image = Image.frombytes('RGB', (rgb.width, rgb.height), plane,
+                                'raw', 'RGB', abs(plane.line_size), -1 if plane.line_size < 0 else 1)
+    except (TypeError, ValueError, BufferError):
+        image = rgb.to_image()
+    del plane, rgb
+    return _thumbnail(image, tile)
+
+
+def _sample_video_tile(container, stream, tile, previous):
+    # Nearby seeks in a short clip can land on the same packet. Reuse the small
+    # tile only for a physical keyframe that decoded at the expected timestamp.
+    key = None
+    for index, packet in enumerate(container.demux(stream)):
+        if index == 0 and packet.is_keyframe and (packet.pos or 0) > 0 and packet.pts is not None:
+            key = (packet.pos, packet.pts, packet.dts, packet.size)
+            if previous and key == previous[0]:
+                return previous
+        for frame in packet.decode():
+            if key and (not frame.key_frame or frame.pts != key[1]):
+                key = None
+            return key, _video_tile(frame, tile)
+    return None
+
+
 def video_frames(path, side=IMAGE_SIDE, count=VIDEO_FRAMES):
-    """Frames spread across the video, tiled in a 2x2 grid so one request covers the whole clip."""
+    """Tile four moments of the video, releasing each full-sized image before decoding the next."""
     try:
         import av
         from PIL import Image
-        frames = []
+        tile = side // 2
+        grid = Image.new('RGB', (side, side), 'black')
+        placed = 0
+        previous = None
         with av.open(str(path)) as container:
             stream = container.streams.video[0]
             duration = container.duration / av.time_base if container.duration else 0
             for index in range(count):
                 if duration > 0:
                     container.seek(int(duration * (index + .5) / count * av.time_base))
-                frame = next(container.decode(stream), None)
-                if frame is not None:
-                    frames.append(frame.to_image())
-        if not frames:
-            return None
-        tile = side // 2
-        grid = Image.new('RGB', (side, side), 'black')
-        for index, frame in enumerate(frames[:4]):
-            frame.thumbnail((tile, tile))
-            grid.paste(frame, ((index % 2) * tile + (tile - frame.width) // 2,
-                               (index // 2) * tile + (tile - frame.height) // 2))
-        return _jpeg(grid, side)
+                previous = _sample_video_tile(container, stream, tile, previous if duration > 0 else None)
+                if previous is None:
+                    continue
+                image = previous[1]
+                grid.paste(image, ((placed % 2) * tile + (tile - image.width) // 2,
+                                   (placed // 2) * tile + (tile - image.height) // 2))
+                placed += 1
+                if placed == 4:
+                    break
+        return _jpeg(grid, side) if placed else None
     except Exception:
         log.debug('Could not decode video for description: %s', path, exc_info=True)
         return None
