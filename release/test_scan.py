@@ -1,5 +1,6 @@
 """Regression checks for the native planner. Run with python -m unittest release.test_scan."""
 import os
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -74,6 +75,21 @@ class ScanTests(unittest.TestCase):
             _, plan = self.scan()
             self.assertEqual([(a.type, a.src_rel) for a in plan.actions], [("trash", "App copy")])
             self.assertEqual(plan.excluded_count, count)
+
+    @unittest.skipUnless(sys.platform == "linux", "requires the Linux file comparison helper")
+    def test_large_pair_checks_the_middle_with_or_without_the_scanner(self):
+        original, copy = self.root / "image.bin", self.root / "image copy.bin"
+        size = 128 * 1024 * 1024 + 7
+        for path in (original, copy):
+            with path.open("wb") as stream:
+                stream.truncate(size)
+        for byte, expected in [(b"\0", {copy: original}), (b"x", {})]:
+            with copy.open("r+b") as stream:
+                stream.seek(size // 2)
+                stream.write(byte)
+            self.assertEqual(api.find_duplicates([original, copy]), expected)
+            with patch.object(api, "__file__", str(self.root / "missing" / "api.so")):
+                self.assertEqual(api.find_duplicates([original, copy]), expected)
 
     def test_invalid_cached_duplicate_groups_are_recomputed(self):
         files = [self.write(name).resolve() for name in ("Receipt1.txt", "Receipt2-copy.txt")]

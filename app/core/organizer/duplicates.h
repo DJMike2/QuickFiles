@@ -15,14 +15,14 @@ Text content_hash(const Text &path, const Cancelled &cancelled = nullptr, bool f
 // The items in groups of equal content, in the order given; an item equal to no other is in no
 // group. The items have one size or one folder layout. They are read side by side and compared
 // byte for byte, each only as far as it still equals another.
-std::vector<std::vector<Text>> equal_items(const std::vector<Text> &alike, const Cancelled &cancelled = nullptr);
+std::vector<std::vector<Text>> equal_items(const std::vector<Text> &alike, const Cancelled &cancelled, const Text &scanner = "");
 
 // equal_items, or a caller's version of it that remembers unchanged files.
 using EqualItems = std::function<std::vector<std::vector<Text>>(const std::vector<Text> &alike, const Cancelled &cancelled)>;
 // [(duplicate, the item kept in its place)] among the given files and folders. Of equal items the
 // one with the shortest name is kept ("report.pdf" over "report (1).pdf").
 std::vector<std::pair<Text, Text>> find_duplicates(const std::vector<Text> &paths, const Cancelled &cancelled = nullptr,
-                                                   const EqualItems &equal = equal_items, const Included &include = nullptr);
+                                                   const EqualItems &equal = nullptr, const Included &include = nullptr);
 
 // Send a file or folder to the system Trash / Recycle Bin, where the user can restore it.
 void move_to_trash(const Text &path);

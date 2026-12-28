@@ -69,6 +69,10 @@ public:
     // sequential: the file will be read from its start to its end, so the system reads ahead.
     explicit Reader(const Text &path, bool sequential = false);
     ~Reader();
+#ifdef __linux__
+    // Borrowed for the scanner's isolated comparison. The reader still owns it.
+    int descriptor() const { return handle; }
+#endif
     Reader(const Reader &) = delete;
     Reader &operator=(const Reader &) = delete;
     // The next bytes, up to size of them; 0 at the end of the file.

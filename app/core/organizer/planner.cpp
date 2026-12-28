@@ -269,7 +269,7 @@ std::vector<std::vector<Text>> Planner::remembered_equal(const std::vector<Text>
     const Text key = cache_key(Json::array({"equal-files-v1", unchanged}));
     if (const auto groups = equal_groups(cache.get(key), alike))
         return *groups;
-    const std::vector<std::vector<Text>> groups = equal_items(alike, stopped);
+    const std::vector<std::vector<Text>> groups = equal_items(alike, stopped, scanner);
     Json kept = Json::array();
     for (const std::vector<Text> &same : groups)
         kept.items.push_back(listed(same));
@@ -326,7 +326,7 @@ std::vector<PlanAction> Planner::trash(const Text &root, const ScanInventory &in
             if (name != "." && name.find('/') == NONE && seen.insert(name).second)
                 folders.push_back(joined(root, name));
     const Included include = scan_filter(root, inventory.exclude_patterns);
-    std::vector<std::pair<Text, Text>> same = find_duplicates(folders, cancelled, equal_items, include);
+    std::vector<std::pair<Text, Text>> same = find_duplicates(folders, cancelled, nullptr, include);
     sort_by(same, [](const std::pair<Text, Text> &pair) { return comparable(pair.first); });
     for (const auto &[copy, kept] : same)
         actions.push_back({"trash", name_of(copy), name_of(kept), "", "Exact copy of the folder " + name_of(kept), Json()});
