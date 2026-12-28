@@ -64,7 +64,7 @@ endif()
 set_target_properties(sqlite PROPERTIES AUTOMOC OFF POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
 target_link_libraries(sqlite PRIVATE Threads::Threads)
 
-# zlib unpacks what ZIP archives and Office files hold.
+# zlib supplies ZIP decompression and PNG checksums.
 set(ZLIB_BUILD_TESTING OFF)
 set(ZLIB_BUILD_SHARED OFF)
 set(ZLIB_INSTALL OFF)
@@ -86,6 +86,7 @@ FetchContent_MakeAvailable(inkskim)
 file(COPY "${inkskim_SOURCE_DIR}/LICENSE" "${inkskim_SOURCE_DIR}/NOTICE.md" "${inkskim_SOURCE_DIR}/licenses"
   DESTINATION "${CMAKE_BINARY_DIR}/inkskim")
 set_target_properties(inkskim-poppler inkskim-deflate pdftotext-batch PROPERTIES AUTOMOC OFF)
+configure_file("${inkskim_SOURCE_DIR}/native/deflate/COPYING" "${CMAKE_BINARY_DIR}/inkskim/licenses/libdeflate-MIT.txt" COPYONLY)
 set_target_properties(pdftotext-batch PROPERTIES OUTPUT_NAME inkskim-worker
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/app/core/scan/bin")
 foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
@@ -157,11 +158,26 @@ target_link_libraries(quickfiles_core PUBLIC Qt6::Core PRIVATE sqlite ZLIB::ZLIB
 
 # The core as the Python module app.core.api, built into app/core where the backend imports it.
 pybind11_add_module(api MODULE app/core/binding/module.cpp app/core/binding/python_model.cpp)
-add_dependencies(api pdftotext-batch)
+pybind11_add_module(_preview MODULE NO_EXTRAS app/core/reading/preview_resize.cpp)
+pybind11_add_module(_pngdecode MODULE NO_EXTRAS app/core/reading/unpng.cpp)
+target_compile_definitions(_preview PRIVATE NOMINMAX)
+if(NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(_preview PRIVATE -ffp-contract=off)
+endif()
+target_compile_definitions(_pngdecode PRIVATE NOMINMAX)
+# InkSkim's trimmed decoder omits CRC32. Reuse our static zlib for checksums.
+# On MSVC the worker uses /MT while Python uses /MD, so use zlib for both operations.
+target_link_libraries(_pngdecode PRIVATE ZLIB::ZLIBSTATIC)
+if(NOT MSVC)
+  set_target_properties(inkskim-deflate PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  target_compile_definitions(_pngdecode PRIVATE INKSKIM_DEFLATE)
+  target_link_libraries(_pngdecode PRIVATE inkskim-deflate)
+endif()
+add_dependencies(api pdftotext-batch _preview _pngdecode)
 target_link_libraries(api PRIVATE quickfiles_core)
-set_target_properties(api PROPERTIES AUTOMOC OFF LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/app/core)
+set_target_properties(api _preview _pngdecode PROPERTIES AUTOMOC OFF LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/app/core)
 foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
-  set_target_properties(api PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${config} ${CMAKE_SOURCE_DIR}/app/core)
+  set_target_properties(api _preview _pngdecode PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${config} ${CMAKE_SOURCE_DIR}/app/core)
 endforeach()
 # The module finds PDFium beside itself, here and in a packaged program.
 if(APPLE)

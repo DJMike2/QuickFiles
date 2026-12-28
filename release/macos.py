@@ -47,9 +47,9 @@ def package(resources):
     frameworks = contents / "Frameworks"
     shutil.copy2(library, frameworks / library.name)
     native = resources / "app/core"
-    module = native / ("api" + sysconfig.get_config_var("EXT_SUFFIX"))
+    modules = native.glob("*" + sysconfig.get_config_var("EXT_SUFFIX"))
     # Remove search paths pointing to the Qt and Python installations on the builder.
-    for binary in (executable, module, *plugins.glob("*.dylib")):
+    for binary in (executable, *modules, *plugins.glob("*.dylib")):
         args = ["install_name_tool"]
         deps = subprocess.check_output(["otool", "-L", binary], text=True)
         for line in deps.splitlines()[1:]:
