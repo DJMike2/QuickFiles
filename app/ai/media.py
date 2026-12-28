@@ -17,23 +17,110 @@ VIDEO_FRAMES = 4
 # What a recorder or a music library wrote into the file, and the most characters told of each.
 TAGS = ('title', 'artist', 'album', 'date', 'genre', 'comment')
 TAG_CHARS = 80
+# Pillow remains available if a native module or its pixel interface is unavailable.
+_PREVIEW_ERRORS = (AttributeError, ImportError, OSError, ValueError, TypeError, BufferError, MemoryError, RuntimeError)
+
+
+def _thumbnail_size(width, height, side):
+    # Match Pillow's rounding by choosing the integer with the smallest aspect error.
+    aspect = width / height
+    if width > height:
+        lower = max(1, int(side / aspect))
+        return side, min(lower, lower + 1, key=lambda n: abs(aspect - side / n))
+    lower = max(1, int(side * aspect))
+    return min(lower, lower + 1, key=lambda n: abs(aspect - n / side)), side
+
+
+def _thumbnail(image, side, *, for_jpeg=False):
+    """Resize RGB previews. Pillow handles larger reductions and non-contiguous inputs."""
+    from PIL import Image
+    w, h = image.size
+    if max(w, h) <= side:
+        if image.mode == 'RGB' or (for_jpeg and image.mode == 'RGBX'):
+            return image
+        return image.convert('RGB')
+    source = image
+    if image.mode in ('RGB', 'RGBA') and side >= 32:
+        try:
+            from app.core import _preview
+            x, y = _thumbnail_size(w, h, side)
+            # Pillow's two-step thumbnail reduction uses a 2x gap. Keep its fractional-edge path.
+            factor = max(1, w // (2 * x)), max(1, h // (2 * y))
+            if factor != (1, 1) and w % factor[0] == 0 and h % factor[1] == 0 and image.mode == 'RGB':
+                image = image.reduce(factor)
+                w, h = image.size
+            if x < w < 4 * x and y < h < 4 * y and h - y <= 2 * (w - x):
+                schema, pixels = image.__arrow_c_array__()
+                raw = _preview.thumbnail(schema, pixels, w, h, x, y)
+                if raw is not None:
+                    if for_jpeg:
+                        # The JPEG encoder reads RGBX directly and ignores the padding channel.
+                        return Image.frombuffer('RGBX', (x, y), raw, 'raw', 'RGBX', 0, 1)
+                    return Image.frombytes('RGB', (x, y), raw, 'raw', 'RGBX')
+        except _PREVIEW_ERRORS:
+            pass
+    image = source
+    if image.mode != 'RGB':
+        image = image.convert('RGB')
+    image.thumbnail((side, side))
+    return image
 
 
 def _jpeg(image, side):
-    image = image.convert('RGB')
-    image.thumbnail((side, side))
+    image = _thumbnail(image, side, for_jpeg=True)
     buffer = io.BytesIO()
     image.save(buffer, 'JPEG', quality=85)
     return buffer.getvalue()
+
+
+def _png_image(image, side):
+    """Try the bounded 8-bit RGB(A) decoder, leaving Pillow positioned for a fallback."""
+    if image.mode not in ('RGB', 'RGBA') or max(image.size) > 16384 or image.width * image.height > 16_000_000:
+        return None
+    try:
+        from app.core import _pngdecode
+        from PIL import Image
+        stream = image.fp
+        offset = stream.tell()
+        try:
+            size = stream.seek(0, 2)
+            if size > 32 * 1024 * 1024:
+                return None
+            stream.seek(0)
+            data = stream.read(size)
+        finally:
+            stream.seek(offset)
+        w, h = image.size
+        packed = image.mode == 'RGB' and max(w, h) > side >= 32
+        pixels = _pngdecode.decode(data, w, h, len(image.mode), packed)
+        if pixels is None:
+            return None
+        if packed:
+            # PNG scanlines keep one filter byte. Expand just the row being resized.
+            from app.core import _preview
+            x, y = _thumbnail_size(w, h, side)
+            raw = _preview.tile(memoryview(pixels)[1:], w, h, 3 * w + 1, x, y, 1)
+            if raw is not None:
+                return Image.frombuffer('RGBX', (x, y), raw, 'raw', 'RGBX', 0, 1)
+            return Image.frombytes('RGB', (w, h), memoryview(pixels)[1:], 'raw', 'RGB', 3 * w + 1, 1)
+        return Image.frombuffer('RGBA', image.size, pixels, 'raw', 'RGBA', 0, 1)
+    except _PREVIEW_ERRORS:
+        pass
+    return None
 
 
 def image_frame(path, side=IMAGE_SIDE):
     try:
         from PIL import Image, ImageOps
         with Image.open(path) as image:
+            if image.format == 'PNG':
+                decoded = _png_image(image, side)
+                if decoded is not None:
+                    return _jpeg(decoded, side)
             image.draft('RGB', (side, side))  # JPEGs decode straight at a reduced size.
-            return _jpeg(ImageOps.exif_transpose(image), side)
-    except Exception:  # Any decoder error just means "cannot describe this file".
+            ImageOps.exif_transpose(image, in_place=True)
+            return _jpeg(image, side)
+    except Exception:
         log.debug('Could not decode image for description: %s', path, exc_info=True)
         return None
 

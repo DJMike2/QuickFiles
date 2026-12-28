@@ -36,6 +36,13 @@ def run(context, kind, operation, status, progress, cancelled):
                 finally:
                     context.journal.close()
                     close_caches()
+                    if kind in AI_OPERATIONS:
+                        # Return large temporary image buffers once per batch, after all readers finish.
+                        try:
+                            from app.core import _preview
+                            _preview.release_unused()
+                        except (ImportError, AttributeError):
+                            pass
         except InterruptedError:
             return None, "", True
         except Exception as exc:
