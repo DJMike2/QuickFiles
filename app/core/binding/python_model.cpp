@@ -244,13 +244,42 @@ public:
             return truth(asked(vision.attr("needs_pdf_image"), text(path), text(words), status, cancelled, text(layout)));
         return truth(asked(vision.attr("needs_pdf_image"), text(path), text(words), status, cancelled));
     }
+    bool prepare_frame(const Text &path, const Text &kind) override {
+        const py::gil_scoped_acquire python;
+        constexpr size_t budget = 8 * 1024 * 1024, max_frames = 128;
+        if (frame_bytes >= budget || frames.size() >= max_frames || !py::hasattr(vision, "prepare_frame"))
+            return false;
+        py::object frame;
+        try {
+            frame = asked(vision.attr("prepare_frame"), path_object(path), text(kind));
+        } catch (const Failure &) {
+            return false;  // The normal description pass can retry a transient read failure.
+        }
+        if (!py::isinstance<py::bytes>(frame))
+            return false;
+        // Decoders can release the GIL while another reader fills the queue.
+        const auto bytes = py::len(frame);
+        if (!bytes || bytes > budget - frame_bytes || frames.size() >= max_frames)
+            return false;
+        frames[text(path)] = frame;
+        frame_bytes += bytes;
+        return true;
+    }
+
     Text describe(const Text &path, const Text &kind) override {
         const py::gil_scoped_acquire python;
+        const py::str key = text(path);
+        if (frames.contains(key)) {
+            const auto frame = frames.attr("pop")(key);
+            return said(asked(vision.attr("describe"), path_object(path), text(kind), status, cancelled, frame));
+        }
         return said(asked(vision.attr("describe"), path_object(path), text(kind), status, cancelled));
     }
 
 private:
     py::object vision, status, cancelled;
+    py::dict frames;  // released with this request, including cancellation and exceptions
+    size_t frame_bytes = 0;
 };
 
 }  // namespace

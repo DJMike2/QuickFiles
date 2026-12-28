@@ -69,12 +69,17 @@ class VisionDescriptions:
             log.warning('PDF routing failed for %s; using visual review', path, exc_info=True)
             return True
 
-    def describe(self, path, kind, status_cb=None, cancelled=None):
+    def prepare_frame(self, path, kind):
+        """Decode locally while the indexer is busy inspecting PDF pages."""
+        return media.FRAMES[kind](path)
+
+    def describe(self, path, kind, status_cb=None, cancelled=None, frame=None):
         """One line about what the file shows, labelled by kind, or "" when it cannot be decoded."""
         if cancelled and cancelled():
             raise InterruptedError('Search stopped')
-        frame = media.FRAMES[kind](path)
         if frame is None:
+            frame = self.prepare_frame(path, kind)
+        if not frame:
             return ''
         if cancelled and cancelled():
             raise InterruptedError('Search stopped')

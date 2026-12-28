@@ -32,10 +32,9 @@ const Text INDEX_FORMAT = "map3";
 const Text PDF_TEXT_VERSION = "+pdf3";
 // The final review sees this much of each file's text, a few files at a time.
 constexpr size_t REVIEW_EXCERPT = 600, REVIEW_BATCH = 5;
-// New files are read this many at a time (a PDF's text can come from a slow program), in chunks of
-// READ_CHUNK walked files, and embedded a few at a time.
+// A wider window lets preview work overlap PDF reads. Embeddings keep the same batch size.
 constexpr int READERS = 4;
-constexpr size_t READ_CHUNK = 64, EMBED_BATCH = 8;
+constexpr size_t READ_CHUNK = 64, VISION_CHUNK = 384, EMBED_BATCH = 8;
 
 // Keyword boundaries treat letters and non-decimal Unicode numbers alike.
 const char *const LETTER = "[\\p{L}\\p{Nl}\\p{No}]";
@@ -607,6 +606,9 @@ private:
     struct Excerpt {
         Text text, layout;
     };
+    struct Picture {
+        Text path, kind;
+    };
     struct Visual {
         Indexed file;
         Text kind;  // image, video or scan
@@ -618,7 +620,11 @@ private:
     }
 
     // Whether what the index holds of a file can stay.
-    bool reusable(Text made_by, const Text &extension) const {
+    bool reusable(const Indexed &file, const Info &info) const {
+        if (file.modified != info.modified || file.size != info.size || file.vector.size() != dimensions)
+            return false;
+        Text made_by = file.encoder;
+        const Text extension = extension_of(file.path);
         if (extension == ".pdf") {
             if (!ends_with(made_by, PDF_TEXT_VERSION))
                 return false;
@@ -681,16 +687,16 @@ private:
                 const Info info = info_of(path);
                 if (!info.regular())
                     continue;
-                if (auto old = unseen.extract(relative); !old.empty()) {
-                    Indexed &file = old.mapped();
-                    if (file.modified == info.modified && file.size == info.size && file.vector.size() == dimensions
-                        && reusable(file.encoder, extension_of(relative))) {
-                        walked.push_back({std::move(file), ""});
+                auto old = unseen.extract(relative);
+                if (!old.empty() && reusable(old.mapped(), info)) {
+                    if (walked.empty()) {
+                        current.push_back(std::move(old.mapped()));
                         continue;
                     }
-                }
-                walked.push_back({{relative, info.modified, info.size, "", {}, ""}, path});
-                if (walked.size() >= READ_CHUNK)
+                    walked.push_back({std::move(old.mapped()), ""});
+                } else
+                    walked.push_back({{relative, info.modified, info.size, "", {}, ""}, path});
+                if (walked.size() >= (vision ? VISION_CHUNK : READ_CHUNK))
                     index_walked();
             } catch (const ModelFailure &) {
                 throw;
@@ -702,8 +708,22 @@ private:
             walk(folder, below + name_of(folder) + "/");
     }
 
+    static std::vector<Picture> preview_jobs(const std::vector<const Walked *> &unread) {
+        std::vector<Picture> pictures;
+        for (const auto *item : unread) {
+            const auto kind = visual_kind(extension_of(item->file.path));
+            if (!kind.empty())
+                pictures.push_back({item->path, kind});
+        }
+        // Start the clips first because each one requires several seeks.
+        std::stable_partition(pictures.begin(), pictures.end(), [](const Picture &item) { return item.kind == "video"; });
+        return pictures;
+    }
+
     // Index the walked files in walk order, so rows and embedding batches keep that order.
     void index_walked() {
+        if (walked.empty())
+            return;
         std::vector<const Walked *> unread;
         for (const Walked &item : walked)
             if (!item.path.empty())
@@ -711,7 +731,26 @@ private:
         const bool has_pdfs = std::any_of(unread.begin(), unread.end(), [](const Walked *item) {
             return extension_of(item->file.path) == ".pdf";
         });
-        InOrder<Excerpt> excerpts(unread.size(), has_pdfs ? pdf_workers() : READERS, [&] {
+        // Reserve part of the existing reader pool for previews. Only compressed frames
+        // survive to the description pass, where model requests retain their original order.
+        const int readers = std::min<size_t>(unread.size(), has_pdfs ? pdf_workers() : READERS);
+        const auto pictures = has_pdfs && vision && readers >= 3 ? preview_jobs(unread) : std::vector<Picture>{};
+        const int preparers = std::min<size_t>(readers / 3, pictures.size());
+        std::atomic<size_t> next_picture{0};
+        const auto prepare = [&] {
+            for (size_t i; (i = next_picture++) < pictures.size();) {
+                stop_if(search.cancelled);
+                if (!vision->prepare_frame(pictures[i].path, pictures[i].kind))
+                    break;
+            }
+        };
+        InOrder<bool> frames(preparers, preparers, [&] {
+            return [&](size_t) {
+                prepare();
+                return true;
+            };
+        });
+        InOrder<Excerpt> excerpts(unread.size(), readers - preparers, [&] {
             return [&, pdfs = InkSkim(search.pdf_binary, vision != nullptr)](size_t index) mutable {
                 FileEntry entry;
                 entry.rel_path = unread[index]->file.path;
@@ -740,6 +779,8 @@ private:
                         excerpt.layout.clear();
                     if (vision->needs_pdf_image(item.path, file.text, excerpt.layout)) {
                         kind = "scan";
+                        if (preparers)
+                            vision->prepare_frame(item.path, kind);
                     } else
                         file.encoder = described;  // Cache successful text-only routing too.
                 }
@@ -756,6 +797,10 @@ private:
                 ++skipped;
             }
         }
+        // The caller can help as soon as it has finished inspecting PDFs.
+        prepare();
+        for (int i = 0; i < preparers; ++i)
+            frames.next();
         walked.clear();
     }
 
