@@ -1,7 +1,6 @@
 """Best-effort hardware information; acceleration remains optional."""
 from __future__ import annotations
 
-import ctypes
 import json
 import logging
 import os
@@ -9,11 +8,15 @@ import platform
 import re
 import subprocess
 import sys
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from app.platforms import MIN_CUDA_GLIBC, glibc_version
 
 log = logging.getLogger(__name__)
+_NVIDIA_QUERY = ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]
+_PROBE_TIMEOUT = 8
 
 
 @dataclass
@@ -29,15 +32,17 @@ class HardwareProfile:
 def _run(arguments):
     try:
         return subprocess.run(
-            arguments, capture_output=True, text=True, timeout=8,
+            arguments, capture_output=True, text=True, timeout=_PROBE_TIMEOUT,
             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
         ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         return ""
 
 
 def _ram_gb():
     if sys.platform == "win32":
+        import ctypes
+
         class MemoryStatus(ctypes.Structure):
             _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
                 (name, ctypes.c_ulonglong) for name in (
@@ -61,7 +66,40 @@ def _ram_gb():
     return 0
 
 
-def probe():
+@contextmanager
+def startup_probe():
+    """Start the Linux GPU query before importing services and collect the result once."""
+    if sys.platform != "linux":
+        yield probe
+        return
+    try:
+        process = subprocess.Popen(_NVIDIA_QUERY, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    except (OSError, subprocess.SubprocessError):
+        yield lambda: probe(nvidia_output="")
+        return
+
+    deadline = time.monotonic() + _PROBE_TIMEOUT
+
+    def finish():
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 and process.poll() is not None:
+                # Imports can outlast the deadline even if the query already finished.
+                remaining = 0.1
+            output, _ = process.communicate(timeout=max(0, remaining))
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            output = ""
+        return probe(nvidia_output=output.strip())
+
+    with process:
+        try:
+            yield finish
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+def probe(*, nvidia_output=None):
     hardware = HardwareProfile(platform.processor() or platform.machine(), os.cpu_count() or 1, _ram_gb())
     if sys.platform == "darwin":
         # The macOS engine includes Metal and CPU. Unified memory is shared
@@ -70,7 +108,7 @@ def probe():
             hardware.backend = "metal"
             hardware.gpu_name = _run(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"]) or "Apple GPU"
         return hardware
-    raw = _run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"])
+    raw = _run(_NVIDIA_QUERY) if nvidia_output is None else nvidia_output
     if raw:
         try:
             name, memory = raw.splitlines()[0].rsplit(",", 1)

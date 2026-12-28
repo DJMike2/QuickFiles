@@ -69,17 +69,30 @@ int main(int argc, char **argv) {
         return checkPackage(options, arguments.value(2), arguments.value(3));
 
     Backend backend(options);
-    MainWindow window(&backend, earlySettings(options.appDataDir, options.codebase));
-    QObject::connect(&backend, &Backend::started, &window, [&window] {
-        window.backendReady();
-        QTimer::singleShot(200, &window, &MainWindow::showFirstRunIfNeeded);
-    });
-    QObject::connect(&backend, &Backend::startFailed, &window, [](const QString &message) {
+    const auto settings = earlySettings(options.appDataDir, options.codebase);
+    bool failed = false;
+    QObject::connect(&backend, &Backend::startFailed, &application, [&](const QString &message) {
         fprintf(stderr, "%s\n", qPrintable(message));
+        failed = true;
         QCoreApplication::exit(1);
     });
     QObject::connect(&application, &QApplication::aboutToQuit, &backend, &Backend::shutdown);
-    window.show();
+
+    // Load the services while Qt builds the window. Startup can finish before the window connects.
     backend.start();
+    MainWindow window(&backend, settings);
+    bool initialized = false;
+    const auto activate = [&] {
+        if (initialized || !backend.isReady())
+            return;
+        initialized = true;
+        window.backendReady();
+        QTimer::singleShot(200, &window, &MainWindow::showFirstRunIfNeeded);
+    };
+    QObject::connect(&backend, &Backend::started, &window, activate);
+    window.show();
+    if (failed)
+        return 1;
+    activate();
     return application.exec();
 }

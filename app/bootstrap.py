@@ -1,20 +1,22 @@
 """Construct the services used by the desktop window."""
 from contextlib import contextmanager
 
-from app.ai.activity import AIActivity
-from app.ai.binary_manager import BinaryManager
-from app.ai.hardware_probe import probe
-from app.ai.model_manager import ModelManager
-from app.ai.runtime import AIRuntime
-from app.ai.embeddings import EmbeddingRuntime
-from app.ai.vision import VisionDescriptions
-from app.core.api import FileSearch, Journal
+from app.ai.hardware_probe import startup_probe
 
 
 class AppContext:
     def __init__(self, config):
         self.config = config
-        self.hardware = probe()
+        with startup_probe() as finish:
+            from app.ai.activity import AIActivity
+            from app.ai.binary_manager import BinaryManager
+            from app.ai.model_manager import ModelManager
+            from app.ai.runtime import AIRuntime
+            from app.ai.embeddings import EmbeddingRuntime
+            from app.ai.vision import VisionDescriptions
+            from app.core.api import FileSearch, Journal
+
+            self.hardware = finish()
         self.model_manager = ModelManager(config.models_dir)
         self.binary_manager = BinaryManager(config.app_data_dir, self.hardware)
         self.runtime = AIRuntime(self.binary_manager, self.model_manager)

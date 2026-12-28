@@ -8,6 +8,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <thread>
 
 #include "plan.h"
 
@@ -40,6 +41,7 @@ class Backend : public QObject {
     Q_OBJECT
 public:
     explicit Backend(const BackendOptions &options, QObject *parent = nullptr);
+    ~Backend() override;
     void start();
     bool isReady() const { return ready; }
     void shutdown();
@@ -99,6 +101,7 @@ signals:
 private:
     bool run(const QString &kind, std::function<void()> prepare, const char *operation, std::function<void()> deliver);
     BackendOptions options;
+    std::thread startupThread;
     std::atomic<bool> ready{false}, cancelRequested{false};
     QString kind;  // the operation in progress: "scan", "apply", "undo", "watch", "search" or "install"; empty when idle
     struct Objects;

@@ -7,7 +7,6 @@
 
 #include <QDateTime>
 #include <QJsonDocument>
-#include <thread>
 
 #include "qt_messages.h"
 
@@ -82,9 +81,17 @@ Backend::Backend(const BackendOptions &options, QObject *parent) : QObject(paren
     openedAt = QDateTime::currentMSecsSinceEpoch() / 1000.0;
 }
 
+Backend::~Backend() {
+    // The user may close the window while hardware detection still uses this backend.
+    if (startupThread.joinable())
+        startupThread.join();
+}
+
 void Backend::start() {
+    if (startupThread.joinable())
+        return;
     // The interpreter starts and loads the backend off the window's thread, so the window can show first.
-    std::thread([this] {
+    startupThread = std::thread([this] {
         try {
             if (options.pythonHome.isEmpty()) {
                 py::initialize_interpreter();
@@ -147,7 +154,7 @@ void Backend::start() {
             else
                 emit startFailed(failure);
         }, Qt::QueuedConnection);
-    }).detach();
+    });
 }
 
 void Backend::shutdown() {
