@@ -213,7 +213,7 @@ private:
 // descriptors, never filenames. Older scanners and filesystems without mapping support
 // fall back to the same buffered comparison, at the same offsets.
 std::optional<bool> compare_open(const Text &scanner, const Reader &left, const Reader &right, const Info &a, const Info &b,
-                                 const Cancelled &cancelled) {
+                                 const Cancelled &cancelled, const IdleWork &idle) {
     const int x = left.descriptor(), y = right.descriptor();
     if (x < 3 || y < 3)
         return std::nullopt;
@@ -228,12 +228,17 @@ std::optional<bool> compare_open(const Text &scanner, const Reader &left, const 
                   QString::number(a.device), QString::number(a.inode), QString::number(b.device), QString::number(b.inode)});
     if (!worker.waitForStarted())
         return std::nullopt;
-    while (!worker.waitForFinished(10)) {
+    bool pending = idle && a.size >= 1024LL * 1024 * 1024;
+    while (!worker.waitForFinished(pending ? 1 : 10)) {
         if (cancelled && cancelled())
             throw Interrupted("File verification stopped");
         if (worker.state() == QProcess::NotRunning || worker.error() != QProcess::Timedout)
             return std::nullopt;
+        if (pending)
+            pending = idle();
     }
+    if (cancelled && cancelled())
+        throw Interrupted("File verification stopped");
     if (worker.exitStatus() != QProcess::NormalExit || worker.exitCode())
         return std::nullopt;
     const QByteArray reply = worker.readAllStandardOutput();
@@ -245,7 +250,7 @@ std::optional<bool> compare_open(const Text &scanner, const Reader &left, const 
 
 // Compare a pair of files with two reusable buffers. Folder pairs use Content instead.
 std::optional<bool> equal_files(const Text &first, const Text &second, const Cancelled &cancelled,
-                                [[maybe_unused]] const Text &scanner) {
+                                [[maybe_unused]] const Text &scanner, [[maybe_unused]] const IdleWork &idle) {
     Info a, b;
     if (!find(first, a, false) || !find(second, b, false))
         return false;
@@ -282,7 +287,7 @@ std::optional<bool> equal_files(const Text &first, const Text &second, const Can
 #ifdef __linux__
         // Starting a separate process only pays off on large files that match at both ends.
         if (!scanner.empty() && a.size >= 128LL * 1024 * 1024) {
-            const auto compared = compare_open(scanner, left, right, a, b, cancelled);
+            const auto compared = compare_open(scanner, left, right, a, b, cancelled, idle);
             if (!unchanged())
                 return false;
             if (compared)
@@ -350,9 +355,10 @@ Text content_hash(const Text &path, const Cancelled &cancelled, bool for_trash) 
     return digest.hexdigest();
 }
 
-std::vector<std::vector<Text>> equal_items(const std::vector<Text> &alike, const Cancelled &cancelled, const Text &scanner) {
+std::vector<std::vector<Text>> equal_items(const std::vector<Text> &alike, const Cancelled &cancelled, const Text &scanner,
+                                          const IdleWork &idle) {
     if (alike.size() == 2) {
-        if (const auto same = equal_files(alike[0], alike[1], cancelled, scanner)) {
+        if (const auto same = equal_files(alike[0], alike[1], cancelled, scanner, idle)) {
             if (*same)
                 return {alike};
             return {};

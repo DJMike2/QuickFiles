@@ -6,6 +6,7 @@
 // 4. Validate paths, collisions and snapshots before presenting a preview.
 #pragma once
 
+#include "organizer/duplicates.h"
 #include "organizer/grouping.h"
 #include "organizer/plan.h"
 #include "reading/media_facts.h"
@@ -28,13 +29,16 @@ public:
 private:
     using Copies = std::vector<std::pair<int, int>>;  // a file's id, and the id of the identical file kept in its place
 
+    using Previews = std::map<int, Text>;  // file id to compressed preview
+
     void check() const;
     void keep_cache_outside(const Text &root);
-    std::vector<std::vector<Text>> remembered_equal(const std::vector<Text> &alike, const Cancelled &stopped) const;
-    Copies copies(OrganizationPlan &plan, std::vector<DescribedFile> &files) const;
+    Text preview(const Text &root, const DescribedFile &file, const Previews &prepared) const;
+    std::vector<std::vector<Text>> remembered_equal(const std::vector<Text> &alike, const Cancelled &stopped, const IdleWork &idle) const;
+    Copies copies(OrganizationPlan &plan, std::vector<DescribedFile> &files, Previews *previews) const;
     std::vector<PlanAction> trash(const Text &root, const ScanInventory &inventory, const std::vector<DescribedFile> &files,
                                   const Copies &copies) const;
-    void describe(OrganizationPlan &plan, std::vector<DescribedFile> &files, const Copies &copies);
+    void describe(OrganizationPlan &plan, std::vector<DescribedFile> &files, const Copies &copies, const Previews &previews);
     std::map<int, Placement> group(OrganizationPlan &plan, const std::vector<DescribedFile> &files, const std::vector<ExistingFolder> &existing,
                                    bool existing_only);
 

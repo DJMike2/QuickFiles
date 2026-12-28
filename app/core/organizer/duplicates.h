@@ -12,10 +12,14 @@
 // verified by when it is trashed and when that is undone.
 Text content_hash(const Text &path, const Cancelled &cancelled = nullptr, bool for_trash = false);
 
+// During a large comparison the caller can do one small job. False means no more work.
+using IdleWork = std::function<bool()>;
+
 // The items in groups of equal content, in the order given; an item equal to no other is in no
 // group. The items have one size or one folder layout. They are read side by side and compared
 // byte for byte, each only as far as it still equals another.
-std::vector<std::vector<Text>> equal_items(const std::vector<Text> &alike, const Cancelled &cancelled, const Text &scanner = "");
+std::vector<std::vector<Text>> equal_items(const std::vector<Text> &alike, const Cancelled &cancelled, const Text &scanner = "",
+                                          const IdleWork &idle = nullptr);
 
 // equal_items, or a caller's version of it that remembers unchanged files.
 using EqualItems = std::function<std::vector<std::vector<Text>>(const std::vector<Text> &alike, const Cancelled &cancelled)>;
