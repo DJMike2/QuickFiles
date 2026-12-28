@@ -674,10 +674,13 @@ PYBIND11_MODULE(api, module) {
             given.emplace(items.back(), py::reinterpret_borrow<py::object>(path));
         }
         const Cancelled stopped = cancelled_of(cancelled);
+        const Text scanner = scanner_binary();
         std::vector<std::pair<Text, Text>> found;
         {
             const py::gil_scoped_release release;
-            found = find_duplicates(items, stopped);
+            found = find_duplicates(items, stopped, [&](const auto &alike, const Cancelled &check) {
+                return equal_items(alike, check, scanner);
+            });
         }
         py::dict duplicates;
         for (const auto &[copy, kept] : found)

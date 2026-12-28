@@ -7,6 +7,12 @@
 
 #include <QFile>
 
+#ifdef __linux__
+#include "program.h"
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 #ifdef __APPLE__
 #include <cerrno>
 #include <sys/xattr.h>
@@ -202,8 +208,49 @@ private:
     bool started = false;
 };
 
+#ifdef __linux__
+// For large pairs the scanner can compare the cached pages directly. Pass only the two
+// descriptors, never filenames. Older scanners and filesystems without mapping support
+// fall back to the same buffered comparison, at the same offsets.
+std::optional<bool> compare_open(const Text &scanner, const Reader &left, const Reader &right, const Info &a, const Info &b,
+                                 const Cancelled &cancelled, const IdleWork &idle) {
+    const int x = left.descriptor(), y = right.descriptor();
+    if (x < 3 || y < 3)
+        return std::nullopt;
+    Program worker;
+    worker.setStandardErrorFile(QProcess::nullDevice());
+    worker.setChildProcessModifier([x, y] {
+        if (::fcntl(x, F_SETFD, 0) < 0 || ::fcntl(y, F_SETFD, 0) < 0)
+            ::_exit(1);
+    });
+    worker.start(QString::fromStdString(scanner),
+                 {QStringLiteral("--compare-open"), QString::number(x), QString::number(y), QString::number(a.size),
+                  QString::number(a.device), QString::number(a.inode), QString::number(b.device), QString::number(b.inode)});
+    if (!worker.waitForStarted())
+        return std::nullopt;
+    bool pending = idle && a.size >= 1024LL * 1024 * 1024;
+    while (!worker.waitForFinished(pending ? 1 : 10)) {
+        if (cancelled && cancelled())
+            throw Interrupted("File verification stopped");
+        if (worker.state() == QProcess::NotRunning || worker.error() != QProcess::Timedout)
+            return std::nullopt;
+        if (pending)
+            pending = idle();
+    }
+    if (cancelled && cancelled())
+        throw Interrupted("File verification stopped");
+    if (worker.exitStatus() != QProcess::NormalExit || worker.exitCode())
+        return std::nullopt;
+    const QByteArray reply = worker.readAllStandardOutput();
+    if (reply == "equal\n" || reply == "different\n")
+        return reply == "equal\n";
+    return std::nullopt;
+}
+#endif
+
 // Compare a pair of files with two reusable buffers. Folder pairs use Content instead.
-std::optional<bool> equal_files(const Text &first, const Text &second, const Cancelled &cancelled) {
+std::optional<bool> equal_files(const Text &first, const Text &second, const Cancelled &cancelled,
+                                [[maybe_unused]] const Text &scanner, [[maybe_unused]] const IdleWork &idle) {
     Info a, b;
     if (!find(first, a, false) || !find(second, b, false))
         return false;
@@ -224,6 +271,11 @@ std::optional<bool> equal_files(const Text &first, const Text &second, const Can
     };
     if (!same_chunk(capacity))
         return false;
+    const auto unchanged = [&] {
+        Info current;
+        return find(first, current, false) && identity(current) == identity(a) &&
+               find(second, current, false) && identity(current) == identity(b);
+    };
     long long remaining = a.size - capacity;
     // Large files often share a header. Check the tail early, then every byte in between.
     if (a.size >= CHECK_TAIL) {
@@ -232,6 +284,16 @@ std::optional<bool> equal_files(const Text &first, const Text &second, const Can
         if (!same_chunk(CHUNK))
             return false;
         remaining -= CHUNK;
+#ifdef __linux__
+        // Starting a separate process only pays off on large files that match at both ends.
+        if (!scanner.empty() && a.size >= 128LL * 1024 * 1024) {
+            const auto compared = compare_open(scanner, left, right, a, b, cancelled, idle);
+            if (!unchanged())
+                return false;
+            if (compared)
+                return *compared;
+        }
+#endif
         left.seek(CHUNK);
         right.seek(CHUNK);
     }
@@ -241,9 +303,7 @@ std::optional<bool> equal_files(const Text &first, const Text &second, const Can
             return false;
         remaining -= size;
     }
-    Info current;
-    return find(first, current, false) && identity(current) == identity(a) &&
-           find(second, current, false) && identity(current) == identity(b);
+    return unchanged();
 }
 
 // equal_items by hash: each item is read on its own, so any number of them can be compared.
@@ -295,9 +355,10 @@ Text content_hash(const Text &path, const Cancelled &cancelled, bool for_trash) 
     return digest.hexdigest();
 }
 
-std::vector<std::vector<Text>> equal_items(const std::vector<Text> &alike, const Cancelled &cancelled) {
+std::vector<std::vector<Text>> equal_items(const std::vector<Text> &alike, const Cancelled &cancelled, const Text &scanner,
+                                          const IdleWork &idle) {
     if (alike.size() == 2) {
-        if (const auto same = equal_files(alike[0], alike[1], cancelled)) {
+        if (const auto same = equal_files(alike[0], alike[1], cancelled, scanner, idle)) {
             if (*same)
                 return {alike};
             return {};
@@ -375,7 +436,7 @@ std::vector<std::pair<Text, Text>> find_duplicates(const std::vector<Text> &path
             continue;
         std::vector<std::vector<Text>> groups;
         try {
-            groups = equal(alike, cancelled);
+            groups = equal ? equal(alike, cancelled) : equal_items(alike, cancelled);
         } catch (const Failure &failure) {
             log(Level::Debug, LOG, "Items could not be compared: " + failure.text());
         }

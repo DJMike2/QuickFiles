@@ -20,6 +20,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
+#ifdef __linux__
+#include <csignal>
+#include <sys/mman.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -425,6 +429,40 @@ static unsigned pick_threads(const std::wstring& path) {
 #endif
 }
 
+#ifdef __linux__
+// Compare already-open files in bounded windows. Truncation of a mapped file can raise SIGBUS,
+// so only this short-lived helper maps them. A failed helper leaves the caller's readers intact.
+static int compare_open(const std::vector<std::string>& args) {
+    const int left = std::stoi(args[2]), right = std::stoi(args[3]);
+    const long long size = std::stoll(args[4]);
+    const auto matches = [&](int fd, size_t arg) {
+        struct stat state{};
+        return fd >= 3 && fstat(fd, &state) == 0 && S_ISREG(state.st_mode) && state.st_size == size &&
+               state.st_dev == std::stoull(args[arg]) && state.st_ino == std::stoull(args[arg + 1]);
+    };
+    if (size <= 0 || !matches(left, 5) || !matches(right, 7)) return 1;
+    if (std::signal(SIGBUS, [](int) { _exit(1); }) == SIG_ERR) return 1;
+
+    constexpr long long window = 4 * 1024 * 1024;
+    for (long long offset = 0; offset < size;) {
+        const size_t bytes = static_cast<size_t>(std::min(window, size - offset));
+        void* a = mmap(nullptr, bytes, PROT_READ, MAP_PRIVATE, left, offset);
+        void* b = mmap(nullptr, bytes, PROT_READ, MAP_PRIVATE, right, offset);
+        if (a == MAP_FAILED || b == MAP_FAILED) return 1;
+        const bool same = std::memcmp(a, b, bytes) == 0;
+        munmap(a, bytes);
+        munmap(b, bytes);
+        if (!same) {
+            std::cout << "different\n";
+            return 0;
+        }
+        offset += bytes;
+    }
+    std::cout << "equal\n";
+    return 0;
+}
+#endif
+
 int main(int argc, char** argv) {
     try {
         std::setlocale(LC_CTYPE, "");
@@ -440,6 +478,9 @@ int main(int argc, char** argv) {
         LocalFree(command);
 #else
         std::vector<std::string> args(argv, argv + argc);
+#endif
+#ifdef __linux__
+        if (args.size() == 9 && args[1] == "--compare-open") return compare_open(args);
 #endif
         if (args.size() == 2 && args[1] == "--version") {
             std::cout << "quickfiles-fastscan " << protocol << '\n';
